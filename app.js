@@ -2163,8 +2163,8 @@ const HELP = [
        A sermon that Message Hub does not have in that language keeps its own language.</p>
     <ul><li><b>Word</b> makes a Word document (.docx) with the formatting of your notes; save it in Files or open it in Word or Pages.</li>
     <li><b>PDF</b> makes a PDF file and opens the share sheet: Print, Save to Files, Mail…</li>
-    <li><b>Print</b> opens the print screen with a preview (there, too, Share → Save to Files gives a PDF).
-        If it does nothing, use <b>PDF</b>.</li>
+    <li>In Safari (not the app on the Home Screen, where the iPad does not allow it) there is also <b>Print</b>,
+        the print screen with a preview.</li>
     <li><b>Share</b> sends it as plain text (mail, messages…).</li></ul>`],
   ["Getting the list to the laptop", `
     <ul><li><b>Connect to laptop</b> (same Wi-Fi): on the laptop, Bible Present → <b>iPad</b> → switch it on, then enter the address and the 4-digit code.
@@ -2367,6 +2367,8 @@ function passageParas(it) {
 }
 const sermonLang = (it) => it.lang || ((state.sermonIndex[it.code] || {}).nl ? "nl" : "en");
 
+/** Opened from the iPad's Home Screen (not in Safari)? */
+const homeScreenApp = () => navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
 /** The outline of a list (the list being prepared, or the console's); texts: false = notes only (from All notes). */
 function showOutline(list = currentList(), texts = null) {
   if (!list.items.length) return toast("The list is empty.");
@@ -2379,7 +2381,7 @@ function showOutline(list = currentList(), texts = null) {
         `<option value="${k}" ${k === exportLang() ? "selected" : ""}>${v}</option>`).join("")}</select></label></div>
     <p class="o-loading hidden" id="o-wait"></p>
     <div class="outline" id="outline"></div>
-    <div class="buttons"><button id="o-word" class="ghost">Word</button><button id="o-pdf" class="ghost">PDF</button><button id="o-print" class="ghost">Print</button>
+    <div class="buttons"><button id="o-word" class="ghost">Word</button><button id="o-pdf" class="ghost">PDF</button>${homeScreenApp() ? "" : '<button id="o-print" class="ghost">Print</button>'}
       <button id="o-share" class="ghost">Share</button><button id="o-close" class="primary">Close</button></div>`, (d) => {
     d.classList.add("wide");
     d.querySelector("#o-close").onclick = closeDialog;
@@ -2399,10 +2401,11 @@ function showOutline(list = currentList(), texts = null) {
       sendText(outlineText(list), list.name || "Outline", "Copied the outline.");
     d.querySelector("#o-word").onclick = () => sendFile(outlineDocx(list), list.name || "Outline");
     // PDF: a file, through the share sheet (Print, Save to Files, Mail…). Print: the print screen with
-    // its preview (what is printed: see @media print); in some iPad versions that does nothing in an app
-    // on the Home Screen, PDF always works.
+    // its preview (what is printed: see @media print); only in a browser: in an app on the iPad's Home
+    // Screen it does nothing (current iPadOS).
     d.querySelector("#o-pdf").onclick = () => sendFile(outlinePdf(list), list.name || "Outline");
-    d.querySelector("#o-print").onclick = () => window.print();
+    const pr = d.querySelector("#o-print");
+    if (pr) pr.onclick = () => window.print();
     document.body.classList.add("outline-open");
     renderOutline(list);
   });
@@ -3583,25 +3586,40 @@ function setMode(mode) {
 }
 
 // ---------------------------------------------------------------- start
-/* The iPad's on-screen keyboard does not make the page smaller: Safari pushes the whole page up instead,
-   and the header and the note toolbar go out of sight. So while the keyboard is open the page is made as
-   high as the part above it, kept at the top, and the cursor is kept in view inside the note. */
+/* The iPad's on-screen keyboard does not make the page smaller: Safari moves the whole page up instead,
+   and the header and the note toolbar go out of sight. Pulling the page back fights Safari (it moves it
+   again), so instead the note being written follows what is visible: while the keyboard is open it is
+   pinned over exactly the part above the keyboard (the visual viewport), in the same place left and right,
+   the app's title bar is hidden for room, and the cursor is kept in view inside the note. */
 function fitToKeyboard() {
   const vv = window.visualViewport;
   if (!vv) return;
-  let open = false;
+  const root = document.documentElement;
+  let open = false, box = null;
   const fit = () => {
     const now = Math.abs(vv.scale - 1) < 0.01 && window.innerHeight - vv.height > 120;  // not when zoomed in
-    if (now) document.documentElement.style.setProperty("--app-h", `${Math.round(vv.height)}px`);
-    else if (open) document.documentElement.style.removeProperty("--app-h");
-    document.documentElement.classList.toggle("kb", now);
+    const pane = [$("note-pane"), $("fmt-pane")].find((p) => p && !p.classList.contains("hidden"));
+    const edit = now && pane && pane.contains(document.activeElement);
+    if (edit && !box) {  // where the pane is now (left / width), before it is pinned
+      const r = pane.getBoundingClientRect();
+      box = { left: r.left, width: r.width };
+      root.style.setProperty("--ed-left", `${Math.round(box.left)}px`);
+      root.style.setProperty("--ed-width", `${Math.round(box.width)}px`);
+    }
+    if (!edit) box = null;
+    if (edit) {
+      root.style.setProperty("--vv-top", `${Math.round(vv.offsetTop)}px`);
+      root.style.setProperty("--vv-h", `${Math.round(vv.height)}px`);
+    }
+    root.classList.toggle("kb", now);
+    root.classList.toggle("kb-edit", !!edit);
     open = now;
-    if (open && (window.scrollY || vv.offsetTop)) window.scrollTo(0, 0);
-    if (open) requestAnimationFrame(keepCaretVisible);
+    if (edit) requestAnimationFrame(keepCaretVisible);
   };
   vv.addEventListener("resize", fit);
   vv.addEventListener("scroll", fit);
-  window.addEventListener("scroll", () => { if (open && window.scrollY) window.scrollTo(0, 0); });
+  document.addEventListener("focusin", () => setTimeout(fit, 50));
+  document.addEventListener("focusout", () => setTimeout(fit, 50));
   document.addEventListener("selectionchange", () => { if (open) requestAnimationFrame(keepCaretVisible); });
 }
 /** The cursor in a note (or the format pane) within sight: scrolls the box it is in. */
