@@ -2162,7 +2162,9 @@ const HELP = [
        Verse numbers are converted where Bibles count differently (SV Psalm 51:3 is Psalm 51:1 in the KJV).
        A sermon that Message Hub does not have in that language keeps its own language.</p>
     <ul><li><b>Word</b> makes a Word document (.docx) with the formatting of your notes; save it in Files or open it in Word or Pages.</li>
-    <li><b>PDF</b> makes a PDF file and opens the share sheet: <b>Print</b>, Save to Files, Mail…</li>
+    <li><b>PDF</b> makes a PDF file and opens the share sheet: Print, Save to Files, Mail…</li>
+    <li><b>Print</b> opens the print screen with a preview (there, too, Share → Save to Files gives a PDF).
+        If it does nothing, use <b>PDF</b>.</li>
     <li><b>Share</b> sends it as plain text (mail, messages…).</li></ul>`],
   ["Getting the list to the laptop", `
     <ul><li><b>Connect to laptop</b> (same Wi-Fi): on the laptop, Bible Present → <b>iPad</b> → switch it on, then enter the address and the 4-digit code.
@@ -2377,7 +2379,7 @@ function showOutline(list = currentList(), texts = null) {
         `<option value="${k}" ${k === exportLang() ? "selected" : ""}>${v}</option>`).join("")}</select></label></div>
     <p class="o-loading hidden" id="o-wait"></p>
     <div class="outline" id="outline"></div>
-    <div class="buttons"><button id="o-word" class="ghost">Word</button><button id="o-print" class="ghost">PDF</button>
+    <div class="buttons"><button id="o-word" class="ghost">Word</button><button id="o-pdf" class="ghost">PDF</button><button id="o-print" class="ghost">Print</button>
       <button id="o-share" class="ghost">Share</button><button id="o-close" class="primary">Close</button></div>`, (d) => {
     d.classList.add("wide");
     d.querySelector("#o-close").onclick = closeDialog;
@@ -2396,9 +2398,11 @@ function showOutline(list = currentList(), texts = null) {
     d.querySelector("#o-share").onclick = () =>
       sendText(outlineText(list), list.name || "Outline", "Copied the outline.");
     d.querySelector("#o-word").onclick = () => sendFile(outlineDocx(list), list.name || "Outline");
-    // a PDF file (printing from the page does nothing in an app on the iPad's Home Screen); the share
-    // sheet then offers Print, Save to Files, Mail…
-    d.querySelector("#o-print").onclick = () => sendFile(outlinePdf(list), list.name || "Outline");
+    // PDF: a file, through the share sheet (Print, Save to Files, Mail…). Print: the print screen with
+    // its preview (what is printed: see @media print); in some iPad versions that does nothing in an app
+    // on the Home Screen, PDF always works.
+    d.querySelector("#o-pdf").onclick = () => sendFile(outlinePdf(list), list.name || "Outline");
+    d.querySelector("#o-print").onclick = () => window.print();
     document.body.classList.add("outline-open");
     renderOutline(list);
   });
@@ -3579,7 +3583,48 @@ function setMode(mode) {
 }
 
 // ---------------------------------------------------------------- start
+/* The iPad's on-screen keyboard does not make the page smaller: Safari pushes the whole page up instead,
+   and the header and the note toolbar go out of sight. So while the keyboard is open the page is made as
+   high as the part above it, kept at the top, and the cursor is kept in view inside the note. */
+function fitToKeyboard() {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  let open = false;
+  const fit = () => {
+    const now = Math.abs(vv.scale - 1) < 0.01 && window.innerHeight - vv.height > 120;  // not when zoomed in
+    if (now) document.documentElement.style.setProperty("--app-h", `${Math.round(vv.height)}px`);
+    else if (open) document.documentElement.style.removeProperty("--app-h");
+    document.documentElement.classList.toggle("kb", now);
+    open = now;
+    if (open && (window.scrollY || vv.offsetTop)) window.scrollTo(0, 0);
+    if (open) requestAnimationFrame(keepCaretVisible);
+  };
+  vv.addEventListener("resize", fit);
+  vv.addEventListener("scroll", fit);
+  window.addEventListener("scroll", () => { if (open && window.scrollY) window.scrollTo(0, 0); });
+  document.addEventListener("selectionchange", () => { if (open) requestAnimationFrame(keepCaretVisible); });
+}
+/** The cursor in a note (or the format pane) within sight: scrolls the box it is in. */
+function keepCaretVisible() {
+  const sel = getSelection();
+  if (!sel.rangeCount) return;
+  const node = sel.focusNode, elm = node && (node.nodeType === 1 ? node : node.parentElement);
+  if (!elm || !elm.closest("[contenteditable='true']")) return;
+  let box = elm;
+  while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+  if (!box) return;
+  let r = sel.getRangeAt(0).getBoundingClientRect();
+  if (!r.height) {  // an empty line has no size of its own: use its line (not the whole note)
+    if (elm.getAttribute("contenteditable") === "true") return;
+    r = elm.getBoundingClientRect();
+  }
+  const b = box.getBoundingClientRect();
+  if (r.bottom > b.bottom - 16) box.scrollTop += r.bottom - b.bottom + 48;
+  else if (r.top < b.top + 8) box.scrollTop -= b.top - r.top + 24;
+}
+
 async function init() {
+  fitToKeyboard();
   const laptop = await detectLaptop();  // opened from a laptop running Bible Present?
   if (laptop && laptop.bibles && laptop.bibles.length) {
     BIBLES = laptop.bibles.map((b) => ({ id: b.id, name: b.name, lang: NAMES[b.lang] ? b.lang : "en" }));

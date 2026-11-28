@@ -24,7 +24,7 @@
 /* No zoom on a quick double tap (e.g. tapping Next fast); scrolling and pinch-to-zoom still work.
    (#list-items .grip sets its own touch-action for dragging.) */
 * { touch-action: manipulation; }
-html, body { height: 100%; margin: 0; }
+html, body { height: var(--app-h, 100%); margin: 0; }  /* --app-h: the part above the iPad's keyboard (fitToKeyboard) */
 body {
   background: var(--bg); color: var(--text);
   font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -230,6 +230,10 @@ mark { background: transparent; color: var(--coral); font-weight: 700; }
 .note-tools button.active { background: var(--blue); border-color: var(--blue); color: #fff; }
 .note-tools .sep { width: 1px; align-self: stretch; background: var(--border); margin: 0 4px; }
 .note-body { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-bottom: 40vh; }
+/* the iPad's keyboard is open (fitToKeyboard): little room, so the extras get smaller */
+html.kb .note-body { padding-bottom: 24px; }
+html.kb .note-passage-text { max-height: 64px; }
+html.kb .fmt-how { display: none; }
 .note-editor { outline: none; font-size: 17px; line-height: 1.5; padding: 6px 4px; position: relative;
                -webkit-user-select: text; user-select: text; }
 .note-body:not(.all) > .note-editor { min-height: 100%; }
