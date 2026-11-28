@@ -70,6 +70,7 @@ const SERMON_RE = /^\s*(\d{2}-\d{4}[A-Za-z]?|CAB-\d+)\s*(?:[¶:,]?\s*(\d+)(?:\s*
 // ---------------------------------------------------------------- state & storage
 const MH_API = "https://search.messagehub.info/api/languages/";
 let API = MH_API;  // when connected, sermons go through the laptop (works without internet too)
+const SERMON_LANGS = ["nl", "en", "fr"];  // Message Hub has far fewer sermons in French
 let BIBLES = [{ id: "SV", name: "Statenvertaling", lang: "nl" },
               { id: "KJV", name: "King James Version", lang: "en" },
               { id: "LSG", name: "Louis Segond 1910", lang: "fr" }];
@@ -90,7 +91,7 @@ const state = {
   sel: null,               // {kind: "bible", b, c, start, end} or {kind: "sermon", code, lang, start, end}
   sermonIndex: {},         // code -> {nl: [title, place, date], en: [...]}
   sermon: null,            // {code, lang, paras: [[num, text], ...]}
-  sermonLang: "nl",
+  sermonLang: store.get("sermonLang", { KJV: "en", LSG: "fr" }[store.get("bible", "SV")] || "nl"),  // the language last chosen
   hits: null,              // current search results
   lists: store.get("lists", null),
   current: store.get("current", null),
@@ -330,7 +331,7 @@ function cleanText(t) {
 }
 function sermonTitle(code, lang) {
   const info = state.sermonIndex[code] || {};
-  return ((lang && info[lang]) || info.nl || info.en || [""])[0];
+  return ((lang && info[lang]) || info.nl || info.en || info.fr || [""])[0];
 }
 async function loadSermonIndex() {
   if (conn.info) {  // the laptop's own list
@@ -346,17 +347,17 @@ async function loadSermonIndex() {
   renderSermonList();
   renderList();  // the list shows sermon titles
   const week = 7 * 24 * 3600 * 1000;
-  if (!cached || Date.now() - cached.t > week) refreshSermonIndex();
+  if (!cached || cached.v !== 2 || Date.now() - cached.t > week) refreshSermonIndex();  // v2: with French
 }
 async function refreshSermonIndex() {
   try {
-    const [nl, en] = await Promise.all([api("nl/sermons"), api("en/sermons")]);
+    const lists = await Promise.all(SERMON_LANGS.map((l) => api(`${l}/sermons`)));
     const index = {};
-    for (const [lang, list] of [["nl", nl], ["en", en]]) {
-      for (const s of list) (index[s.dateCode.toUpperCase()] ||= {})[lang] = [s.title, s.location, s.date];
-    }
+    SERMON_LANGS.forEach((lang, k) => {
+      for (const s of lists[k]) (index[s.dateCode.toUpperCase()] ||= {})[lang] = [s.title, s.location, s.date];
+    });
     state.sermonIndex = index;
-    store.set("sermonIndex", { t: Date.now(), data: index });
+    store.set("sermonIndex", { t: Date.now(), v: 2, data: index });
     if (!state.hits) renderSermonList();
   } catch { /* offline or slow server: keep the copy we have */ }
 }
@@ -421,7 +422,7 @@ function markHtml(text, terms) {
   return out + esc(text.slice(pos));
 }
 /** The same sermon in the other language (same paragraph numbers): Find in this sermon looks there too. */
-const otherLang = (lang) => (lang === "nl" ? "en" : "nl");
+const otherLang = (lang) => (lang === "en" ? "nl" : "en");  // French: looks in English
 function otherParas() {
   const s = state.sermon, paras = s && paraCache[`${otherLang(s.lang)}/${s.code}`];
   return paras ? new Map(paras) : null;
@@ -490,11 +491,11 @@ function renderSermonList() {
       if (!words.every((w) => hay.includes(w))) continue;
     }
     if (++shown > 400) continue;  // keep the list light; filtering narrows it down
-    const [title, place, date] = info.nl || info.en;
+    const [title, place, date] = info[state.sermonLang] || info.nl || info.en || info.fr;
     const li = el("li", state.sermon && state.sermon.code === code ? "active" : "");
     const l1 = el("div", "line1"); l1.append(el("span", "code", code), el("span", "name", title));
     const meta = el("div", "meta"); meta.append(el("span", "place", [place, date].filter(Boolean).join(" · ")));
-    for (const lang of ["nl", "en"]) if (info[lang]) meta.append(el("span", "tag", lang.toUpperCase()));
+    for (const lang of SERMON_LANGS) if (info[lang]) meta.append(el("span", "tag", lang.toUpperCase()));
     li.append(l1, meta);
     li.onclick = () => openSermon(code);
     ul.appendChild(li);
@@ -555,11 +556,12 @@ function renderParaLangs(code, lang) {
   const box = $("para-lang");
   box.innerHTML = "";
   const info = state.sermonIndex[code] || {};
-  for (const l of ["nl", "en"]) {
+  for (const l of SERMON_LANGS) {
     if (!info[l]) continue;
     const b = el("button", l === lang ? "active" : "", l.toUpperCase());
     b.onclick = () => {
       state.sermonLang = l;
+      store.set("sermonLang", l);
       openSermon(code, state.sel && state.sel.code === code ? state.sel.start : null, l, state.sermon && state.sermon.searchText, false);
     };
     box.appendChild(b);
@@ -567,7 +569,7 @@ function renderParaLangs(code, lang) {
 }
 
 // full-text search on the Message Hub server (all sermons, no download needed)
-const SEARCH_LANGS = ["nl", "en"];
+const SEARCH_LANGS = ["nl", "en", "fr"];
 const hitYear = (hit) => yearOf((hit.dateCode || "").toUpperCase());
 
 /** Message Hub cannot filter on a year, but it sorts the hits by date. Find the first page that
@@ -1243,6 +1245,8 @@ function openNoteEditor(s) {
   $("note-title").textContent = s.title;
   $("note-delete").classList.toggle("hidden", !!s.all);
   for (const id of ["note-word", "note-pdf"]) $(id).classList.toggle("hidden", !s.all);
+  $("note-fold").classList.toggle("hidden", !(s.all && s.sessions.some((n) => n.passage)));
+  $("note-fold").textContent = "▾ All texts";
   if (s.all && s.exportList) prepareExport(s.exportList());  // the Bible texts etc. ready for Word / PDF
   const body = $("note-body");
   body.innerHTML = "";
@@ -1526,13 +1530,8 @@ function openAllNotes() {
 function exportAllNotes(kind) {
   if (!noteSession || !noteSession.exportList) return;
   const list = noteSession.exportList();
-  if (kind === "pdf") {
-    showOutline(list, false);
-    window.print();  // the outline is on screen and is what gets printed (see @media print)
-    return;
-  }
   textsOverride = false;
-  const file = outlineDocx(list);
+  const file = kind === "pdf" ? outlinePdf(list) : outlineDocx(list);
   textsOverride = null;
   sendFile(file, list.name || "Notes");
 }
@@ -2109,7 +2108,8 @@ const HELP = [
     <li><b>Find in this sermon</b>: words or a paragraph number (<code>14</code>). It also looks in the other language:
         English words find the paragraph while you read Dutch (marked “found in EN”), and the other way round.</li>
     <li>Clear <b>Find in this sermon</b> (×) to see all paragraphs again: the list stays at the paragraph you selected.</li>
-    <li>NL / EN above the paragraphs switches the language you read on the iPad. Tap paragraphs to select them, like verses;
+    <li>NL / EN / FR above the paragraphs switches the language you read on the iPad (the iPad remembers it for the next sermon).
+        Message Hub has only part of the sermons in French; FR shows where it has one. Tap paragraphs to select them, like verses;
         <b>Copy</b> copies them with the sermon code and title.</li></ul>
     <p class="note-box">On the screen the laptop shows the paragraph in its own two languages, whichever language you read here
        (Settings → App → Sermons on the laptop). Paragraph numbers are the same in every language.</p>`],
@@ -2137,14 +2137,15 @@ const HELP = [
         On the laptop itself: right-click an item in the service list → <b>Format text…</b></li>
     <li><b>Aa</b> in blue: the item has formatting.</li>
     <li>To show everything plain for a while (another occasion, the same list): on the laptop, Service list <b>⋯</b> →
-        <b>Show formatting on the screen</b> switches it off and on again (also in Settings → Presentation).</li>
+        <b>Show formatting on the screen</b> switches it off and on again (also in Settings → Presentation, or the key <b>F</b>).</li>
     <li>Formatting also shows in <b>Outline</b> (and Word and PDF) and when a passage's text is unfolded in <b>All notes</b>.</li></ul>`],
   ["Notes", `
     <ul><li><b>＋ Note</b> adds a note between the passages, for an introduction, a bridge or a reminder. Drag it into place.</li>
     <li><b>✎</b> on a passage gives that passage its own note; the verse or quote is shown above it while you write.</li>
     <li>A note opens on the left. Tap another note in the list to switch; <b>Done</b> closes it. An empty note is removed.</li>
     <li><b>All notes</b> (under the list) shows every note of the list as one document, in the order of the list, with the passages as headings in between.
-        <b>▾ whole text</b> next to a passage unfolds all its verses or paragraphs (with their formatting); <b>▴ fold shut</b> folds them again. Write anywhere: under a passage that has no note yet too (“Add a note…”).
+        <b>▾ whole text</b> next to a passage unfolds all its verses or paragraphs (with their formatting); <b>▴ fold shut</b> folds them again.
+        <b>▾ All texts</b> at the top unfolds every passage at once (<b>▴ Fold all</b> folds them all). Write anywhere: under a passage that has no note yet too (“Add a note…”).
         <b>Word</b> and <b>PDF</b> at the top make a document of it (the references and your notes; for the full texts too, use Outline).</li>
     <li>The toolbar: Title, Heading, Subheading and Body; <b>B</b> <i>I</i> <u>U</u> <s>S</s>; the marker (tap <b>A</b>, then a colour; ✕ removes it);
         <b>Aa</b> for the colour of the text and the font (Serif, Rounded, Typewriter, Handwriting); bullets, numbers and a checklist (tap the circle to tick it off).
@@ -2161,7 +2162,7 @@ const HELP = [
        Verse numbers are converted where Bibles count differently (SV Psalm 51:3 is Psalm 51:1 in the KJV).
        A sermon that Message Hub does not have in that language keeps its own language.</p>
     <ul><li><b>Word</b> makes a Word document (.docx) with the formatting of your notes; save it in Files or open it in Word or Pages.</li>
-    <li><b>PDF / Print</b> opens the print screen: print it, or tap Share (top right) → Save to Files for a PDF.</li>
+    <li><b>PDF</b> makes a PDF file and opens the share sheet: <b>Print</b>, Save to Files, Mail…</li>
     <li><b>Share</b> sends it as plain text (mail, messages…).</li></ul>`],
   ["Getting the list to the laptop", `
     <ul><li><b>Connect to laptop</b> (same Wi-Fi): on the laptop, Bible Present → <b>iPad</b> → switch it on, then enter the address and the 4-digit code.
@@ -2376,7 +2377,7 @@ function showOutline(list = currentList(), texts = null) {
         `<option value="${k}" ${k === exportLang() ? "selected" : ""}>${v}</option>`).join("")}</select></label></div>
     <p class="o-loading hidden" id="o-wait"></p>
     <div class="outline" id="outline"></div>
-    <div class="buttons"><button id="o-word" class="ghost">Word</button><button id="o-print" class="ghost">PDF / Print</button>
+    <div class="buttons"><button id="o-word" class="ghost">Word</button><button id="o-print" class="ghost">PDF</button>
       <button id="o-share" class="ghost">Share</button><button id="o-close" class="primary">Close</button></div>`, (d) => {
     d.classList.add("wide");
     d.querySelector("#o-close").onclick = closeDialog;
@@ -2395,8 +2396,9 @@ function showOutline(list = currentList(), texts = null) {
     d.querySelector("#o-share").onclick = () =>
       sendText(outlineText(list), list.name || "Outline", "Copied the outline.");
     d.querySelector("#o-word").onclick = () => sendFile(outlineDocx(list), list.name || "Outline");
-    // the print screen can also save it as a PDF (Share → Save to Files); what is printed: see @media print
-    d.querySelector("#o-print").onclick = () => window.print();
+    // a PDF file (printing from the page does nothing in an app on the iPad's Home Screen); the share
+    // sheet then offers Print, Save to Files, Mail…
+    d.querySelector("#o-print").onclick = () => sendFile(outlinePdf(list), list.name || "Outline");
     document.body.classList.add("outline-open");
     renderOutline(list);
   });
@@ -2665,6 +2667,12 @@ async function prepareExport(list) {
   }
   await Promise.all(jobs);
   if (exportLang() === lang && (!target || bibleCache[target.id])) exportWait = "";
+  if (exportLang() === lang && lang && !exportWait) {
+    const missing = passages(list.items).filter((it) => it.kind === "sermon" && sermonLang(it) !== lang
+      && !(paraCache[`${lang}/${it.code}`] || []).length).map((it) => it.code);
+    if (missing.length) exportWait = `Not in ${EXPORT_LANGS[lang]} at Message Hub: ${[...new Set(missing)].join(", ")}. ` +
+      "Those sermon texts stay as on this device.";
+  }
 }
 /** A note as formatted text in the outline. */
 function noteBlock(html) {
@@ -2771,7 +2779,8 @@ function runXml(r) {
 }
 const paraXml = (p) => `<w:p><w:pPr><w:pStyle w:val="${p.style}"/></w:pPr>${p.runs.map(runXml).join("")}</w:p>`;
 
-function outlineDocx(list) {
+/** The outline as paragraphs [{style, runs}]: for Word and for the PDF. */
+function outlineParas(list) {
   const paras = [{ style: "Title", runs: [{ text: list.name || "Outline" }] }];
   for (const it of list.items) {
     if (isNote(it)) { if (withNotes()) paras.push(...noteParas(it.text)); continue; }
@@ -2788,6 +2797,10 @@ function outlineDocx(list) {
     } else if (it.snippet) paras.push({ style: "Passage", runs: [{ text: it.snippet }] });
     if (it.note && withNotes()) paras.push(...noteParas(it.note));
   }
+  return paras;
+}
+function outlineDocx(list) {
+  const paras = outlineParas(list);
   const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
   const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W}><w:body>${paras.map(paraXml).join("")}` +
     '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>';
@@ -2822,6 +2835,162 @@ function outlineDocx(list) {
   };
   const name = (list.name || "Outline").replace(/[\\/:*?"<>|]+/g, "-").trim();
   return new File([zipFiles(files)], `${name}.docx`, { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+}
+
+// ---------------------------------------------------------------- the outline as a PDF
+/* Also made here, without a library: printing from the page does nothing in an app on the iPad's Home
+   Screen. The PDF's built-in fonts (Helvetica, Times, Courier) cover the Western European letters;
+   they have the widths of Arial, Times New Roman and Courier New, which a canvas measures. */
+const PDF_FONTS = {
+  sans: ["Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique", "Arial, Helvetica, sans-serif"],
+  serif: ["Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic", '"Times New Roman", Times, serif'],
+  mono: ["Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique", '"Courier New", Courier, monospace'],
+};
+const PDF_STYLES = {
+  Title: { size: 22, b: true, color: "324158", after: 14 },
+  Heading1: { size: 17, b: true, before: 12, after: 4, keep: true },
+  Heading2: { size: 14.5, b: true, before: 10, after: 3, keep: true },
+  Heading3: { size: 12.5, b: true, before: 8, after: 2, keep: true },
+  Reference: { size: 12.5, b: true, color: "324158", before: 16, after: 4, keep: true, rule: true },
+  Passage: { size: 11, font: "serif", color: "404B5A", after: 3, indent: 12, bar: true },
+  Normal: { size: 11, after: 4 },
+  ListItem: { size: 11, after: 2, indent: 28, hang: 16 },
+};
+const WIN_ANSI = { 0x20AC: 0x80, 0x201A: 0x82, 0x0192: 0x83, 0x201E: 0x84, 0x2026: 0x85, 0x2020: 0x86, 0x2021: 0x87,
+  0x02C6: 0x88, 0x2030: 0x89, 0x0160: 0x8A, 0x2039: 0x8B, 0x0152: 0x8C, 0x017D: 0x8E, 0x2018: 0x91, 0x2019: 0x92,
+  0x201C: 0x93, 0x201D: 0x94, 0x2022: 0x95, 0x2013: 0x96, 0x2014: 0x97, 0x02DC: 0x98, 0x2122: 0x99, 0x0161: 0x9A,
+  0x203A: 0x9B, 0x0153: 0x9C, 0x017E: 0x9E, 0x0178: 0x9F };
+/** Text as a PDF hex string in WinAnsi (letters the fonts do not have become "?"). */
+function pdfHex(t) {
+  let out = "";
+  for (const ch of t) {
+    const c = ch.codePointAt(0);
+    const b = (c >= 0x20 && c < 0x7F) || (c >= 0xA0 && c < 0x100) ? c : WIN_ANSI[c] || (c === 0x2212 ? 0x2D : 0x3F);
+    out += hex2(b);
+  }
+  return `<${out}>`;
+}
+/** UTF-16 hex string, for the document title. */
+const pdfUtf16 = (t) => { const s = String(t);
+  return `<FEFF${[...Array(s.length).keys()].map((k) => s.charCodeAt(k).toString(16).padStart(4, "0")).join("").toUpperCase()}>`; };
+
+function outlinePdf(list) {
+  const PW = 595.28, PH = 841.89, M = 56;
+  const ctx = document.createElement("canvas").getContext("2d");
+  const fonts = new Map();  // PDF font name → "F1", "F2"…
+  const fontRef = (fam, b, i) => {
+    const name = PDF_FONTS[fam][(b ? 1 : 0) + (i ? 2 : 0)];
+    if (!fonts.has(name)) fonts.set(name, `F${fonts.size + 1}`);
+    return fonts.get(name);
+  };
+  const measure = (t, fam, b, i, size) => {
+    ctx.font = `${i ? "italic " : ""}${b ? "bold " : ""}100px ${PDF_FONTS[fam][4]}`;
+    return (ctx.measureText(t.replace(/☑/g, "[x]").replace(/☐/g, "[ ]")).width * size) / 100;
+  };
+  const rgb = (hex) => [0, 2, 4].map((k) => +(parseInt(hex.slice(k, k + 2), 16) / 255).toFixed(3)).join(" ");
+  const num = (v) => +v.toFixed(2);
+  const pages = [];
+  let ops, y;
+  const newPage = () => { ops = []; pages.push(ops); y = PH - M; };
+  newPage();
+
+  for (const p of outlineParas(list)) {
+    const st = PDF_STYLES[p.style] || PDF_STYLES.Normal, size = st.size, lh = size * 1.38;
+    let runs = p.runs, prefix = null;
+    if (p.style === "ListItem" && runs[0] && typeof runs[0].text === "string" && runs[0].text.includes("\t")) {
+      prefix = runs[0].text.split("\t")[0].replace("☑", "[x]").replace("☐", "[ ]");
+      runs = runs.slice(1);
+    }
+    // the words, each with its look
+    const toks = [];
+    for (const r of runs) {
+      if (r.br) { toks.push({ br: true }); continue; }
+      const f = r.fmt || {};
+      const fam = f.font === "Courier New" ? "mono" : f.font === "Georgia" ? "serif" : f.font ? "sans" : st.font || "sans";
+      const look = { fam, b: !!(f.b || st.b), i: !!f.i, u: !!f.u, s: !!f.s, color: f.color || st.color || "1F2733", fill: f.fill };
+      String(r.text).replace(/☑/g, "[x]").replace(/☐/g, "[ ]").split("\n").forEach((line, k) => {
+        if (k) toks.push({ br: true });
+        for (const t of line.replace(/[\t ]/g, " ").split(/( +)/)) {
+          if (t) toks.push({ ...look, t, space: t[0] === " ", w: measure(t, fam, look.b, look.i, size) });
+        }
+      });
+    }
+    // into lines
+    const x0 = M + (st.indent || 0), avail = PW - M - x0, lines = [[]];
+    let w = 0;
+    for (const tk of toks) {
+      let line = lines[lines.length - 1];
+      if (tk.br) { lines.push([]); w = 0; continue; }
+      if (tk.space && !line.length) continue;
+      if (!tk.space && line.length && w + tk.w > avail) {
+        while (line.length && line[line.length - 1].space) line.pop();
+        line = []; lines.push(line); w = 0;
+      }
+      line.push(tk); w += tk.w;
+    }
+    // onto the pages
+    if (y < PH - M) y -= st.before || 0;
+    const need = lh * Math.min(lines.length, 2) + (st.keep ? lh * 2 : 0);
+    if (y - need < M) newPage();
+    if (st.rule) {
+      ops.push(`0.835 0.863 0.894 RG 0.5 w ${M} ${num(y + 2)} m ${num(PW - M)} ${num(y + 2)} l S`);
+      y -= 6;
+    }
+    lines.forEach((line, k) => {
+      if (y - lh < M) newPage();
+      const base = y - size * 1.02;
+      if (st.bar) ops.push(`0.835 0.863 0.894 RG 1.5 w ${M + 2} ${num(y)} m ${M + 2} ${num(y - lh - (k === lines.length - 1 ? st.after || 0 : 0))} l S`);
+      if (prefix && k === 0) {
+        ops.push(`BT /${fontRef("sans", false, false)} ${size} Tf ${rgb("1F2733")} rg ${num(x0 - st.hang)} ${num(base)} Td ${pdfHex(prefix)} Tj ET`);
+      }
+      // words that look the same go out as one piece of text
+      const same = (a, b) => a.fam === b.fam && a.b === b.b && a.i === b.i && a.u === b.u && a.s === b.s
+        && a.color === b.color && a.fill === b.fill;
+      const groups = [];
+      for (const tk of line) {
+        const g = groups[groups.length - 1];
+        if (g && same(g, tk)) { g.t += tk.t; g.w += tk.w; g.space = g.space && tk.space; } else groups.push({ ...tk });
+      }
+      let x = x0;
+      for (const tk of groups) {
+        if (tk.fill) ops.push(`${rgb(tk.fill)} rg ${num(x)} ${num(base - size * 0.25)} ${num(tk.w)} ${num(size * 1.2)} re f`);
+        if (!tk.space) ops.push(`BT /${fontRef(tk.fam, tk.b, tk.i)} ${size} Tf ${rgb(tk.color)} rg ${num(x)} ${num(base)} Td ${pdfHex(tk.t)} Tj ET`);
+        if (tk.u || tk.s) {
+          const ly = tk.u ? base - size * 0.12 : base + size * 0.3;
+          ops.push(`${rgb(tk.color)} RG ${num(size * 0.06)} w ${num(x)} ${num(ly)} m ${num(x + tk.w)} ${num(ly)} l S`);
+        }
+        x += tk.w;
+      }
+      y -= lh;
+    });
+    y -= st.after || 0;
+  }
+
+  // page numbers, then the file itself
+  const foot = fontRef("sans", false, false);
+  pages.forEach((o, k) => {
+    const t = `${k + 1} / ${pages.length}`;
+    o.push(`BT /${foot} 8.5 Tf 0.55 0.6 0.66 rg ${num(PW / 2 - measure(t, "sans", false, false, 8.5) / 2)} ${M / 2} Td ${pdfHex(t)} Tj ET`);
+  });
+  const objs = ["", ""];  // 1: the catalog, 2: the page tree (filled in below)
+  const add = (s) => objs.push(s);
+  const fontObjs = [...fonts].map(([name, id]) => `/${id} ${add(`<< /Type /Font /Subtype /Type1 /BaseFont /${name} /Encoding /WinAnsiEncoding >>`)} 0 R`);
+  const res = `<< /Font << ${fontObjs.join(" ")} >> >>`;
+  const kids = pages.map((o) => {
+    const content = o.join("\n");
+    const c = add(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+    return `${add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources ${res} /Contents ${c} 0 R >>`)} 0 R`;
+  });
+  objs[0] = "<< /Type /Catalog /Pages 2 0 R >>";
+  objs[1] = `<< /Type /Pages /Kids [${kids.join(" ")}] /Count ${kids.length} >>`;
+  const info = add(`<< /Title ${pdfUtf16(list.name || "Outline")} /Producer (Bible Present) >>`);
+  let out = "%PDF-1.4\n";
+  const offsets = objs.map((o, k) => { const at = out.length; out += `${k + 1} 0 obj\n${o}\nendobj\n`; return at; });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}`;
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R /Info ${info} 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  const name = (list.name || "Outline").replace(/[\\/:*?"<>|]+/g, "-").trim();
+  return new File([new TextEncoder().encode(out)], `${name}.pdf`, { type: "application/pdf" });
 }
 
 /** A zip file (stored, not compressed) of {name: text}. */
@@ -3459,6 +3628,12 @@ async function init() {
   $("list-outline").onclick = () => showOutline();
   $("note-word").onclick = () => exportAllNotes("word");
   $("note-pdf").onclick = () => exportAllNotes("pdf");
+  $("note-fold").onclick = () => {  // all passages' whole texts open, or all shut again
+    const all = [...$("note-body").querySelectorAll("details.passage-full")];
+    const open = !all.every((d) => d.open);
+    for (const d of all) d.open = open;
+    $("note-fold").textContent = open ? "▴ Fold all" : "▾ All texts";
+  };
   $("share-file").onclick = shareFile;
   $("share-text").onclick = shareText;
   $("connect-btn").onclick = () => connectDialog(false);  // not the click event: that would mean "restore"
