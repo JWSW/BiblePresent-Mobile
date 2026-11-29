@@ -1474,8 +1474,10 @@ function initNoteEditor() {
   for (const b of $("note-tools").querySelectorAll("button")) {
     b.addEventListener("pointerdown", (e) => e.preventDefault());  // keep the cursor (and keyboard) in the note
     b.onclick = () => {
-      if (b.id === "note-num") {  // numbered headings on / off (this device; shown, not saved in the notes)
-        store.set("numberedHeadings", !numberedHeadings());
+      if (b.id === "note-num") {  // numbered headings on / off: saved with the list (synced)
+        const l = noteSession && noteSession.numList;
+        if (l && l.id) { l.numbered = !l.numbered; if (!l.numbered) delete l.numbered; saveLists(); }
+        else store.set("numberedHeadings", !numberedHeadings());
         renumberHeadings(); updateToolbar();
         toast(numberedHeadings() ? "Numbered headings: 1., 1.1 … through all notes of the list" : "Headings without numbers");
         return;
@@ -1528,14 +1530,19 @@ function listNote(it, list) {
 function editListNote(it) {
   const list = currentList(), n = listNote(it, list);
   n.focus = !n.html;
+  n.numList = list;
   n.before = () => list.items.slice(0, Math.max(0, list.items.indexOf(it))).map((x) => (isNote(x) ? x.text : x.note));
   openNoteEditor(n);
 }
 
-/* Numbered headings (a choice of this device): Heading 1., 2., …; Subheading 1.1, 1.2, …; the Title is not
-   numbered. The numbers run on through all notes of the list, in the order of the list, so a single note
-   shows the same numbers as All notes and the outline. They are shown, never saved in the note. */
-const numberedHeadings = () => store.get("numberedHeadings", false);
+/* Numbered headings: Heading 1., 2., …; Subheading 1.1, 1.2, …; the Title is not numbered. The numbers run on
+   through all notes of the list, in the order of the list, so a single note shows the same numbers as All
+   notes and the outline. On or off is saved with the list (and so synced to the other devices); the numbers
+   themselves are worked out when shown, so they stay right when items move. Notes of the laptop's service
+   list (console) use a choice of this device. */
+function numberedHeadings(list = noteSession && noteSession.numList) {
+  return list && list.id ? Boolean(list.numbered) : store.get("numberedHeadings", false);
+}
 function headingNumber(tag, c) {
   if (tag === "H2") { c.h2++; c.h3 = 0; return `${c.h2}.`; }
   if (tag === "H3") { c.h3++; return c.h2 ? `${c.h2}.${c.h3}` : `${c.h3}.`; }
@@ -1563,7 +1570,7 @@ function openAllNotes() {
   const list = currentList();
   if (!list.items.length) return toast("The list is empty.");
   openNoteEditor({ all: true, title: `All notes · ${list.name || "this list"}`, sessions: list.items.map((it) => listNote(it, list)),
-                   exportList: () => list });
+                   exportList: () => list, numList: list });
 }
 /** All notes as a Word document or a PDF: the references and the notes, without the texts. */
 function exportAllNotes(kind) {
@@ -1799,7 +1806,7 @@ async function syncOpen(text, key) {
 /* What counts as a change: not the preview line of a sermon item (each device fills that in itself). */
 function syncJson(v) { return JSON.stringify(v, (k, x) => (k === "snippet" ? undefined : x)); }
 /** A short fingerprint of a list: tells whether it changed here since the last sync. */
-function listHash(l) { return strHash(syncJson([l.name || "", l.items])); }
+function listHash(l) { return strHash(syncJson(l.numbered ? [l.name || "", l.items, 1] : [l.name || "", l.items])); }
 /** Every item gets a lasting id (u), so two versions of a list can be merged item by item. Made from the
     item itself, so devices that have the same list give its items the same ids. */
 function ensureUids(list) {
@@ -1843,9 +1850,13 @@ function mergeLists(base, local, remote) {
   const bn = base ? base.name : null;
   const name = local.name === remote.name || bn === local.name ? remote.name : bn === remote.name ? local.name
     : localNewer ? local.name : remote.name;
-  return { name, items: out, lost };
+  const bo = base ? Boolean(base.numbered) : null, lo = Boolean(local.numbered), ro = Boolean(remote.numbered);
+  const numbered = lo === ro || bo === lo ? ro : bo === ro ? lo : localNewer ? lo : ro;  // as the name
+  return { name, numbered, items: out, lost };
 }
-const syncCopy = (l) => JSON.parse(JSON.stringify({ name: l.name || "", items: l.items }));
+const syncCopy = (l) => JSON.parse(JSON.stringify({ name: l.name || "", items: l.items, ...(l.numbered ? { numbered: true } : {}) }));
+/** Numbered headings on (true) or off (no field) for a list. */
+function setNumbered(l, on) { if (on) l.numbered = true; else delete l.numbered; }
 function strHash(s) {
   let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
   for (let i = 0; i < s.length; i++) {
@@ -1939,17 +1950,20 @@ async function syncTakeIn(st, key, id, ver, data) {
   }
   const list = { id, name: String((p.list && p.list.name) || ""), items: ((p.list && p.list.items) || []).filter(validItem),
                  changed: (p.list && p.list.changed) || p.t || Date.now() };
+  setNumbered(list, p.list && p.list.numbered);
   ensureUids(list);
   const hash = listHash(list);
   if (!local) state.lists.push(list);
   else if (!dirty || listHash(local) === hash) {
     keepSnippets(list.items, local.items);
     local.name = list.name; local.items = list.items; local.changed = list.changed;
+    setNumbered(local, list.numbered);
   } else {  // changed on both devices: merged (see mergeLists); the merged list is sent back
     ensureUids(local);
     const m = mergeLists(rec && !rec.deleted ? rec.base : null, local, list);
     keepSnippets(m.items, local.items);
     local.name = m.name;
+    setNumbered(local, m.numbered);
     local.items = m.items;
     local.changed = Math.max(local.changed || 0, list.changed || 0);
     for (const old of m.lost) {
@@ -2190,7 +2204,8 @@ const HELP = [
         <b>Aa</b> for the colour of the text and the font (Serif, Rounded, Typewriter, Handwriting); bullets, numbers and a checklist (tap the circle to tick it off).
         Select text first, or choose before you type.
         <b>1.1</b> numbers the headings (Heading 1., 2. …, Subheading 1.1, 1.2 …) through all notes of the list in its order, so a single note,
-        All notes and the Word / PDF have the same numbers. The Title is not numbered.</li>
+        All notes and the Word / PDF have the same numbers. The Title is not numbered. It is saved with the list, so
+        your other devices show the numbers too.</li>
     <li>Quicker: start a line with <code>- </code> for bullets, <code>1. </code> for numbers or <code>[] </code> for a checklist. Return on an empty line ends the list.</li>
     <li><b>Undo</b>: ↶ and ↷ in the toolbar, the undo key above the keyboard, or swipe left with three fingers (right to redo).</li></ul>
     <img class="help-anim" data-src="help/note.webp" alt="Writing a note on John 3:16 to 18 with a title, bullets, a checklist and a green marker">
@@ -2836,7 +2851,7 @@ const paraXml = (p) => `<w:p><w:pPr><w:pStyle w:val="${p.style}"/></w:pPr>${p.ru
 /** The outline as paragraphs [{style, runs}]: for Word and for the PDF. */
 function outlineParas(list) {
   const paras = [{ style: "Title", runs: [{ text: list.name || "Outline" }] }];
-  const num = numberedHeadings() ? { h2: 0, h3: 0 } : null;  // the same numbers as in the notes
+  const num = numberedHeadings(list) ? { h2: 0, h3: 0 } : null;  // the same numbers as in the notes
   for (const it of list.items) {
     if (isNote(it)) { if (withNotes()) paras.push(...noteParas(it.text, num)); continue; }
     const { label, src, paras: texts } = exportItem(it);

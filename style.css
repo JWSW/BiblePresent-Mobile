@@ -508,5 +508,10 @@ button.live { background: var(--coral); border-color: var(--coral); color: #fff;
 }
 
 /* numbered headings in the notes (shown, never saved in the note) */
+/* The number hangs in the heading's left padding (out of the text flow), so on the iPad the cursor of an
+   empty heading stands after the number, where the typing goes, not in front of it. */
+.note-editor h2[data-num], .note-editor h3[data-num] { position: relative; padding-left: 1.9em; }
+.note-editor h3[data-num] { padding-left: 2.8em; }
 .note-editor h2[data-num]::before, .note-editor h3[data-num]::before {
-  content: attr(data-num) "\00a0\00a0"; color: var(--coral); font-variant-numeric: tabular-nums; }
+  content: attr(data-num); position: absolute; left: 0; color: var(--coral); font-variant-numeric: tabular-nums;
+  pointer-events: none; user-select: none; -webkit-user-select: none; }
