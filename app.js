@@ -324,10 +324,11 @@ async function api(path) {
   return res.json();
 }
 /** Message Hub's markup out of a paragraph: "@@" starts a Scripture line and "%#" / "%%" a song line
-    (both become a new line), "^^word^^" marks the KJV's italics, and a stray "\" is a typo in the source. */
+    (both become a new line), "^^word^^" marks the KJV's italics, "++word++" emphasis, "**title**" a title,
+    "==" a heading, and a stray "\" is a typo in the source. */
 function cleanText(t) {
   return (t || "").replace(/[\u0002\u0003\u001f]/g, "").replace(/[\r\n]+/g, " ").replace(/\s+/g, " ")
-    .replace(/\^\^/g, "").replace(/\\/g, "").replace(/\s*(@@|%[#%])\s*/g, "\n").replace(/ {2,}/g, " ").trim();
+    .replace(/\^\^|\+\+|\*\*|==/g, "").replace(/\\/g, "").replace(/\s*(@@|%[#%])\s*/g, "\n").replace(/ {2,}/g, " ").trim();
 }
 function sermonTitle(code, lang) {
   const info = state.sermonIndex[code] || {};
@@ -1246,7 +1247,7 @@ function openNoteEditor(s) {
   $("note-delete").classList.toggle("hidden", !!s.all);
   for (const id of ["note-word", "note-pdf"]) $(id).classList.toggle("hidden", !s.all);
   $("note-fold").classList.toggle("hidden", !(s.all && s.sessions.some((n) => n.passage)));
-  $("note-fold").textContent = "▾ All texts";
+  $("note-fold").textContent = store.get("notesUnfold", false) ? "▴ Fold all" : "▾ All texts";
   if (s.all && s.exportList) prepareExport(s.exportList());  // the Bible texts etc. ready for Word / PDF
   const body = $("note-body");
   body.innerHTML = "";
@@ -1264,6 +1265,8 @@ function openNoteEditor(s) {
       if (ed) body.append(ed);
     }
   } else body.append(makeEditor(s));
+  s.numStart = s.all || !s.before ? { h2: 0, h3: 0 } : headingCounts(s.before());
+  renumberHeadings();
   showNotePassage(s.all ? {} : s);
   $("note-pane").classList.remove("hidden");
   setMode("browse");  // phones: the editor is on the left side
@@ -1298,6 +1301,7 @@ function noteChanged(ed) {
   if (!noteSession || !ed || !ed._note) return;
   ed._note.save(cleanNote(ed.innerHTML));
   markEmpty(ed);
+  renumberHeadings();
   clearTimeout(noteRender);
   noteRender = setTimeout(renderList, 400);  // the preview in the list
 }
@@ -1391,7 +1395,8 @@ function updateToolbar() {
   const marker = currentMarker(), color = currentColor(), font = currentFont();
   for (const b of $("note-tools").querySelectorAll("button")) {
     let on = false;
-    if (b.dataset.cmd === "hilite") on = !!marker;
+    if (b.id === "note-num") on = numberedHeadings();
+    else if (b.dataset.cmd === "hilite") on = !!marker;
     else if (b.dataset.cmd === "textstyle") on = !!(color || font);
     else if (b.dataset.marker) on = b.dataset.marker === (marker || "none");
     else if (b.dataset.color !== undefined) on = b.dataset.color === (color || "");
@@ -1469,6 +1474,12 @@ function initNoteEditor() {
   for (const b of $("note-tools").querySelectorAll("button")) {
     b.addEventListener("pointerdown", (e) => e.preventDefault());  // keep the cursor (and keyboard) in the note
     b.onclick = () => {
+      if (b.id === "note-num") {  // numbered headings on / off (this device; shown, not saved in the notes)
+        store.set("numberedHeadings", !numberedHeadings());
+        renumberHeadings(); updateToolbar();
+        toast(numberedHeadings() ? "Numbered headings: 1., 1.1 … through all notes of the list" : "Headings without numbers");
+        return;
+      }
       const panel = { hilite: "marker-colors", textstyle: "text-styles" }[b.dataset.cmd];
       if (panel) {  // the colours (and fonts) to choose from
         for (const id of ["marker-colors", "text-styles"]) $(id).classList.toggle("hidden", id !== panel || !$(id).classList.contains("hidden"));
@@ -1515,9 +1526,37 @@ function listNote(it, list) {
   };
 }
 function editListNote(it) {
-  const n = listNote(it, currentList());
+  const list = currentList(), n = listNote(it, list);
   n.focus = !n.html;
+  n.before = () => list.items.slice(0, Math.max(0, list.items.indexOf(it))).map((x) => (isNote(x) ? x.text : x.note));
   openNoteEditor(n);
+}
+
+/* Numbered headings (a choice of this device): Heading 1., 2., …; Subheading 1.1, 1.2, …; the Title is not
+   numbered. The numbers run on through all notes of the list, in the order of the list, so a single note
+   shows the same numbers as All notes and the outline. They are shown, never saved in the note. */
+const numberedHeadings = () => store.get("numberedHeadings", false);
+function headingNumber(tag, c) {
+  if (tag === "H2") { c.h2++; c.h3 = 0; return `${c.h2}.`; }
+  if (tag === "H3") { c.h3++; return c.h2 ? `${c.h2}.${c.h3}` : `${c.h3}.`; }
+  return "";
+}
+/** The counts after these notes (html), to go on from. */
+function headingCounts(htmls) {
+  const c = { h2: 0, h3: 0 }, t = document.createElement("template");
+  for (const h of htmls) {
+    if (!h) continue;
+    t.innerHTML = noteHtml(h);
+    for (const x of t.content.querySelectorAll("h2, h3")) headingNumber(x.tagName, c);
+  }
+  return c;
+}
+/** The numbers in front of the headings of the open note(s). */
+function renumberHeadings() {
+  const heads = $("note-body").querySelectorAll(".note-editor h2, .note-editor h3");
+  if (!noteSession || !numberedHeadings()) { for (const h of heads) delete h.dataset.num; return; }
+  const c = { ...(noteSession.numStart || { h2: 0, h3: 0 }) };
+  for (const h of heads) h.dataset.num = headingNumber(h.tagName, c);
 }
 /** All notes of the list as one document, in the order of the list; the passages are headings in it. */
 function openAllNotes() {
@@ -2145,11 +2184,13 @@ const HELP = [
     <li>A note opens on the left. Tap another note in the list to switch; <b>Done</b> closes it. An empty note is removed.</li>
     <li><b>All notes</b> (under the list) shows every note of the list as one document, in the order of the list, with the passages as headings in between.
         <b>▾ whole text</b> next to a passage unfolds all its verses or paragraphs (with their formatting); <b>▴ fold shut</b> folds them again.
-        <b>▾ All texts</b> at the top unfolds every passage at once (<b>▴ Fold all</b> folds them all). Write anywhere: under a passage that has no note yet too (“Add a note…”).
+        <b>▾ All texts</b> at the top unfolds every passage at once (<b>▴ Fold all</b> folds them all); All notes opens that way again next time. Write anywhere: under a passage that has no note yet too (“Add a note…”).
         <b>Word</b> and <b>PDF</b> at the top make a document of it (the references and your notes; for the full texts too, use Outline).</li>
     <li>The toolbar: Title, Heading, Subheading and Body; <b>B</b> <i>I</i> <u>U</u> <s>S</s>; the marker (tap <b>A</b>, then a colour; ✕ removes it);
         <b>Aa</b> for the colour of the text and the font (Serif, Rounded, Typewriter, Handwriting); bullets, numbers and a checklist (tap the circle to tick it off).
-        Select text first, or choose before you type.</li>
+        Select text first, or choose before you type.
+        <b>1.1</b> numbers the headings (Heading 1., 2. …, Subheading 1.1, 1.2 …) through all notes of the list in its order, so a single note,
+        All notes and the Word / PDF have the same numbers. The Title is not numbered.</li>
     <li>Quicker: start a line with <code>- </code> for bullets, <code>1. </code> for numbers or <code>[] </code> for a checklist. Return on an empty line ends the list.</li>
     <li><b>Undo</b>: ↶ and ↷ in the toolbar, the undo key above the keyboard, or swipe left with three fingers (right to redo).</li></ul>
     <img class="help-anim" data-src="help/note.webp" alt="Writing a note on John 3:16 to 18 with a title, bullets, a checklist and a green marker">
@@ -2654,6 +2695,7 @@ function passageFold(it, sub) {
   d.addEventListener("toggle", () => {
     if (d.open && !fill() && it.kind === "sermon") loadSermonParas(it).then(fill);
   });
+  d.open = store.get("notesUnfold", false);  // as the last ▾ All texts / ▴ Fold all left it
   return d;
 }
 /** What the export is waiting for: "" when ready; otherwise a line to show. */
@@ -2736,12 +2778,17 @@ const markerHex = (name) => { const [r, g, b, a] = MARKERS[name]; return [r, g, 
 const xml = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 /** A note as Word paragraphs: [{style, runs: [{text, fmt} | {br}]}]. */
-function noteParas(html) {
+function noteParas(html, num = null) {
   const t = document.createElement("template");
   t.innerHTML = cleanNote(noteHtml(html));
   const out = [];
   let cur = null;
   const para = (style, prefix) => { cur = { style, runs: prefix ? [{ text: prefix, fmt: {} }] : [] }; out.push(cur); };
+  const heading = (tag) => {  // numbered headings: the number in front, counting on through the notes (num)
+    para({ H1: "Heading1", H2: "Heading2", H3: "Heading3" }[tag] || "Normal");
+    const n = num && headingNumber(tag, num);
+    if (n) cur.runs.push({ text: `${n} `, fmt: {} });
+  };
   const walk = (node, fmt) => {
     for (const c of node.childNodes) {
       if (c.nodeType === 3) { if (!cur) para("Normal"); cur.runs.push({ text: c.data, fmt }); continue; }
@@ -2750,7 +2797,7 @@ function noteParas(html) {
       if (tag === "UL" || tag === "OL" || (/^(DIV|P|H1|H2|H3)$/.test(tag) && c.querySelector("div, p, h1, h2, h3, ul, ol"))) {
         cur = null; walk(c, fmt); cur = null; continue;  // holds blocks of its own
       }
-      if (/^(DIV|P|H1|H2|H3)$/.test(tag)) { para({ H1: "Heading1", H2: "Heading2", H3: "Heading3" }[tag] || "Normal"); walk(c, fmt); cur = null; continue; }
+      if (/^(DIV|P|H1|H2|H3)$/.test(tag)) { heading(tag); walk(c, fmt); cur = null; continue; }
       if (tag === "LI") {
         const list = c.parentElement;
         para("ListItem", list.classList.contains("checklist") ? (c.classList.contains("checked") ? "☑\t" : "☐\t")
@@ -2789,8 +2836,9 @@ const paraXml = (p) => `<w:p><w:pPr><w:pStyle w:val="${p.style}"/></w:pPr>${p.ru
 /** The outline as paragraphs [{style, runs}]: for Word and for the PDF. */
 function outlineParas(list) {
   const paras = [{ style: "Title", runs: [{ text: list.name || "Outline" }] }];
+  const num = numberedHeadings() ? { h2: 0, h3: 0 } : null;  // the same numbers as in the notes
   for (const it of list.items) {
-    if (isNote(it)) { if (withNotes()) paras.push(...noteParas(it.text)); continue; }
+    if (isNote(it)) { if (withNotes()) paras.push(...noteParas(it.text, num)); continue; }
     const { label, src, paras: texts } = exportItem(it);
     paras.push({ style: "Reference", runs: [{ text: label }] });
     if (!withTexts()) { /* the references (and notes) only */ }
@@ -2802,7 +2850,7 @@ function outlineParas(list) {
         paras.push({ style: "Passage", runs: [{ text: `${n} `, fmt: { b: true, color: "E3815F", font: "Calibri" } }, ...runs] });
       }
     } else if (it.snippet) paras.push({ style: "Passage", runs: [{ text: it.snippet }] });
-    if (it.note && withNotes()) paras.push(...noteParas(it.note));
+    if (it.note && withNotes()) paras.push(...noteParas(it.note, num));
   }
   return paras;
 }
@@ -3351,7 +3399,10 @@ function offerHandoff() {
       <button id="h-no" class="ghost">Not now</button>
       <button id="h-replace" class="ghost">Replace the laptop's list</button>
       <button id="h-add" class="primary">Add to the end of the laptop's list</button></div>`, (d) => {
-    const send = (mode) => { cmd("list", { mode, name: h.name, service: h.items.map(toService) }); closeDialog(); toast("List sent to the laptop"); };
+    const send = (mode) => {
+      cmd("list", { mode, name: h.name, service: h.items.map(toService) }); closeDialog();
+      toast(mode === "replace" ? "List sent: the laptop may ask there first; its old list is kept" : "List sent to the laptop");
+    };
     d.querySelector("#h-add").onclick = () => send("append");
     d.querySelector("#h-replace").onclick = () => send("replace");
     d.querySelector("#h-no").onclick = closeDialog;
@@ -3384,7 +3435,15 @@ function consoleNote(w) {
     },
   };
 }
-const editConsoleNote = (w) => openNoteEditor(consoleNote(w));
+function editConsoleNote(w) {
+  const n = consoleNote(w);
+  if (n.save) n.before = () => {  // the notes above it, for numbered headings
+    const all = weave(conn.remote ? conn.remote.service : [], consolePlan()).map(consoleNote);
+    const at = all.findIndex((x) => x.target && x.target === n.target);
+    return (at < 0 ? [] : all.slice(0, at)).map((x) => x.html);
+  };
+  openNoteEditor(n);
+}
 function openAllConsoleNotes() {
   if (!conn.remote) return;
   openNoteEditor({ all: true, title: "All notes", sessions: weave(conn.remote.service, consolePlan()).map(consoleNote),
@@ -3695,6 +3754,7 @@ async function init() {
     const all = [...$("note-body").querySelectorAll("details.passage-full")];
     const open = !all.every((d) => d.open);
     for (const d of all) d.open = open;
+    store.set("notesUnfold", open);  // remembered: All notes opens like this next time
     $("note-fold").textContent = open ? "▴ Fold all" : "▾ All texts";
   };
   $("share-file").onclick = shareFile;

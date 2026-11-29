@@ -506,3 +506,7 @@ button.live { background: var(--coral); border-color: var(--coral); color: #fff;
   .sermon-list-col { width: auto; flex: 1; }
   .para-col { flex: 1.4; }
 }
+
+/* numbered headings in the notes (shown, never saved in the note) */
+.note-editor h2[data-num]::before, .note-editor h3[data-num]::before {
+  content: attr(data-num) "\00a0\00a0"; color: var(--coral); font-variant-numeric: tabular-nums; }
