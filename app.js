@@ -2862,17 +2862,19 @@ function lexLines(code, extra) {
   if (def && !/[.!?]$/.test(def)) def += ".";
   const gloss = lexGloss(e);
   const head = (x) => `<b>(${lexLang(x).short}) ${esc(x.xlit)}</b>${lexGloss(x) ? ` “${esc(lexGloss(x))}”` : ""} – ${x.code}`;
+  // every format starts with the tapped KJV word ("→": an entry reached from it through the links)
+  const tapped = `<b>${esc(lex.word)}</b>${fmt === "full" || fmt === "verse" ? ` (${esc(lex.ref)})` : ""}` +
+                 (code === lex.trail[0] ? " – " : " → ");
   let lines;
   if (fmt === "verse") {
-    lines = [`<b>${esc(lex.word)}</b> (${esc(lex.ref)}) – (${L.short}) <i>${esc(e.xlit)}</i>${gloss ? ` “${esc(gloss)}”` : ""} – ${code}: ${esc(def)}`];
+    lines = [`${tapped}(${L.short}) <i>${esc(e.xlit)}</i>${gloss ? ` “${esc(gloss)}”` : ""} – ${code}: ${esc(def)}`];
   } else {
-    lines = [head(e)];
+    lines = [tapped + head(e)];
     if (fmt === "full") lines[0] += ` ${esc(e.lemma)}`;
     if (fmt !== "short" && def) lines.push(esc(def));
     if (fmt === "full") {
       if (e.deriv) lines.push(`<i>Origin:</i> ${esc(lexTidy(e.deriv))}`);
       if (e.kjv) lines.push(`<i>KJV:</i> ${esc(lexTidy(e.kjv))}`);
-      lines.push(`<i>${esc(lex.word)}</i> (${esc(lex.ref)})`);
     }
   }
   for (const c of extra) { const x = lexEntry(c); if (x) lines.push(`${head(x)}`.replace(/^<b>(.*?)<\/b>/, "<b>$1</b> =")); }
