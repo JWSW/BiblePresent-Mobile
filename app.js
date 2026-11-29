@@ -2214,7 +2214,9 @@ const HELP = [
     <li><b>Undo</b>: ↶ and ↷ in the toolbar, the undo key above the keyboard, or swipe left with three fingers (right to redo).</li>
     <li><b>KJV · Strong's</b> (above a note on a Bible text, and in All notes when a text is unfolded) shows the passage in the
       King James Version with Strong's numbers, whatever Bible you use. Tap a dotted word for the Hebrew or Greek word with
-      its meaning, origin and KJV renderings; <b>Add to note</b> puts it where your cursor was in the note. It is only for
+      its meaning, origin and KJV renderings (Greek blue, Hebrew coral). Tap a linked word or a related word to go there;
+      <b>‹ Back</b> or the trail on top takes you back. <b>+</b> at a related word adds it to the note as well. Choose how it goes
+      into the note under <b>Add as</b> (the preview shows it); <b>Add to note</b> puts it where your cursor was. It is only for
       study here, never on the screen. The first time it loads about 9 MB (then it also works offline).</li></ul>
     <img class="help-anim" data-src="help/note.webp" alt="Writing a note on John 3:16 to 18 with a title, bullets, a checklist and a green marker">
     <img class="help-anim" data-src="help/all-notes.webp" alt="All notes of the list as one document, and writing under Hebrews 11:1">`],
@@ -2823,51 +2825,135 @@ function lexEntry(code) {
   const e = strongs.dict && strongs.dict[code];
   return e && { code, lemma: e[0], xlit: e[1], pron: e[2], deriv: e[3], def: e[4], kjv: e[5] };
 }
-/** The entry as a line for the note (html) and as plain text. */
-function lexLine(e, word, ref) {
-  const tidy = (s) => String(s || "").replace(/^[\s,;]+/, "").replace(/\s+/g, " ").replace(/ ([,;.:])/g, "$1").trim();
-  let def = tidy(e.def);
-  if (def && !/[.!?]$/.test(def)) def += ".";
-  const kjv = tidy(e.kjv);
-  const plain = `${word} (${ref}) – ${e.code} ${e.lemma} ${e.xlit}: ${def}${kjv ? ` KJV: ${kjv}` : ""}`;
-  const html = `<b>${esc(word)}</b> (${esc(ref)}) – ${esc(e.code)} ${esc(e.lemma)} <i>${esc(e.xlit)}</i>: ${esc(def)}` +
-               `${kjv ? ` <i>KJV:</i> ${esc(kjv)}` : ""}`;
-  return { plain, html };
+/** Hebrew, Aramaic (the Hebrew dictionary's Aramaic words) or Greek. */
+function lexLang(e) {
+  if (e.code[0] === "G") return { key: "g", name: "Greek", short: "Gr.", part: "New Testament" };
+  return /^\(Aramaic\)/.test(e.deriv) ? { key: "a", name: "Aramaic", short: "Aram.", part: "Old Testament" }
+    : { key: "h", name: "Hebrew", short: "Hebr.", part: "Old Testament" };
 }
-/** The Hebrew / Greek word of a tapped KJV word. Numbers in the text (H1234) open that entry. */
+const lexTidy = (s) => String(s || "").replace(/^[\s,;]+/, "").replace(/\s+/g, " ").replace(/ ([,;.:])/g, "$1").trim();
+/** A few plain English words for the entry, from its KJV renderings: "(be-)love(-ed)" → "love". */
+function lexGloss(e) {
+  const terms = (e.kjv || "").replace(/\[[^\]]*\]/g, "").replace(/\([^)]*\)/g, "").replace(/[×+]/g, "")
+    .split(/[,;.]/).map((s) => s.replace(/\s+/g, " ").replace(/^-|-$/g, "").trim()).filter((s) => s && s.length < 30);
+  return [...new Set(terms)].slice(0, 3).join(", ");
+}
+/** The numbers an entry comes from (in its "origin"), and the entries that come from it (counted once). */
+const lexFrom = (e) => [...new Set((e.deriv.match(/\b[HG]\d+\b/g) || []))].filter((c) => c !== e.code && strongs.dict[c]);
+function lexChildren(code) {
+  if (!strongs.children) {
+    strongs.children = new Map();
+    for (const k of Object.keys(strongs.dict)) {
+      for (const p of lexFrom(lexEntry(k))) {
+        if (!strongs.children.has(p)) strongs.children.set(p, []);
+        strongs.children.get(p).push(k);
+      }
+    }
+  }
+  return (strongs.children.get(code) || []).slice().sort((a, b) => strongsCount(b) - strongsCount(a));
+}
+/* How an entry goes into a note; the choice is remembered on this device. */
+const LEX_FORMATS = { short: "Short", meaning: "With meaning", full: "Full", verse: "With the verse" };
+const lexFormat = () => (LEX_FORMATS[store.get("lexFormat")] ? store.get("lexFormat") : "meaning");
+/** The lines (html) for the note: the entry in the chosen format, then the ticked related words (short). */
+function lexLines(code, extra) {
+  const e = lexEntry(code), L = lexLang(e), fmt = lexFormat();
+  let def = lexTidy(e.def);
+  if (def && !/[.!?]$/.test(def)) def += ".";
+  const gloss = lexGloss(e);
+  const head = (x) => `<b>(${lexLang(x).short}) ${esc(x.xlit)}</b>${lexGloss(x) ? ` “${esc(lexGloss(x))}”` : ""} – ${x.code}`;
+  let lines;
+  if (fmt === "verse") {
+    lines = [`<b>${esc(lex.word)}</b> (${esc(lex.ref)}) – (${L.short}) <i>${esc(e.xlit)}</i>${gloss ? ` “${esc(gloss)}”` : ""} – ${code}: ${esc(def)}`];
+  } else {
+    lines = [head(e)];
+    if (fmt === "full") lines[0] += ` ${esc(e.lemma)}`;
+    if (fmt !== "short" && def) lines.push(esc(def));
+    if (fmt === "full") {
+      if (e.deriv) lines.push(`<i>Origin:</i> ${esc(lexTidy(e.deriv))}`);
+      if (e.kjv) lines.push(`<i>KJV:</i> ${esc(lexTidy(e.kjv))}`);
+      lines.push(`<i>${esc(lex.word)}</i> (${esc(lex.ref)})`);
+    }
+  }
+  for (const c of extra) { const x = lexEntry(c); if (x) lines.push(`${head(x)}`.replace(/^<b>(.*?)<\/b>/, "<b>$1</b> =")); }
+  return lines;
+}
+const htmlText = (h) => { const t = document.createElement("template"); t.innerHTML = h; return t.content.textContent; };
+
+/* The window of a tapped KJV word. lex: {word, ref (the tapped word and its verse, kept while going to other
+   entries), trail: [codes] (Back and the trail on top go back), ticked: Set of related words to add too}. */
+let lex = null;
 function showLexicon(code, word, ref, editor) {
-  const e = lexEntry(code);
-  if (!e) return toast(`${code} is not in Strong's dictionary.`);
-  const heb = code[0] === "H";
-  const link = (s) => esc(String(s).replace(/\s+/g, " ").replace(/ ([,;.:])/g, "$1").trim())
-    .replace(/\b([HG])(\d+)\b/g, '<button type="button" class="sref" data-s="$1$2">$1$2</button>')
-    .replace(/[֐-׿][֐-׿\s]*[֐-׿]|[֐-׿]/g, "<bdi>$&</bdi>");  // Hebrew in an English line
+  if (!lexEntry(code)) return toast(`${code} is not in Strong's dictionary.`);
+  lex = { word, ref, editor, trail: [code], ticked: new Set() };
+  renderLex();
+}
+function renderLex() {
+  const code = lex.trail[lex.trail.length - 1], e = lexEntry(code), L = lexLang(e);
+  const refBtn = (c, label) => {
+    const x = lexEntry(c);
+    if (!x) return esc(label || c);
+    return `<button type="button" class="sref l-${lexLang(x).key}" data-s="${c}">${esc(x.xlit)} <small>${lexLang(x).name} ${c}</small></button>`;
+  };
+  // "H7241 (רָבִיב)" in the text: one button with the transliteration and the language instead
+  const link = (s) => esc(lexTidy(s)).replace(/\b([HG]\d+)\b(?: \([^)]*\))?/g, (m, c) => refBtn(c, m));
+  const rel = (c) => {
+    const x = lexEntry(c);
+    return `<li><button type="button" class="rel-go" data-s="${c}"><span class="badge l-${lexLang(x).key}">${lexLang(x).short}</span>
+      <b>${esc(x.xlit)}</b> <span class="rel-lemma">${esc(x.lemma)}</span> ${lexGloss(x) ? `“${esc(lexGloss(x))}”` : ""} <small>${c}</small></button>
+      <button type="button" class="rel-tick${lex.ticked.has(c) ? " on" : ""}" data-s="${c}" aria-label="Add this word to the note too">${lex.ticked.has(c) ? "✓" : "+"}</button></li>`;
+  };
+  const from = lexFrom(e), kids = lexChildren(code).filter((c) => !from.includes(c));
+  const shown = lex.showAll ? kids : kids.slice(0, 8);
   const n = strongsCount(code);
+  const trail = lex.trail.map((c, i) => i === lex.trail.length - 1 ? `<span class="t-now">${esc(lexEntry(c).xlit)}</span>`
+    : `<button type="button" class="t-step" data-i="${i}">${esc(lexEntry(c).xlit)}</button>`).join(" › ");
+  const fmt = lexFormat();
   showDialog(`<div class="lex">
-    <div class="lex-head"><span class="lex-word">${esc(word)}</span><span class="lex-ref">${esc(ref)}</span></div>
-    <div class="lex-lemma" lang="${heb ? "he" : "el"}" dir="${heb ? "rtl" : "ltr"}">${esc(e.lemma)}</div>
-    <div class="lex-sub">${esc(e.xlit)}${e.pron ? ` · <i>${esc(e.pron)}</i>` : ""} · ${heb ? "Hebrew" : "Greek"} · Strong's ${esc(code)}</div>
-    <p class="lex-def">${link(e.def.replace(/^[\s,;]+/, ""))}</p>
+    <div class="lex-trail">${lex.trail.length > 1 ? '<button type="button" class="lex-back">‹ Back</button>' : ""}
+      <span class="t-word">${esc(lex.word)}</span> <span class="lex-ref">${esc(lex.ref)}</span>${lex.trail.length > 1 ? ` › ${trail}` : ""}</div>
+    <div class="lex-badge l-${L.key}">${L.name.toUpperCase()} · ${L.part}</div>
+    <div class="lex-lemma" lang="${L.key === "g" ? "el" : "he"}" dir="${L.key === "g" ? "ltr" : "rtl"}">${esc(e.lemma)}</div>
+    <div class="lex-sub l-${L.key}">${esc(e.xlit)}${e.pron ? ` · <i>${esc(e.pron)}</i>` : ""} · Strong's ${code}</div>
+    <p class="lex-def">${link(e.def)}</p>
     ${e.deriv ? `<p class="lex-small"><b>Origin</b> ${link(e.deriv)}</p>` : ""}
     ${e.kjv ? `<p class="lex-small"><b>In the KJV</b> ${link(e.kjv)}</p>` : ""}
-    <p class="lex-small">${n === 1 ? "Once" : `${n} times`} in the KJV</p>
+    <p class="lex-small">${n === 0 ? "Not" : n === 1 ? "Once" : `${n} times`} in the KJV</p>
+    ${from.length || kids.length ? `<div class="lex-rel">
+      ${from.length ? `<div class="rel-h">Comes from</div><ul>${from.map(rel).join("")}</ul>` : ""}
+      ${kids.length ? `<div class="rel-h">Words that come from it</div><ul>${shown.map(rel).join("")}</ul>
+        ${kids.length > shown.length ? `<button type="button" class="rel-more">${kids.length - shown.length} more…</button>` : ""}` : ""}
+      <div class="rel-tip">Tap a word to open it; + adds it to the note as well.</div></div>` : ""}
+    <div class="lex-fmt"><span>Add as</span>${Object.entries(LEX_FORMATS).map(([k, v]) =>
+      `<button type="button" class="fmt-opt${k === fmt ? " on" : ""}" data-f="${k}">${v}</button>`).join("")}</div>
+    <div class="lex-preview note-doc">${lexLines(code, [...lex.ticked]).map((l) => `<div>${l}</div>`).join("")}</div>
     <p class="lex-credit">Strong's dictionaries: Open Scriptures (CC-BY-SA) · KJV with Strong's numbers: CrossWire / eBible.org</p>
     <div class="buttons"><button id="lex-copy" class="ghost">Copy</button><button id="lex-close" class="ghost">Close</button>
       <button id="lex-add" class="primary">Add to note</button></div></div>`, (d) => {
     d.classList.add("lex-dialog");
-    const line = lexLine(e, word, ref);
+    const go = (c) => { if (lexEntry(c)) { lex.trail.push(c); lex.showAll = false; renderLex(); d.scrollTop = 0; } };
     d.querySelector("#lex-close").onclick = closeDialog;
+    const back = d.querySelector(".lex-back");
+    if (back) back.onclick = () => { lex.trail.pop(); renderLex(); };
+    for (const b of d.querySelectorAll(".t-step")) b.onclick = () => { lex.trail.length = +b.dataset.i + 1; renderLex(); };
+    for (const b of d.querySelectorAll(".sref, .rel-go")) b.onclick = () => go(b.dataset.s);
+    for (const b of d.querySelectorAll(".rel-tick")) {
+      b.onclick = () => { const c = b.dataset.s; if (lex.ticked.has(c)) lex.ticked.delete(c); else lex.ticked.add(c); keep(renderLex); };
+    }
+    const more = d.querySelector(".rel-more");
+    if (more) more.onclick = () => { lex.showAll = true; keep(renderLex); };
+    for (const b of d.querySelectorAll(".fmt-opt")) b.onclick = () => { store.set("lexFormat", b.dataset.f); keep(renderLex); };
+    const lines = () => lexLines(code, [...lex.ticked]);
     d.querySelector("#lex-copy").onclick = async () => {
-      try { await navigator.clipboard.writeText(line.plain); toast("Copied"); } catch { toast("Copying is not possible here."); }
+      try { await navigator.clipboard.writeText(lines().map(htmlText).join("\n")); toast("Copied"); } catch { toast("Copying is not possible here."); }
     };
     d.querySelector("#lex-add").onclick = () => {
+      const l = lines();
       closeDialog();
-      toast(insertInNote(line.html, editor && editor()) ? `Added to the note: ${word} (${code})` : "No note open to add to.");
+      toast(insertInNote(l, lex.editor && lex.editor()) ? `Added to the note: ${e.xlit} (${code})` : "No note open to add to.");
     };
-    for (const b of d.querySelectorAll(".sref")) {
-      b.onclick = () => { const x = lexEntry(b.dataset.s); if (x) showLexicon(b.dataset.s, x.lemma, ref, editor); };
-    }
   });
+  function keep(fn) { const top = $("dialog").scrollTop; fn(); $("dialog").scrollTop = top; }
 }
 /* Where the cursor was in a note (tapping a word moves the selection away from it). */
 let noteCaret = null;
@@ -2879,8 +2965,8 @@ document.addEventListener("selectionchange", () => {
   const note = ed && ed.closest && ed.closest(".note-editor");
   if (note) noteCaret = { ed: note, range: r.cloneRange() };
 });
-/** Puts html in the note: where the cursor was in it, else at its end. False: no note open. */
-function insertInNote(html, preferred) {
+/** Puts lines (html) in the note: where the cursor was in it, else at its end. False: no note open. */
+function insertInNote(lines, preferred) {
   const body = $("note-body");
   const ed = preferred || (noteCaret && body.contains(noteCaret.ed) ? noteCaret.ed : body.querySelector(".note-editor"));
   if (!ed || !body.contains(ed)) return false;
@@ -2889,12 +2975,22 @@ function insertInNote(html, preferred) {
     const s = getSelection();
     s.removeAllRanges();
     s.addRange(noteCaret.range);
-  } else placeCaretAtEnd(ed);
+  } else {  // at the end of the note's last line (inside it, so it is known whether that line is empty)
+    placeCaretAtEnd(ed);
+    const last = ed.lastElementChild;
+    if (last && /^(DIV|P|H1|H2|H3)$/.test(last.tagName)) {
+      const r = document.createRange();
+      r.selectNodeContents(last); r.collapse(false);
+      getSelection().removeAllRanges(); getSelection().addRange(r);
+    }
+  }
   // on a line of its own, with an empty line after it to type on
   const block = editorBlock().block;
   if (block && noteText(block.innerHTML)) document.execCommand("insertParagraph");
-  document.execCommand("insertHTML", false, html);
-  document.execCommand("insertParagraph");
+  for (const html of lines) {
+    document.execCommand("insertHTML", false, html);
+    document.execCommand("insertParagraph");
+  }
   noteChanged(ed);
   return true;
 }
@@ -3881,6 +3977,18 @@ function fitToKeyboard() {
   document.addEventListener("focusin", () => setTimeout(fit, 50));
   document.addEventListener("focusout", () => setTimeout(fit, 50));
   document.addEventListener("selectionchange", () => { if (open) requestAnimationFrame(keepCaretVisible); });
+  // While writing, dragging anywhere else (the list, the divider) would scroll the page itself: Safari moves it
+  // first and the pinned note only follows afterwards, so it jumps. Then only boxes that can scroll do.
+  document.addEventListener("touchmove", (e) => {
+    if (!root.classList.contains("kb-edit") || e.touches.length > 1) return;
+    for (let n = e.target; n && n !== document.body && n !== root; n = n.parentElement) {
+      if (n.isContentEditable) return;  // selecting text in the note
+      const st = getComputedStyle(n);
+      if ((/auto|scroll/.test(st.overflowY) && n.scrollHeight > n.clientHeight + 1) ||
+          (/auto|scroll/.test(st.overflowX) && n.scrollWidth > n.clientWidth + 1)) return;
+    }
+    e.preventDefault();
+  }, { passive: false });
 }
 /** The cursor in a note (or the format pane) within sight: scrolls the box it is in. */
 function keepCaretVisible() {

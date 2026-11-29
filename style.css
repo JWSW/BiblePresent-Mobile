@@ -536,3 +536,39 @@ button.live { background: var(--coral); border-color: var(--coral); color: #fff;
 .lex-credit { font-size: 11px; color: var(--muted); margin: 12px 0 0; }
 .lex .sref { border: none; background: none; padding: 0; color: var(--blue); font: inherit; cursor: pointer; text-decoration: underline; }
 .lex-dialog { max-height: 85vh; overflow-y: auto; }
+/* the lexicon window: the trail, Greek / Hebrew colours, related words, the note format */
+.lex { --lg: var(--blue); --lh: var(--coral); --la: var(--s-purple); }
+.l-g { --lc: var(--lg); } .l-h { --lc: var(--lh); } .l-a { --lc: var(--la); }
+.lex-trail { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; font-size: 14px; color: var(--muted); margin-bottom: 8px; }
+.lex-trail .t-word { font-size: 18px; font-weight: 700; color: var(--title); }
+.lex-trail .t-now { font-weight: 700; color: var(--text); }
+.lex-back, .t-step { border: 1px solid var(--border); background: var(--field); color: var(--blue); border-radius: 999px;
+  padding: 3px 10px; font: inherit; cursor: pointer; }
+.lex-back { font-weight: 700; }
+.lex-badge { display: inline-block; font-size: 11px; font-weight: 800; letter-spacing: 1px; color: #fff; background: var(--lc);
+  border-radius: 6px; padding: 3px 8px; margin-top: 2px; }
+.lex-sub.l-g, .lex-sub.l-h, .lex-sub.l-a { color: var(--lc); }
+.lex .sref { color: var(--lc, var(--blue)); text-decoration: none; border-bottom: 1px dotted var(--lc, var(--blue)); }
+.lex .sref small { font-size: 11px; opacity: 0.8; }
+.lex-rel { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 8px; }
+.rel-h { font-size: 11px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: var(--muted); margin: 6px 0 2px; }
+.lex-rel ul { list-style: none; margin: 0; padding: 0; }
+.lex-rel li { display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--border); }
+.rel-go { flex: 1; text-align: left; border: none; background: none; color: var(--text); font: inherit; font-size: 14px; padding: 7px 0; cursor: pointer; }
+.rel-go small { color: var(--muted); }
+.rel-lemma { color: var(--muted); }
+.badge { display: inline-block; min-width: 38px; text-align: center; font-size: 10px; font-weight: 800; color: #fff; background: var(--lc);
+  border-radius: 5px; padding: 2px 4px; margin-right: 4px; }
+.rel-tick { flex: none; width: 34px; height: 30px; border-radius: 8px; border: 1px solid var(--border); background: var(--field);
+  color: var(--blue); font-size: 17px; font-weight: 700; cursor: pointer; }
+.rel-tick.on { background: var(--blue); border-color: var(--blue); color: #fff; }
+.rel-more { border: none; background: none; color: var(--blue); font: inherit; font-size: 14px; padding: 6px 0; cursor: pointer; }
+.rel-tip { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.lex-fmt { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; font-size: 13px; color: var(--muted); }
+.fmt-opt { border: 1px solid var(--border); background: var(--field); color: var(--text); border-radius: 999px; padding: 4px 10px;
+  font: inherit; font-size: 13px; cursor: pointer; }
+.fmt-opt.on { background: var(--blue); border-color: var(--blue); color: #fff; }
+.lex-preview { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: var(--field); font-size: 14px; line-height: 1.45; }
+/* writing with the keyboard open: only the note scrolls, not the page behind it (the pinned note would jump) */
+html.kb-edit, html.kb-edit body { overscroll-behavior: none; }
+html.kb-edit .note-body, html.kb-edit .note-passage-text { overscroll-behavior: contain; }.lex .sref { background: none; border: none; border-bottom: 1px dotted var(--lc, var(--blue)); border-radius: 0; padding: 0; min-height: 0; box-shadow: none; }
