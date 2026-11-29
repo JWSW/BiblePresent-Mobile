@@ -1311,9 +1311,13 @@ function showNotePassage(s) {
   box.classList.toggle("hidden", !it);
   if (!it) return;
   $("note-passage-ref").textContent = it.kind === "sermon" ? "QUOTE" : "BIBLE TEXT";
+  if (it.kind !== "sermon") $("note-passage-ref").append(strongsToggle());
   const text = $("note-passage-text");
   const fill = () => {
     text.innerHTML = "";
+    if (it.kind !== "sermon" && strongsOn()) {
+      return fillStrongs(text, it, () => { if (noteSession === s) fill(); }, () => $("note-body").querySelector(".note-editor"));
+    }
     const paras = passageParas(it);
     if (paras) for (const [n, t] of paras) { const p = el("p"); p.append(el("span", "n", n), " " + t); text.append(p); }
     else text.append(el("p", "", it.snippet || "Loading…"));
@@ -2207,7 +2211,11 @@ const HELP = [
         All notes and the Word / PDF have the same numbers. The Title is not numbered. It is saved with the list, so
         your other devices show the numbers too.</li>
     <li>Quicker: start a line with <code>- </code> for bullets, <code>1. </code> for numbers or <code>[] </code> for a checklist. Return on an empty line ends the list.</li>
-    <li><b>Undo</b>: ↶ and ↷ in the toolbar, the undo key above the keyboard, or swipe left with three fingers (right to redo).</li></ul>
+    <li><b>Undo</b>: ↶ and ↷ in the toolbar, the undo key above the keyboard, or swipe left with three fingers (right to redo).</li>
+    <li><b>KJV · Strong's</b> (above a note on a Bible text, and in All notes when a text is unfolded) shows the passage in the
+      King James Version with Strong's numbers, whatever Bible you use. Tap a dotted word for the Hebrew or Greek word with
+      its meaning, origin and KJV renderings; <b>Add to note</b> puts it where your cursor was in the note. It is only for
+      study here, never on the screen. The first time it loads about 9 MB (then it also works offline).</li></ul>
     <img class="help-anim" data-src="help/note.webp" alt="Writing a note on John 3:16 to 18 with a title, bullets, a checklist and a green marker">
     <img class="help-anim" data-src="help/all-notes.webp" alt="All notes of the list as one document, and writing under Hebrews 11:1">`],
   ["Outline, Word and PDF", `
@@ -2702,6 +2710,16 @@ function passageFold(it, sub) {
   const fill = () => {
     const paras = passageParas(it);
     box.innerHTML = "";
+    if (it.kind !== "sermon") {
+      box.append(strongsToggle());
+      if (strongsOn()) {  // the editor of this passage: the one right after its heading in All notes
+        fillStrongs(box, it, () => { if (d.isConnected && d.open) fill(); }, () => {
+          const next = d.closest(".all-ref") && d.closest(".all-ref").nextElementSibling;
+          return next && next.classList.contains("note-editor") ? next : null;
+        });
+        return true;
+      }
+    }
     if (!paras) { box.textContent = "Loading…"; return false; }
     const src = it.kind === "sermon" ? sermonLang(it) : state.bibleId;
     for (const [n, t] of paras) box.append(passageP("", it, src, n, t, it.kind === "sermon" ? String(n) : `${it.c}:${n}`, true));
@@ -2711,8 +2729,176 @@ function passageFold(it, sub) {
     if (d.open && !fill() && it.kind === "sermon") loadSermonParas(it).then(fill);
   });
   d.open = store.get("notesUnfold", false);  // as the last ▾ All texts / ▴ Fold all left it
+  d._fill = fill;  // again when the KJV · Strong's switch changes
   return d;
 }
+// ---------------------------------------------------------------- KJV lexicon (Strong's numbers)
+/* For study in the notes: above a note on a Bible passage, the switch "KJV · Strong's" shows the passage in the
+   KJV with Strong's numbers (whatever Bible is in use; the verses are matched like the export does). A dotted
+   word, tapped, shows its Hebrew / Greek word from Strong's dictionaries, to copy or add to the note. Never on
+   the screen. Data, loaded the first time it is switched on (then kept offline like the Bibles):
+   data/KJVS.json, the KJV with Strong's numbers (public domain; CrossWire / eBible.org), and data/strongs.json,
+   Strong's Hebrew and Greek dictionaries (Open Scriptures, CC-BY-SA). Made by tools/build_strongs.py. */
+const strongs = { bible: null, dict: null, loading: null, counts: null };
+const strongsOn = () => store.get("strongs", false);
+function loadStrongs() {
+  const get = (u) => fetch(u).then((r) => { if (!r.ok) throw new Error(`${u}: ${r.status}`); return r.json(); });
+  if (!strongs.loading) {
+    strongs.loading = Promise.all([get("data/KJVS.json"), get("data/strongs.json"), loadVerseTables()])
+      .then(([b, d]) => { strongs.bible = b; strongs.dict = d; })
+      .catch((e) => { strongs.loading = null; throw e; });
+  }
+  return strongs.loading;
+}
+/** The switch above a Bible passage in the notes. */
+function strongsToggle() {
+  const b = el("button", `sw-toggle${strongsOn() ? " on" : ""}`, "KJV · Strong's");
+  b.type = "button";
+  b.title = "The KJV with Strong's numbers: tap a dotted word for its Hebrew or Greek meaning";
+  b.addEventListener("pointerdown", (e) => e.preventDefault());  // the cursor stays in the note
+  b.onclick = (e) => {
+    e.preventDefault(); e.stopPropagation();  // not: fold the passage
+    store.set("strongs", !strongsOn());
+    if (!noteSession) return;
+    if (!noteSession.all) showNotePassage(noteSession);
+    for (const d of $("note-body").querySelectorAll("details.passage-full")) if (d.open && d._fill) d._fill();
+  };
+  return b;
+}
+/** A passage's verses in the KJV with Strong's numbers: [[number, html, "c:v"]]; null until loaded. */
+function strongsParas(it) {
+  if (!strongs.bible || !state.bible) return null;
+  const refs = convertVerses(state.bible, strongs.bible, it.b, it.c, it.v1, it.v2);
+  const multi = refs.length > 1 && refs[0][0] !== refs[refs.length - 1][0];
+  const lang = it.b < 39 ? "H" : "G";
+  return refs.map(([c, v]) => [multi ? `${c}:${v}` : v, strongsHtml(strongs.bible.books[it.b][c - 1][v - 1], lang), `${c}:${v}`]);
+}
+/** "{beginning|7225}" → a dotted word; "[was]" (added by the translators) → italics. */
+function strongsHtml(t, lang) {
+  return esc(t).replace(/\{([^|}]*)\|(\d+)\}/g, (_, w, n) => `<span class="sw" data-s="${lang}${n}">${w}</span>`)
+    .replace(/\[([^\]]*)\]/g, "<i>$1</i>");
+}
+/** Fills a passage box with the KJV + Strong's text (loads it first when needed). editor(): the note to add to. */
+function fillStrongs(box, it, refill, editor) {
+  const paras = strongsParas(it);
+  if (!paras) {
+    box.append(el("p", "sw-wait", "Loading the KJV with Strong's numbers…"));
+    loadStrongs().then(refill, () => {
+      box.querySelector(".sw-wait").textContent = "The KJV with Strong's numbers could not be loaded (no internet?).";
+    });
+    return;
+  }
+  const book = bookName(it.b, "en");
+  for (const [n, html, key] of paras) {
+    const p = el("p", "sw-verse");
+    p.append(el("span", "n", n), " ");
+    const t = el("span");
+    t.innerHTML = html;
+    p.append(t);
+    p.dataset.ref = `${book} ${key}`;
+    box.append(p);
+  }
+  box.onclick = (e) => {
+    const w = e.target.closest(".sw");
+    if (!w) return;
+    e.stopPropagation();
+    showLexicon(w.dataset.s, w.textContent, w.closest(".sw-verse").dataset.ref, editor);
+  };
+}
+/** How often each number is in the KJV (counted once, the first time). */
+function strongsCount(code) {
+  if (!strongs.counts) {
+    strongs.counts = new Map();
+    strongs.bible.books.forEach((chs, b) => {
+      const lang = b < 39 ? "H" : "G";
+      for (const ch of chs) for (const v of ch) for (const m of v.matchAll(/\|(\d+)\}/g)) {
+        const k = lang + m[1];
+        strongs.counts.set(k, (strongs.counts.get(k) || 0) + 1);
+      }
+    });
+  }
+  return strongs.counts.get(code) || 0;
+}
+function lexEntry(code) {
+  const e = strongs.dict && strongs.dict[code];
+  return e && { code, lemma: e[0], xlit: e[1], pron: e[2], deriv: e[3], def: e[4], kjv: e[5] };
+}
+/** The entry as a line for the note (html) and as plain text. */
+function lexLine(e, word, ref) {
+  const tidy = (s) => String(s || "").replace(/^[\s,;]+/, "").replace(/\s+/g, " ").replace(/ ([,;.:])/g, "$1").trim();
+  let def = tidy(e.def);
+  if (def && !/[.!?]$/.test(def)) def += ".";
+  const kjv = tidy(e.kjv);
+  const plain = `${word} (${ref}) – ${e.code} ${e.lemma} ${e.xlit}: ${def}${kjv ? ` KJV: ${kjv}` : ""}`;
+  const html = `<b>${esc(word)}</b> (${esc(ref)}) – ${esc(e.code)} ${esc(e.lemma)} <i>${esc(e.xlit)}</i>: ${esc(def)}` +
+               `${kjv ? ` <i>KJV:</i> ${esc(kjv)}` : ""}`;
+  return { plain, html };
+}
+/** The Hebrew / Greek word of a tapped KJV word. Numbers in the text (H1234) open that entry. */
+function showLexicon(code, word, ref, editor) {
+  const e = lexEntry(code);
+  if (!e) return toast(`${code} is not in Strong's dictionary.`);
+  const heb = code[0] === "H";
+  const link = (s) => esc(String(s).replace(/\s+/g, " ").replace(/ ([,;.:])/g, "$1").trim())
+    .replace(/\b([HG])(\d+)\b/g, '<button type="button" class="sref" data-s="$1$2">$1$2</button>')
+    .replace(/[֐-׿][֐-׿\s]*[֐-׿]|[֐-׿]/g, "<bdi>$&</bdi>");  // Hebrew in an English line
+  const n = strongsCount(code);
+  showDialog(`<div class="lex">
+    <div class="lex-head"><span class="lex-word">${esc(word)}</span><span class="lex-ref">${esc(ref)}</span></div>
+    <div class="lex-lemma" lang="${heb ? "he" : "el"}" dir="${heb ? "rtl" : "ltr"}">${esc(e.lemma)}</div>
+    <div class="lex-sub">${esc(e.xlit)}${e.pron ? ` · <i>${esc(e.pron)}</i>` : ""} · ${heb ? "Hebrew" : "Greek"} · Strong's ${esc(code)}</div>
+    <p class="lex-def">${link(e.def.replace(/^[\s,;]+/, ""))}</p>
+    ${e.deriv ? `<p class="lex-small"><b>Origin</b> ${link(e.deriv)}</p>` : ""}
+    ${e.kjv ? `<p class="lex-small"><b>In the KJV</b> ${link(e.kjv)}</p>` : ""}
+    <p class="lex-small">${n === 1 ? "Once" : `${n} times`} in the KJV</p>
+    <p class="lex-credit">Strong's dictionaries: Open Scriptures (CC-BY-SA) · KJV with Strong's numbers: CrossWire / eBible.org</p>
+    <div class="buttons"><button id="lex-copy" class="ghost">Copy</button><button id="lex-close" class="ghost">Close</button>
+      <button id="lex-add" class="primary">Add to note</button></div></div>`, (d) => {
+    d.classList.add("lex-dialog");
+    const line = lexLine(e, word, ref);
+    d.querySelector("#lex-close").onclick = closeDialog;
+    d.querySelector("#lex-copy").onclick = async () => {
+      try { await navigator.clipboard.writeText(line.plain); toast("Copied"); } catch { toast("Copying is not possible here."); }
+    };
+    d.querySelector("#lex-add").onclick = () => {
+      closeDialog();
+      toast(insertInNote(line.html, editor && editor()) ? `Added to the note: ${word} (${code})` : "No note open to add to.");
+    };
+    for (const b of d.querySelectorAll(".sref")) {
+      b.onclick = () => { const x = lexEntry(b.dataset.s); if (x) showLexicon(b.dataset.s, x.lemma, ref, editor); };
+    }
+  });
+}
+/* Where the cursor was in a note (tapping a word moves the selection away from it). */
+let noteCaret = null;
+document.addEventListener("selectionchange", () => {
+  const s = getSelection();
+  if (!s.rangeCount) return;
+  const r = s.getRangeAt(0), n = r.startContainer;
+  const ed = (n.nodeType === 1 ? n : n.parentElement);
+  const note = ed && ed.closest && ed.closest(".note-editor");
+  if (note) noteCaret = { ed: note, range: r.cloneRange() };
+});
+/** Puts html in the note: where the cursor was in it, else at its end. False: no note open. */
+function insertInNote(html, preferred) {
+  const body = $("note-body");
+  const ed = preferred || (noteCaret && body.contains(noteCaret.ed) ? noteCaret.ed : body.querySelector(".note-editor"));
+  if (!ed || !body.contains(ed)) return false;
+  if (noteCaret && noteCaret.ed === ed && ed.contains(noteCaret.range.startContainer)) {
+    ed.focus();
+    const s = getSelection();
+    s.removeAllRanges();
+    s.addRange(noteCaret.range);
+  } else placeCaretAtEnd(ed);
+  // on a line of its own, with an empty line after it to type on
+  const block = editorBlock().block;
+  if (block && noteText(block.innerHTML)) document.execCommand("insertParagraph");
+  document.execCommand("insertHTML", false, html);
+  document.execCommand("insertParagraph");
+  noteChanged(ed);
+  return true;
+}
+
 /** What the export is waiting for: "" when ready; otherwise a line to show. */
 let exportWait = "";
 /** Loads what the export needs (the other Bible, the tables, sermon texts). */
