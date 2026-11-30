@@ -2215,7 +2215,9 @@ const HELP = [
     <li><b>KJV · Strong's</b> (above a note on a Bible text, and in All notes when a text is unfolded) shows the passage in the
       King James Version with Strong's numbers, whatever Bible you use. Tap a dotted word for the Hebrew or Greek word with
       its meaning, origin and KJV renderings (Greek blue, Hebrew coral). Tap a linked word or a related word to go there;
-      <b>‹ Back</b> or the trail on top takes you back. <b>+</b> at a related word adds it to the note as well. Choose how it goes
+      <b>‹ Back</b> or the trail on top takes you back. Below it the numbered meanings from a fuller lexicon (Brown-Driver-Briggs
+      for Hebrew, Abbott-Smith for Greek; the Greek often says which Hebrew word the old Greek Old Testament used).
+      <b>+</b> at a meaning or a related word adds it to the note as well. Choose how it goes
       into the note under <b>Add as</b> (the preview shows it); <b>Add to note</b> puts it where your cursor was. It is only for
       study here, never on the screen. The first time it loads about 9 MB (then it also works offline).</li></ul>
     <img class="help-anim" data-src="help/note.webp" alt="Writing a note on John 3:16 to 18 with a title, bullets, a checklist and a green marker">
@@ -2741,7 +2743,29 @@ function passageFold(it, sub) {
    the screen. Data, loaded the first time it is switched on (then kept offline like the Bibles):
    data/KJVS.json, the KJV with Strong's numbers (public domain; CrossWire / eBible.org), and data/strongs.json,
    Strong's Hebrew and Greek dictionaries (Open Scriptures, CC-BY-SA). Made by tools/build_strongs.py. */
-const strongs = { bible: null, dict: null, loading: null, counts: null };
+const strongs = { bible: null, dict: null, loading: null, counts: null, lex: null, lexLoading: null };
+/* The fuller meanings (numbered, as in the printed lexicons): data/lexicon.json from STEPBible's brief lexicons
+   (Tyndale House Cambridge / STEPBible.org, CC BY 4.0): the abridged Brown-Driver-Briggs for Hebrew,
+   Abbott-Smith for Greek. Made by tools/build_stepbible.py. Loaded the first time a word is opened. */
+function loadLexicon() {
+  if (!strongs.lexLoading) {
+    strongs.lexLoading = fetch("data/lexicon.json").then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then((d) => { strongs.lex = d; }).catch((e) => { strongs.lexLoading = null; throw e; });
+  }
+  return strongs.lexLoading;
+}
+/** The lexicon's meaning of a number as lines [{html, depth}] (1) = 0, 1a) = 1, 1a1) = 2; Greek 1. = 0, (a) = 1). */
+function lexMeaning(code) {
+  const x = strongs.lex && strongs.lex[code];
+  if (!x) return null;
+  const lines = x[1].split("<br>").filter(Boolean).map((html) => {
+    const t = htmlText(html).trim();
+    const m = t.match(/^(\d+)([a-z])?(\d+)?\)/);
+    const depth = m ? (m[3] ? 2 : m[2] ? 1 : 0) : /^\([a-z]\)/.test(t) ? 1 : 0;
+    return { html, depth };
+  });
+  return { gloss: x[0], lines, source: x[2] === "AS" ? "Abbott-Smith" : x[2] === "ML" ? "Middle Liddell" : x[2] === "BDB" ? "Brown-Driver-Briggs (abridged)" : "" };
+}
 const strongsOn = () => store.get("strongs", false);
 function loadStrongs() {
   const get = (u) => fetch(u).then((r) => { if (!r.ok) throw new Error(`${u}: ${r.status}`); return r.json(); });
@@ -2877,18 +2901,31 @@ function lexLines(code, extra) {
       if (e.kjv) lines.push(`<i>KJV:</i> ${esc(lexTidy(e.kjv))}`);
     }
   }
+  for (const p of lex.picked) lines.push(p.html);  // the lexicon lines ticked in the window
   for (const c of extra) { const x = lexEntry(c); if (x) lines.push(`${head(x)}`.replace(/^<b>(.*?)<\/b>/, "<b>$1</b> =")); }
   return lines;
 }
 const htmlText = (h) => { const t = document.createElement("template"); t.innerHTML = h; return t.content.textContent; };
 
+/** The lexicon's numbered meanings in the window; each line with a + to put it in the note too. */
+function lexFullHtml(code) {
+  if (!strongs.lex) return `<div class="lex-full"><div class="rel-h">Lexicon</div><p class="sw-wait">${strongs.lexLoading ? "Loading the lexicon…" : "The lexicon could not be loaded (no internet?)."}</p></div>`;
+  const m = lexMeaning(code);
+  if (!m) return "";
+  return `<div class="lex-full"><div class="rel-h">${esc(m.source || "Lexicon")}</div>
+    <ul class="lx-lines">${m.lines.map((l, i) => {
+      const on = lex.picked.some((p) => p.key === `${code}:${i}`);
+      return `<li class="d${l.depth}"><span class="lx-t">${l.html}</span><button type="button" class="lx-tick rel-tick${on ? " on" : ""}" data-i="${i}" aria-label="Add this line to the note too">${on ? "✓" : "+"}</button></li>`;
+    }).join("")}</ul></div>`;
+}
 /* The window of a tapped KJV word. lex: {word, ref (the tapped word and its verse, kept while going to other
    entries), trail: [codes] (Back and the trail on top go back), ticked: Set of related words to add too}. */
 let lex = null;
 function showLexicon(code, word, ref, editor) {
   if (!lexEntry(code)) return toast(`${code} is not in Strong's dictionary.`);
-  lex = { word, ref, editor, trail: [code], ticked: new Set() };
+  lex = { word, ref, editor, trail: [code], ticked: new Set(), picked: [] };
   renderLex();
+  if (!strongs.lex) loadLexicon().then(() => { if (lex && !$("overlay").classList.contains("hidden")) renderLex(); }, () => {});
 }
 function renderLex() {
   const code = lex.trail[lex.trail.length - 1], e = lexEntry(code), L = lexLang(e);
@@ -2921,6 +2958,7 @@ function renderLex() {
     ${e.deriv ? `<p class="lex-small"><b>Origin</b> ${link(e.deriv)}</p>` : ""}
     ${e.kjv ? `<p class="lex-small"><b>In the KJV</b> ${link(e.kjv)}</p>` : ""}
     <p class="lex-small">${n === 0 ? "Not" : n === 1 ? "Once" : `${n} times`} in the KJV</p>
+    ${lexFullHtml(code)}
     ${from.length || kids.length ? `<div class="lex-rel">
       ${from.length ? `<div class="rel-h">Comes from</div><ul>${from.map(rel).join("")}</ul>` : ""}
       ${kids.length ? `<div class="rel-h">Words that come from it</div><ul>${shown.map(rel).join("")}</ul>
@@ -2929,7 +2967,8 @@ function renderLex() {
     <div class="lex-fmt"><span>Add as</span>${Object.entries(LEX_FORMATS).map(([k, v]) =>
       `<button type="button" class="fmt-opt${k === fmt ? " on" : ""}" data-f="${k}">${v}</button>`).join("")}</div>
     <div class="lex-preview note-doc">${lexLines(code, [...lex.ticked]).map((l) => `<div>${l}</div>`).join("")}</div>
-    <p class="lex-credit">Strong's dictionaries: Open Scriptures (CC-BY-SA) · KJV with Strong's numbers: CrossWire / eBible.org</p>
+    <p class="lex-credit">Strong's dictionaries: Open Scriptures (CC-BY-SA) · KJV with Strong's numbers: CrossWire / eBible.org ·
+      Lexicons (BDB abridged, Abbott-Smith): Tyndale House Cambridge / <a href="https://STEPBible.github.io/STEPBible-Data" target="_blank" rel="noopener">STEPBible.org</a> (CC BY 4.0)</p>
     <div class="buttons"><button id="lex-copy" class="ghost">Copy</button><button id="lex-close" class="ghost">Close</button>
       <button id="lex-add" class="primary">Add to note</button></div></div>`, (d) => {
     d.classList.add("lex-dialog");
@@ -2939,7 +2978,15 @@ function renderLex() {
     if (back) back.onclick = () => { lex.trail.pop(); renderLex(); };
     for (const b of d.querySelectorAll(".t-step")) b.onclick = () => { lex.trail.length = +b.dataset.i + 1; renderLex(); };
     for (const b of d.querySelectorAll(".sref, .rel-go")) b.onclick = () => go(b.dataset.s);
-    for (const b of d.querySelectorAll(".rel-tick")) {
+    for (const b of d.querySelectorAll(".lx-tick")) {
+      b.onclick = () => {
+        const key = `${code}:${b.dataset.i}`, at = lex.picked.findIndex((p) => p.key === key);
+        if (at >= 0) lex.picked.splice(at, 1);
+        else lex.picked.push({ key, html: lexMeaning(code).lines[+b.dataset.i].html });
+        keep(renderLex);
+      };
+    }
+    for (const b of d.querySelectorAll(".rel-tick:not(.lx-tick)")) {
       b.onclick = () => { const c = b.dataset.s; if (lex.ticked.has(c)) lex.ticked.delete(c); else lex.ticked.add(c); keep(renderLex); };
     }
     const more = d.querySelector(".rel-more");
