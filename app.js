@@ -2212,16 +2212,28 @@ const HELP = [
         your other devices show the numbers too.</li>
     <li>Quicker: start a line with <code>- </code> for bullets, <code>1. </code> for numbers or <code>[] </code> for a checklist. Return on an empty line ends the list.</li>
     <li><b>Undo</b>: ↶ and ↷ in the toolbar, the undo key above the keyboard, or swipe left with three fingers (right to redo).</li>
-    <li><b>KJV · Strong's</b> (above a note on a Bible text, and in All notes when a text is unfolded) shows the passage in the
-      King James Version with Strong's numbers, whatever Bible you use. Tap a dotted word for the Hebrew or Greek word with
-      its meaning, origin and KJV renderings (Greek blue, Hebrew coral). Tap a linked word or a related word to go there;
-      <b>‹ Back</b> or the trail on top takes you back. Below it the numbered meanings from a fuller lexicon (Brown-Driver-Briggs
-      for Hebrew, Abbott-Smith for Greek; the Greek often says which Hebrew word the old Greek Old Testament used).
-      <b>+</b> at a meaning or a related word adds it to the note as well. Choose how it goes
-      into the note under <b>Add as</b> (the preview shows it); <b>Add to note</b> puts it where your cursor was. It is only for
-      study here, never on the screen. The first time it loads about 9 MB (then it also works offline).</li></ul>
+    <li><b>KJV · Strong's</b> above a note on a Bible text: the Greek and Hebrew behind the words (see <i>Greek and Hebrew words</i>).</li></ul>
     <img class="help-anim" data-src="help/note.webp" alt="Writing a note on John 3:16 to 18 with a title, bullets, a checklist and a green marker">
     <img class="help-anim" data-src="help/all-notes.webp" alt="All notes of the list as one document, and writing under Hebrews 11:1">`],
+  ["Greek and Hebrew words", `
+    <p>For study in your notes: the Hebrew (Old Testament) or Greek (New Testament) word behind a word of the King James
+       Version, with its meaning, to add to the note. Only here, never on the screen.</p>
+    <ol><li><b>Open a note on a Bible passage</b>: <b>✎</b> on the passage in the list (or <b>All notes</b>, and tap
+        <b>▾ whole text</b> at the passage).</li>
+    <li>Tap <b>KJV · Strong's</b> next to <i>BIBLE TEXT</i> above the note (in All notes: at the top of the unfolded text), so it is blue.
+        The passage now shows in the KJV, whatever Bible you use, with a dotted line under the words that have a Greek or Hebrew word.
+        The first time it loads about 12 MB (then it also works offline). Tap it again to go back to your own Bible.</li>
+    <li><b>Tap a dotted word.</b> A window shows the original word (<b style="color:var(--blue)">Greek</b> blue,
+        <b style="color:var(--coral)">Hebrew</b> coral), how to say it, its Strong's number and meaning, where it comes from and how the KJV translates it.</li>
+    <li>Below that, the <b>numbered meanings</b> from a fuller lexicon: Brown-Driver-Briggs for Hebrew, Abbott-Smith for Greek
+        (it often says which Hebrew word the old Greek Old Testament used). <b>Short</b> shows only the meanings;
+        <b>Complete</b> also the Greek examples, and <b>Bible references</b> adds the places.</li>
+    <li><b>Related words</b>: the word it comes from and the words that come from it (chriō → chrisma, Christos → Christianos).
+        Tap one to open it; <b>‹ Back</b> or the trail at the top takes you back.</li>
+    <li>Tap <b>+</b> at the meanings and related words you want in the note too, choose how under <b>Add as</b>
+        (the preview shows exactly what goes in), and tap <b>Add to note</b>: it goes where your cursor was in the note. <b>Copy</b> copies it instead.</li></ol>
+    <p>Tap next to the window to close it. Sources: KJV with Strong's numbers (CrossWire / eBible.org), Strong's dictionaries
+       (Open Scriptures), the lexicons from Tyndale House / STEPBible.org.</p>`],
   ["Outline, Word and PDF", `
     <p><b>Outline</b> (under the list) shows the whole list as you will go through it: your notes, the references and the full texts.
        Choose what goes in: <i>Bible and sermon texts</i>, <i>Their formatting</i> (bold, colours as made with <b>Aa</b>) and
@@ -2907,15 +2919,60 @@ function lexLines(code, extra) {
 }
 const htmlText = (h) => { const t = document.createElement("template"); t.innerHTML = h; return t.content.textContent; };
 
+/* How much of the lexicon is shown (and so added): Short = the meanings only (each line up to its first Greek
+   example or Bible reference); Complete = all of it, the Bible references only when switched on. This device. */
+const lexView = () => (store.get("lexView") === "full" ? "full" : "short");
+const lexRefs = () => store.get("lexRefs", false);
+const GREEK = /[Ͱ-Ͽἀ-῿]/;
+// "Luk.5:37", "1Jn.2:20", "Jn 2:27", "II Tim 4:8, 10", "3Ki.19:16", "ib. 44", with "al." after a list
+const BIBLE_REF = /(?:\b(?:[1-4]|I{1,3})\s?)?(?<![A-Za-z])(?:[A-Z][a-z]{1,3}\.?\s?\d{1,3}:\d{1,3}|ib\.\s?\d{1,3})(?:[-–]\d{1,3})?(?:,\s?\d{1,3}(?::\d{1,3})?(?![\d.]))*/g;
+/** Cleans what is left after cutting or removing: no empty brackets, doubled or loose punctuation. */
+function lexPunct(html) {
+  const t = document.createElement("template");
+  t.innerHTML = html;  // closes tags left open by a cut
+  return t.innerHTML.replace(/(?:,\s*)?\bal\.(?=\s*[,;:)\].]|\s*$)/g, "").replace(/\(\s*[,;]?\s*\)|\[\s*[,;]?\s*\]/g, "")
+    .replace(/\s*([,;:])(?:\s*[,;:])+/g, "$1").replace(/\s+([,;:.)\]])/g, "$1").replace(/\(\s+/g, "(")
+    .replace(/[,;:\s]+([\])])/g, "$1").replace(/[,;:]+\./g, ".")
+    .replace(/<(b|i)>\s*<\/\1>/g, "").replace(/[\s,;:([]+((?:<\/[bi]>)*)$/, "$1").replace(/\s{2,}/g, " ").trim();
+}
+/** One lexicon line as shown in the current view; "" leaves it out. */
+function lexLineView(html, view, refs) {
+  let h = html;
+  if (view === "short") {
+    // "(M, Pr., 86; Bl., §48, 1)" out; "(1)" (a number of the meaning) and Bible references stay (cut below)
+    h = h.replace(/\s*\([^()]*\d[^()]*\)/g, (m) => (/^\s*\(\w{1,3}\)$/.test(m) || m.search(BIBLE_REF) >= 0 ? m : ""));
+    const t0 = htmlText(h);
+    if (/^\[in LXX/.test(t0)) {  // which Hebrew word: kept when it says so plainly, without the places
+      if (!/^\[in LXX (?:chiefly |mostly |mainly |freq\. |often )?for /.test(t0)) return "";
+      h = h.replace(BIBLE_REF, "");
+    } else {
+      const g = h.search(GREEK), r = h.search(BIBLE_REF);
+      const cut = [g, r].filter((x) => x >= 0);
+      if (cut.length) h = h.slice(0, Math.min(...cut));
+      const t = h.replace(/<[^>]*>/g, "");
+      if ((t.match(/\(/g) || []).length > (t.match(/\)/g) || []).length) h = h.slice(0, h.lastIndexOf("("));  // "(cl." cut open
+    }
+    if (/^SYN\b/.test(htmlText(h).trim())) return "";
+  } else if (!refs) h = h.replace(BIBLE_REF, "");
+  h = lexPunct(h);
+  const t = htmlText(h).trim();
+  return !t || /^(\(?[0-9a-zI]{1,4}[.)])+$/.test(t) ? "" : h;  // nothing left but a number like "1." or "(a)"
+}
 /** The lexicon's numbered meanings in the window; each line with a + to put it in the note too. */
 function lexFullHtml(code) {
   if (!strongs.lex) return `<div class="lex-full"><div class="rel-h">Lexicon</div><p class="sw-wait">${strongs.lexLoading ? "Loading the lexicon…" : "The lexicon could not be loaded (no internet?)."}</p></div>`;
   const m = lexMeaning(code);
   if (!m) return "";
-  return `<div class="lex-full"><div class="rel-h">${esc(m.source || "Lexicon")}</div>
-    <ul class="lx-lines">${m.lines.map((l, i) => {
-      const on = lex.picked.some((p) => p.key === `${code}:${i}`);
-      return `<li class="d${l.depth}"><span class="lx-t">${l.html}</span><button type="button" class="lx-tick rel-tick${on ? " on" : ""}" data-i="${i}" aria-label="Add this line to the note too">${on ? "✓" : "+"}</button></li>`;
+  const view = lexView(), refs = lexRefs();
+  const rowsFor = (v) => m.lines.map((l, i) => ({ ...l, i, html: lexLineView(l.html, v, refs) })).filter((l) => l.html);
+  let rows = rowsFor(view);
+  if (!rows.length && view === "short") rows = rowsFor("full");  // a few entries have no plain meaning line
+  return `<div class="lex-full"><div class="lx-head"><span class="rel-h">${esc(m.source || "Lexicon")}</span>
+      <span class="lx-views"><button type="button" class="fmt-opt lx-view${view === "short" ? " on" : ""}" data-v="short">Short</button><button type="button" class="fmt-opt lx-view${view === "full" ? " on" : ""}" data-v="full">Complete</button>
+      ${view === "full" ? `<button type="button" class="fmt-opt lx-refs${refs ? " on" : ""}">Bible references</button>` : ""}</span></div>
+    <ul class="lx-lines">${rows.map((l) => {
+      const on = lex.picked.some((p) => p.key === `${code}:${l.i}`);
+      return `<li class="d${l.depth}"><span class="lx-t">${l.html}</span><button type="button" class="lx-tick rel-tick${on ? " on" : ""}" data-i="${l.i}" aria-label="Add this line to the note too">${on ? "✓" : "+"}</button></li>`;
     }).join("")}</ul></div>`;
 }
 /* The window of a tapped KJV word. lex: {word, ref (the tapped word and its verse, kept while going to other
@@ -2982,16 +3039,19 @@ function renderLex() {
       b.onclick = () => {
         const key = `${code}:${b.dataset.i}`, at = lex.picked.findIndex((p) => p.key === key);
         if (at >= 0) lex.picked.splice(at, 1);
-        else lex.picked.push({ key, html: lexMeaning(code).lines[+b.dataset.i].html });
+        else lex.picked.push({ key, html: b.closest("li").querySelector(".lx-t").innerHTML });  // as shown
         keep(renderLex);
       };
     }
+    for (const b of d.querySelectorAll(".lx-view")) b.onclick = () => { store.set("lexView", b.dataset.v); keep(renderLex); };
+    const refsBtn = d.querySelector(".lx-refs");
+    if (refsBtn) refsBtn.onclick = () => { store.set("lexRefs", !lexRefs()); keep(renderLex); };
     for (const b of d.querySelectorAll(".rel-tick:not(.lx-tick)")) {
       b.onclick = () => { const c = b.dataset.s; if (lex.ticked.has(c)) lex.ticked.delete(c); else lex.ticked.add(c); keep(renderLex); };
     }
     const more = d.querySelector(".rel-more");
     if (more) more.onclick = () => { lex.showAll = true; keep(renderLex); };
-    for (const b of d.querySelectorAll(".fmt-opt")) b.onclick = () => { store.set("lexFormat", b.dataset.f); keep(renderLex); };
+    for (const b of d.querySelectorAll(".fmt-opt[data-f]")) b.onclick = () => { store.set("lexFormat", b.dataset.f); keep(renderLex); };
     const lines = () => lexLines(code, [...lex.ticked]);
     d.querySelector("#lex-copy").onclick = async () => {
       try { await navigator.clipboard.writeText(lines().map(htmlText).join("\n")); toast("Copied"); } catch { toast("Copying is not possible here."); }
@@ -3522,12 +3582,25 @@ function showDialog(html, onMount) {
   document.body.classList.remove("outline-open");
   $("dialog").innerHTML = html;
   $("overlay").classList.remove("hidden");
+  $("overlay").dataset.since = Date.now();
   if (onMount) onMount($("dialog"));
 }
 function closeDialog() {
   $("overlay").classList.add("hidden"); $("dialog").innerHTML = ""; $("dialog").className = "dialog";
   document.body.classList.remove("outline-open");
 }
+/* A tap next to a pop-up (on the dark background) closes it as its own Close / Cancel button does. Not when the
+   touch started inside it (selecting text and letting go outside), and not a pop-up without such a button
+   (one that waits for a choice). */
+let overlayDown = false;
+$("overlay").addEventListener("pointerdown", (e) => { overlayDown = e.target === $("overlay"); });
+$("overlay").addEventListener("click", (e) => {
+  const outside = e.target === $("overlay") && overlayDown && Date.now() - (+$("overlay").dataset.since || 0) > 300;
+  overlayDown = false;
+  if (!outside) return;
+  const btn = [...$("dialog").querySelectorAll("button[id]")].find((b) => /-(close|cancel|no)$/.test(b.id));
+  if (btn) btn.click();
+});
 
 /** Is this page served by Bible Present on a laptop? (Then it has an /api/info.) */
 async function detectLaptop() {

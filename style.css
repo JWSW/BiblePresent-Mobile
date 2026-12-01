@@ -579,4 +579,6 @@ html.kb-edit .note-body, html.kb-edit .note-passage-text { overscroll-behavior: 
 .lx-lines li.d1 { padding-left: 16px; } .lx-lines li.d2 { padding-left: 32px; color: var(--muted); }
 .lx-lines .lx-t { flex: 1; }
 .lx-lines .lx-tick { width: 28px; height: 26px; font-size: 15px; }
-.lex-credit a { color: inherit; }
+.lex-credit a { color: inherit; }.lx-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
+.lx-views { display: flex; flex-wrap: wrap; gap: 4px; }
+.lx-views .fmt-opt { padding: 2px 9px; font-size: 12px; }
