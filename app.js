@@ -374,7 +374,8 @@ function fillYearSelect() {
   if ([...sel.options].map((o) => o.value).join() === want.join()) return;
   const cur = sel.value;
   sel.innerHTML = "";
-  for (const y of want) sel.add(new Option(y === "" ? "All years" : y === "9999" ? "Other" : y, y));
+  const other = Object.keys(state.sermonIndex).every((c) => yearOf(c) !== 9999 || c.startsWith("CAB-")) ? "Church Age Book" : "Other";
+  for (const y of want) sel.add(new Option(y === "" ? "All years" : y === "9999" ? other : y, y));
   sel.value = want.includes(cur) ? cur : "";
 }
 
@@ -495,13 +496,21 @@ function renderSermonList() {
     const [title, place, date] = info[state.sermonLang] || info.nl || info.en || info.fr;
     const li = el("li", state.sermon && state.sermon.code === code ? "active" : "");
     const l1 = el("div", "line1"); l1.append(el("span", "code", code), el("span", "name", title));
-    const meta = el("div", "meta"); meta.append(el("span", "place", [place, date].filter(Boolean).join(" · ")));
-    for (const lang of SERMON_LANGS) if (info[lang]) meta.append(el("span", "tag", lang.toUpperCase()));
+    const about = code.startsWith("CAB-") ? ["Church Age Book", cabSermon(code)] : [place, date];
+    const meta = el("div", "meta"); meta.append(el("span", "place", about.filter(Boolean).join(" · ")));
+    for (const lang of SERMON_LANGS) {
+      if (!info[lang]) continue;
+      const have = onDevice && onDevice.has(`${lang}/${code}`);
+      const tag = el("span", have ? "tag have" : "tag", lang.toUpperCase());
+      if (have) tag.title = "On this device: opens without internet";
+      meta.append(tag);
+    }
     li.append(l1, meta);
     li.onclick = () => openSermon(code);
     ul.appendChild(li);
   }
-  $("sermon-list-title").textContent = `SERMONS · ${shown}` + (shown > 400 ? " (type to narrow down)" : "");
+  $("sermon-list-title").textContent = shown > 400 ? `SERMONS · 400 of ${shown}` : `SERMONS · ${shown}`;
+  $("sermon-list-title").title = shown > 400 ? "Type a code, title or place to find the others" : "";
   if (!codes.length) ul.innerHTML = '<li class="info">The sermon list is loading…</li>';
 }
 const paraCache = {};
@@ -522,6 +531,7 @@ async function openSermon(code, num, lang, searchText = null, flash = true) {
     if (!paraCache[key]) {
       const data = await api(`${lang}/sermons/${code}/blocks`);
       paraCache[key] = (data.blocks || []).map((b) => [b.blockNumber, cleanText(b.blockText)]);
+      if (onDevice && !conn.info) onDevice.add(key);  // the service worker keeps an opened sermon
     }
   } catch (e) {
     if (ticket === sermonOpening) ol.innerHTML = `<li class="info">Could not load this sermon (${navigator.onLine ? e.message : "no internet"}).</li>`;
@@ -2129,11 +2139,146 @@ function showMenu() {
   });
 }
 
+// ---------------------------------------------------------------- sermons on this device (Download all)
+/* Sermons are kept in the same cache the service worker keeps opened sermons in, under Message Hub's
+   own address, so they open from the device without internet (also in the console's notes). */
+const SERMON_STORE = "bp-lists-sermons";
+const LANG_NAME = { nl: "Dutch", en: "English", fr: "French" };
+const blocksUrl = (lang, code) => `${MH_API}${lang}/sermons/${code}/blocks`;
+let onDevice = null;  // Set of "lang/CODE" on this device (null until known)
+async function loadOnDevice() {
+  if (!("caches" in window) || conn.info) return;
+  try {
+    const keys = await (await caches.open(SERMON_STORE)).keys();
+    const set = new Set();
+    for (const r of keys) {
+      const m = r.url.match(/\/languages\/([a-z]+)\/sermons\/([^/?]+)\/blocks/);
+      if (m) set.add(`${m[1]}/${decodeURIComponent(m[2]).toUpperCase()}`);
+    }
+    onDevice = set;
+  } catch { onDevice = new Set(); }
+}
+/** The Church Age Book chapter's sermon with the same title (CAB-03 → 60-1205), or "". */
+const cabMemo = {};
+function cabSermon(code) {
+  if (code in cabMemo) return cabMemo[code];
+  const norm = (t) => fold(t || "").replace(/[^a-z0-9]/g, "");
+  const titles = new Set(Object.values(state.sermonIndex[code] || {}).map((v) => norm(v[0])).filter(Boolean));
+  const hit = Object.keys(state.sermonIndex).filter((c) => /^\d\d-/.test(c) &&
+    Object.values(state.sermonIndex[c]).some((v) => titles.has(norm(v[0])))).sort()[0] || "";
+  if (Object.keys(state.sermonIndex).length) cabMemo[code] = hit;
+  return hit;
+}
+
+const dl = { running: false, stop: false, done: 0, total: 0, failed: 0, msg: "" };
+const dlLangs = () => store.get("dlLangs", ["nl", "en"]);
+const sermonsIn = (lang) => Object.keys(state.sermonIndex).filter((c) => state.sermonIndex[c][lang]);
+const KB_PER_SERMON = 65;  // measured: about 60 KB of text per sermon
+
+async function downloadDialog() {
+  await loadOnDevice();
+  const langs = SERMON_LANGS.filter((l) => sermonsIn(l).length);
+  const row = (l) => {
+    const all = sermonsIn(l), have = all.filter((c) => onDevice.has(`${l}/${c}`)).length;
+    return `<label class="check"><input type="checkbox" class="dl-lang" value="${l}" ${dlLangs().includes(l) ? "checked" : ""}>
+      <span>${LANG_NAME[l] || l.toUpperCase()}<span class="sub">${have} of ${all.length} on this device</span></span></label>`;
+  };
+  showDialog(`<h2>Sermons on this device</h2>
+    <p>Download the sermons, so they open without internet: for reading, notes and outlines anywhere.
+       Sermons you opened are already kept (their language is shown in blue in the list).</p>
+    ${langs.map(row).join("")}
+    <p class="hint" id="dl-size"></p>
+    <div class="dl-bar"><div id="dl-fill"></div></div>
+    <p class="hint" id="dl-status"></p>
+    <p class="hint">Keep Bible Present open (and the screen on) while it downloads; it takes about 1 to 2 minutes per hundred sermons.
+       Stopped or interrupted? Tap <b>Download</b> again: it continues where it stopped.
+       Searching the text of all sermons still needs internet.</p>
+    <div class="buttons"><button id="dl-close" class="ghost">Close</button><button id="dl-go" class="primary">Download</button></div>`, (d) => {
+    const chosen = () => [...d.querySelectorAll(".dl-lang:checked")].map((x) => x.value);
+    const size = () => {
+      const todo = chosen().reduce((n, l) => n + sermonsIn(l).filter((c) => !onDevice.has(`${l}/${c}`)).length, 0);
+      const mb = Math.max(1, Math.round(todo * KB_PER_SERMON / 1024));
+      d.querySelector("#dl-size").textContent = todo ? `To download: ${todo} sermon${todo === 1 ? "" : "s"}, about ${mb} MB.` :
+        chosen().length ? "All chosen sermons are on this device." : "Choose a language.";
+    };
+    for (const x of d.querySelectorAll(".dl-lang")) x.onchange = () => { store.set("dlLangs", chosen()); size(); };
+    size();
+    dlShow();
+    d.querySelector("#dl-close").onclick = closeDialog;
+    d.querySelector("#dl-go").onclick = () => (dl.running ? (dl.stop = true) : downloadSermons(chosen()));
+  });
+}
+/** Progress in the dialog, if it is open. */
+function dlShow() {
+  const fill = $("dl-fill"), status = $("dl-status"), go = $("dl-go");
+  if (!fill) return;
+  fill.style.width = dl.running && dl.total ? `${Math.round(100 * dl.done / dl.total)}%` : `${dl.pct || 0}%`;
+  status.textContent = dl.running ? `Downloading… ${dl.done} of ${dl.total}` + (dl.failed ? ` (${dl.failed} could not be loaded)` : "") : dl.msg;
+  go.textContent = dl.running ? "Stop" : "Download";
+}
+async function downloadSermons(langs) {
+  if (dl.running || !langs.length) return;
+  await loadOnDevice();
+  const todo = [];
+  for (const l of langs) for (const c of sermonsIn(l)) if (!onDevice.has(`${l}/${c}`)) todo.push([l, c]);
+  todo.sort((a, b) => a[1].localeCompare(b[1]) || a[0].localeCompare(b[0]));
+  Object.assign(dl, { running: true, stop: false, done: 0, total: todo.length, failed: 0, msg: "", pct: 0 });
+  let lock = null;
+  try { if (navigator.wakeLock) lock = await navigator.wakeLock.request("screen"); } catch { /* not allowed: fine */ }
+  const cache = await caches.open(SERMON_STORE);
+  let unreachable = 0;
+  dlShow();
+  for (const [lang, code] of todo) {
+    if (dl.stop) break;
+    const url = blocksUrl(lang, code);
+    let ok = false, missing = false;
+    for (let attempt = 0; attempt < 3 && !ok && !dl.stop; attempt++) {
+      try {
+        const res = await fetch(url, { cache: "no-store" });
+        if (res.status === 404) { missing = true; break; }  // Message Hub does not have it (any more)
+        if (!res.ok) throw new Error(String(res.status));
+        const body = await res.text();
+        JSON.parse(body);  // the server sometimes cuts a response short: then try again
+        await cache.put(url, new Response(body, { headers: { "Content-Type": "application/json" } }));
+        onDevice.add(`${lang}/${code}`);
+        ok = true;
+        unreachable = 0;
+      } catch (e) {
+        await cache.delete(url).catch(() => {});  // never keep a broken copy
+        // no connection at all (offline, or the site refused, e.g. an expired certificate): try once more only
+        if (!navigator.onLine || (e instanceof TypeError && attempt >= 1)) attempt = 3;
+        else await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+      }
+    }
+    if (!ok && !dl.stop) { dl.failed++; if (!missing) unreachable++; }
+    dl.done++;
+    dlShow();
+    if (unreachable >= 3) {  // several in a row: no internet, or Message Hub has a problem
+      dl.msg = (navigator.onLine ? "Message Hub cannot be reached right now (its website may have a problem)." : "No internet.") +
+        " What was downloaded is kept; tap Download later to continue.";
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 150));  // be gentle with Message Hub
+  }
+  dl.running = false;
+  if (!dl.msg) dl.msg = dl.stop ? `Stopped: ${dl.done - dl.failed} downloaded. Tap Download to continue.` :
+    `Done: ${dl.total - dl.failed} sermon${dl.total - dl.failed === 1 ? "" : "s"} downloaded` + (dl.failed ? `, ${dl.failed} could not be loaded (try again later).` : ".");
+  dl.pct = dl.total ? Math.round(100 * (dl.done - dl.failed) / dl.total) : 0;  // what was downloaded
+  dl.total = 0;
+  try { if (lock) await lock.release(); } catch { }
+  dlShow();
+  if (!$("dl-fill")) toast(dl.msg);
+  const size = $("dl-size");
+  if (size) size.textContent = "";
+  if (!state.hits) renderSermonList();
+}
+
 // ---------------------------------------------------------------- help
 const HELP = [
   ["Getting started", `
     <p>Bible Present Mobile prepares lists of Bible passages and sermon quotes for Bible Present on the laptop.
-       It works without internet, except for searching and loading sermons.</p>
+       It works without internet, except for searching the sermons and opening a sermon that is not on the iPad yet
+       (<b>Download all…</b> in Sermons puts them all on it).</p>
     <p><b>Add it to the Home Screen</b> (Safari: Share → Add to Home Screen). It then opens as an app, works offline,
        and Safari keeps your lists and notes.</p>`],
   ["Finding Bible verses", `
@@ -2160,7 +2305,13 @@ const HELP = [
     <p>Each iPad needs it added once. To remove it: ⋯ → <b>Remove … from this iPad</b>.
        Connected to the laptop, the console uses the laptop's Bibles anyway.</p>`],
   ["Sermon quotes", `
-    <ul><li><b>Find sermon</b>: a code (<code>56-0401M</code>), words from the title or the place. The year box shows one year.</li>
+    <ul><li><b>Find sermon</b>: a code (<code>56-0401M</code>), words from the title or the place. The year box shows one year.
+        <i>Church Age Book</i> (at the end) holds the chapters of the book <i>An Exposition of the Seven Church Ages</i> (CAB-01 … CAB-10);
+        each names the 1960 sermon with the same title (the book's text is not the same as the sermon).</li>
+    <li><b>Download all…</b> (above the list) puts the sermons on this iPad, so they open without internet: for notes and
+        outlines on the go. Choose Dutch and/or English (about 40 MB and 80 MB) and keep the app open while it downloads;
+        it continues where it stopped if it is interrupted. A language in blue in the list (<span class="tag have">NL</span>)
+        is on the iPad. Sermons you opened are kept anyway. Searching the text of all sermons still needs internet.</li>
     <li><b>Search the text</b> of all sermons and tap a result to open the sermon at that paragraph. The words are marked.</li>
     <li><b>Find in this sermon</b>: words or a paragraph number (<code>14</code>). It also looks in the other language:
         English words find the paragraph while you read Dutch (marked “found in EN”), and the other way round.</li>
@@ -2169,7 +2320,8 @@ const HELP = [
         Message Hub has only part of the sermons in French; FR shows where it has one. Tap paragraphs to select them, like verses;
         <b>Copy</b> copies them with the sermon code and title.</li></ul>
     <p class="note-box">On the screen the laptop shows the paragraph in its own two languages, whichever language you read here
-       (Settings → App → Sermons on the laptop). Paragraph numbers are the same in every language.</p>`],
+       (Settings → App → Sermons on the laptop). Paragraph numbers are the same in every language.</p>
+    <img class="help-anim" data-src="help/sermon-quote.webp" alt="Finding sermon 47-0412, finding “zuiver geloof” in it and adding paragraph 38 to the list">`],
   ["Making a list", `
     <ul><li>Select verses or paragraphs and tap <b>＋ Add to list</b>. Typing several in Go to… adds them all: <code>joh 3:16; ps 23:1-4; 56-0401M 12</code>.</li>
     <li>Drag <b>⠿</b> to change the order, <b>✕</b> removes (<b>Undo</b> in the message at the bottom puts it back, note and all). Tap an item to see it on the left.</li>
@@ -2195,7 +2347,8 @@ const HELP = [
     <li><b>Aa</b> in blue: the item has formatting.</li>
     <li>To show everything plain for a while (another occasion, the same list): on the laptop, Service list <b>⋯</b> →
         <b>Show formatting on the screen</b> switches it off and on again (also in Settings → Presentation, or the key <b>F</b>).</li>
-    <li>Formatting also shows in <b>Outline</b> (and Word and PDF) and when a passage's text is unfolded in <b>All notes</b>.</li></ul>`],
+    <li>Formatting also shows in <b>Outline</b> (and Word and PDF) and when a passage's text is unfolded in <b>All notes</b>.</li></ul>
+    <img class="help-anim" data-src="help/format.webp" alt="Making words of John 3:16 bold and orange with Aa">`],
   ["Notes", `
     <ul><li><b>＋ Note</b> adds a note between the passages, for an introduction, a bridge or a reminder. Drag it into place.</li>
     <li><b>✎</b> on a passage gives that passage its own note; the verse or quote is shown above it while you write.</li>
@@ -2233,7 +2386,8 @@ const HELP = [
     <li>Tap <b>+</b> at the meanings and related words you want in the note too, choose how under <b>Add as</b>
         (the preview shows exactly what goes in), and tap <b>Add to note</b>: it goes where your cursor was in the note. <b>Copy</b> copies it instead.</li></ol>
     <p>Tap next to the window to close it. Sources: KJV with Strong's numbers (CrossWire / eBible.org), Strong's dictionaries
-       (Open Scriptures), the lexicons from Tyndale House / STEPBible.org.</p>`],
+       (Open Scriptures), the lexicons from Tyndale House / STEPBible.org.</p>
+    <img class="help-anim" data-src="help/strongs.webp" alt="The Greek word behind “loved” in John 3:16, with a meaning added to the note">`],
   ["Outline, Word and PDF", `
     <p><b>Outline</b> (under the list) shows the whole list as you will go through it: your notes, the references and the full texts.
        Choose what goes in: <i>Bible and sermon texts</i>, <i>Their formatting</i> (bold, colours as made with <b>Aa</b>) and
@@ -2248,7 +2402,8 @@ const HELP = [
     <li><b>Share</b> sends it as plain text (mail, messages…).</li></ul>`],
   ["Getting the list to the laptop", `
     <ul><li><b>Connect to laptop</b> (same Wi-Fi): on the laptop, Bible Present → <b>iPad</b> → switch it on, then enter the address and the 4-digit code.
-       Your list goes along, and the iPad becomes the presenting console: tap an item to put it on the screen, Next/Previous, languages.
+       Your list goes along (the laptop asks whether to add it to its service list or replace that), and the iPad
+       becomes the presenting console: tap an item to put it on the screen, Next/Previous, languages.
        <b>■ Stop presenting</b> makes the screen blank; <b>▶ Present</b> shows the text again.</li>
     <li>The languages on the screen are the laptop's (see <i>Finding Bible verses</i>). The three language buttons in the console choose
        whether the screen shows both, or only the top or the bottom one.</li>
@@ -4212,7 +4367,8 @@ async function init() {
   document.addEventListener("visibilitychange", () => runSync());
   addEventListener("online", () => runSync());
   setInterval(() => { if (document.visibilityState === "visible") runSync(); }, 30000);
-  loadSermonIndex();
+  loadOnDevice().then(loadSermonIndex);  // (the list marks the sermons on this device)
+  $("sermon-dl").onclick = downloadDialog;
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 }

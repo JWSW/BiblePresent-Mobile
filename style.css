@@ -151,6 +151,15 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; d
 .tag { font-size: 10px; font-weight: 800; border: 1px solid var(--blue); color: var(--blue);
        border-radius: 4px; padding: 0 4px; }
 #sermon-list li.active .tag { border-color: #fff; color: #fff; }
+.tag.have { background: var(--blue); color: #fff; }  /* on this device: opens without internet */
+#sermon-list li.active .tag.have { background: #fff; color: var(--blue); }
+#sermon-list-title { overflow: hidden; text-overflow: ellipsis; }
+.col-title button.col-btn { letter-spacing: 0; font-size: 13px; font-weight: 600; padding: 5px 12px; min-height: 30px; flex: none;
+                      color: var(--blue); border: 1px solid var(--blue); border-radius: 15px; background: transparent; }
+.sermon-list-col .col-title { overflow: visible; }
+body.connected #sermon-dl { display: none; }  /* the console uses the laptop's sermons */
+.dl-bar { height: 8px; border-radius: 4px; background: var(--field); overflow: hidden; margin: 10px 0 4px; }
+.dl-bar > div { height: 100%; width: 0; background: var(--blue); transition: width .3s; }
 #sermon-list .snippet { color: var(--muted); font-size: 13px; display: -webkit-box; -webkit-line-clamp: 3;
                         -webkit-box-orient: vertical; overflow: hidden; }
 #sermon-list li.active .snippet { color: #EAF6FD; }
