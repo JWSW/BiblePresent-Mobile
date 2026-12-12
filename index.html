@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=1.39">
+<link rel="stylesheet" href="style.css?v=1.40">
 <title>Bible Present Mobile</title>
 </head>
 <body>
@@ -75,6 +75,7 @@
         <input id="sermon-search" type="search" autocomplete="off" spellcheck="false" enterkeyhint="search"
                placeholder="Search the text of all sermons…  e.g. do you now believe">
         <button type="button" id="sermon-exact" class="ghost small mode-btn">Exact</button>
+        <button type="button" id="search-hist-btn" class="ghost small mode-btn" title="Search history: your earlier searches">History</button>
         <button type="submit" class="primary small">Search</button>
         <div id="search-history" class="search-history hidden"></div>
       </form>
@@ -84,6 +85,7 @@
             <button id="sermon-dl" class="ghost small col-btn" type="button">Download all…</button></div>
           <ul id="sermon-list" class="scroll"></ul>
         </div>
+        <div class="splitter" data-split="sermons" title="Drag to give the sermons or the paragraphs more room (double-tap: back)"></div>
         <div class="col para-col">
           <div class="col-title"><span id="para-title">PARAGRAPHS</span>
             <span class="lang-toggle" id="para-lang"></span></div>
@@ -199,6 +201,7 @@
       <button id="addbar-live" class="live conn-only">● Go live</button>
     </div>
   </section>
+  <div class="splitter" data-split="list" title="Drag to make the list wider or narrower (double-tap: back)"></div>
 
   <!-- Right: the list that is being prepared -->
   <section class="pane list">
@@ -258,6 +261,6 @@
 
 <div id="overlay" class="overlay hidden"><div class="dialog" id="dialog"></div></div>
 <div id="toast" role="status"></div>
-<script src="app.js?v=1.39"></script>
+<script src="app.js?v=1.40"></script>
 </body>
 </html>

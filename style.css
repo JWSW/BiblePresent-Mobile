@@ -116,6 +116,13 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; d
 .books { width: 150px; flex: none; }
 .chapters { width: 150px; flex: none; }
 .verses, .para-col { flex: 1; }
+/* dividers to drag: between the sermons and the paragraphs, and between the left side and the list */
+.splitter { flex: none; position: relative; width: 14px; margin: 0 -9px; cursor: col-resize; touch-action: none; z-index: 2; }
+.layout > .splitter { width: 16px; margin: 0 -10px; }
+.splitter::after { content: ""; position: absolute; left: 50%; top: 50%; width: 4px; height: 44px; border-radius: 2px;
+                   background: var(--border); transform: translate(-50%, -50%); transition: background .15s; }
+.splitter:hover::after, .splitter.dragging::after { background: var(--blue); }
+body.splitting, body.splitting * { user-select: none; -webkit-user-select: none; }
 .sermon-list-col { width: 42%; flex: none; }
 
 #book-list li { padding: 8px 10px; border-radius: 8px; cursor: pointer; }
@@ -173,6 +180,23 @@ button.mode-btn.on { color: var(--blue); border-color: var(--blue); }
 .search-history li:hover { background: var(--hover); }
 .search-history .sh-t { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .search-history .sh-x { background: none; border: none; color: var(--muted); min-height: 36px; min-width: 36px; padding: 0; }
+.search-history .sh-n { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; padding-right: 10px; }
+.search-history li.sh-main .sh-t { color: var(--blue); font-weight: 600; }
+.search-history li.sh-wait { cursor: default; color: var(--muted); font-size: 13px; }
+.search-history .sh-head + ul + .sh-head { border-top: 1px solid var(--border); }
+.hist-dialog .hist-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.hist-dialog .hist-head h2 { margin: 0; flex: 1; text-align: center; }
+.hist-dialog #hd-find { width: 100%; margin-bottom: 8px; }
+.hist-list { list-style: none; margin: 0; padding: 0; max-height: 64vh; overflow-y: auto; border-radius: 10px; }
+.hist-list li { display: flex; align-items: center; gap: 8px; padding: 12px 6px 12px 16px; cursor: pointer; background: var(--field); }
+.hist-list li:nth-child(even) { background: transparent; }
+.hist-list li:hover { background: var(--hover); }
+.hist-list li.info { cursor: default; color: var(--muted); background: none; }
+.hist-list .hd-body { flex: 1; min-width: 0; text-align: center; }
+.hist-list .hd-q { color: var(--blue); font-size: 18px; overflow-wrap: anywhere; }
+.hist-list .hd-meta { color: var(--muted); font-size: 13px; margin-top: 3px; }
+.hist-list .sh-x { background: none; border: none; color: var(--muted); min-height: 36px; min-width: 36px; padding: 0; }
+.app-version { text-align: center; margin: 12px 0 0; font-size: 12px; }
 .col-title button.col-btn { letter-spacing: 0; font-size: 13px; font-weight: 600; padding: 5px 12px; min-height: 30px; flex: none;
                       color: var(--blue); border: 1px solid var(--blue); border-radius: 15px; background: transparent; }
 .sermon-list-col .col-title { overflow: visible; }
@@ -241,6 +265,10 @@ mark { background: transparent; color: var(--coral); font-weight: 700; }
 #list-items li.study { background: repeating-linear-gradient(135deg, transparent 0 10px, var(--field) 10px 20px); }
 #list-items li.study .num { color: var(--muted); }
 #list-items li.study .label { color: var(--muted); }
+#list-items .num.note-toggle { color: var(--muted); font-weight: 400; opacity: .55; }
+#list-items li.note.screen { box-shadow: inset 3px 0 0 var(--coral); }
+#list-items li.note.screen .num { color: var(--coral); font-weight: 800; opacity: 1; }
+#list-items .screen-tag { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--coral); margin-top: 2px; }
 #list-items .note-text { color: var(--note-text); white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 4;
                          -webkit-box-orient: vertical; overflow: hidden; }
 #list-items .att-note { color: var(--note-text); background: var(--note-bg); font-size: 13px; white-space: pre-line;
@@ -554,6 +582,9 @@ button.live { background: var(--coral); border-color: var(--coral); color: #fff;
   .sermon-cols { flex-direction: column; }
   .sermon-list-col { width: auto; flex: 1; }
   .para-col { flex: 1.4; }
+  .layout > .splitter { display: none; }
+  .sermon-cols .splitter { width: auto; height: 14px; margin: -9px 0; cursor: row-resize; }
+  .sermon-cols .splitter::after { width: 44px; height: 4px; }
 }
 
 /* numbered headings in the notes (shown, never saved in the note) */
@@ -584,7 +615,53 @@ button.live { background: var(--coral); border-color: var(--coral); color: #fff;
 .lex-small b { color: var(--muted); font-weight: 600; margin-right: 4px; }
 .lex-credit { font-size: 11px; color: var(--muted); margin: 12px 0 0; }
 .lex .sref { border: none; background: none; padding: 0; color: var(--blue); font: inherit; cursor: pointer; text-decoration: underline; }
-.dialog.lex-dialog { width: min(820px, 100%); max-height: 90vh; overflow-y: auto; }
+/* the Strong's window: large, the meaning left and where the word is used right, each scrolling on its own */
+.dialog.lex-dialog { width: min(1280px, 100%); height: 92vh; max-height: 92vh; overflow: hidden; display: flex; flex-direction: column; padding: 14px 18px 12px; }
+.lex-dialog .lex { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.lex-top { flex: none; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+.lex-x { margin-left: auto; border: none; background: none; color: var(--muted); font-size: 18px; min-height: 32px; min-width: 32px; padding: 0; cursor: pointer; }
+.lex-headline { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.lex-headline .lex-lemma { margin: 0; font-size: 40px; }
+.lex-headline .lex-sub { margin: 4px 0 0; }
+.lex-headline .lex-small { margin: 2px 0 0; color: var(--muted); }
+.lex-tabs { display: none; gap: 6px; margin-top: 8px; }
+.lex-tabs button { flex: 1; border: 1px solid var(--border); background: var(--field); color: var(--text); border-radius: 999px; min-height: 34px; font-weight: 600; }
+.lex-tabs button.on { background: var(--blue); border-color: var(--blue); color: #fff; }
+.lex-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 18px; }
+.lex-col { overflow-y: auto; min-height: 0; padding: 8px 6px 12px 0; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+.lex-right { border-left: 1px solid var(--border); padding-left: 16px; }
+.lex-foot { flex: none; border-top: 1px solid var(--border); padding-top: 6px; }
+.lex-foot .lex-fmt { margin-top: 0; }
+.lex-foot .lex-preview { max-height: 84px; overflow-y: auto; margin-top: 6px; }
+.lex-foot .buttons { margin-top: 8px; }
+.conc-h { margin-bottom: 6px; }
+.conc-books { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; max-height: 70px; overflow-y: auto; padding-bottom: 2px; }
+.conc-books .cb { border: 1px solid var(--border); background: var(--field); color: var(--text); border-radius: 999px; min-height: 28px;
+                  padding: 2px 10px; font-size: 13px; cursor: pointer; }
+.conc-books .cb small { color: var(--muted); margin-left: 2px; }
+.conc-books .cb.on { background: var(--blue); border-color: var(--blue); color: #fff; }
+.conc-books .cb.on small { color: #DDF0FC; }
+.conc { list-style: none; margin: 0; padding: 0; }
+.conc > li { display: flex; align-items: flex-start; gap: 10px; padding: 7px 2px; border-bottom: 1px solid var(--border); font-size: 15px; line-height: 1.5; }
+.conc > li:nth-child(even):not(.c-ctx) { background: color-mix(in srgb, var(--field) 55%, transparent); }
+.conc .c-ref { flex: none; width: 92px; text-align: left; border: none; background: none; padding: 0; min-height: 0; font: inherit; font-weight: 700;
+               color: var(--blue); cursor: pointer; }
+.conc li.ctx-on .c-ref { text-decoration: underline; }
+.conc .c-t { flex: 1; min-width: 0; }
+.conc mark, .c-ctx mark { background: rgba(255, 204, 0, .45); color: inherit; border-radius: 3px; padding: 0 1px; }
+.conc > li.c-ctx { display: block; margin: 0 0 6px 20px; padding: 6px 10px; border-left: 3px solid var(--blue); background: var(--field);
+                   border-radius: 0 8px 8px 0; font-size: 14px; color: var(--muted); }
+.c-ctx .c-now { color: var(--text); }
+.c-ctx sup { color: var(--coral); font-weight: 700; }
+.conc-more { text-align: center; color: var(--blue); padding: 10px; font-size: 13px; cursor: pointer; }
+@media (max-width: 900px) {
+  .lex-tabs { display: flex; }
+  .lex-body { display: block; overflow: hidden; }
+  .lex-body .lex-col { height: 100%; }
+  .lex-body[data-tab="lex"] .lex-right, .lex-body[data-tab="conc"] .lex-left { display: none; }
+  .lex-right { border-left: none; padding-left: 0; }
+  .conc .c-ref { width: 78px; }
+}
 /* Bible references in the lexicon, and where the word is used (tapped: the verse opens) */
 .lex .bref, .lex .uref { border: none; background: none; padding: 0 1px; min-height: 0; font: inherit; color: var(--blue); cursor: pointer;
   border-bottom: 1px dotted var(--blue); border-radius: 0; box-shadow: none; }

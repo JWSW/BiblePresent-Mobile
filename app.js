@@ -68,7 +68,11 @@ function parsePassage(text) {
 const SERMON_RE = /^\s*(\d{2}-\d{4}[A-Za-z]?|CAB-\d+)\s*(?:[¶:,]?\s*(\d+)(?:\s*[-–]\s*(\d+))?)?\s*$/i;
 
 // ---------------------------------------------------------------- state & storage
-const MH_API = "https://search.messagehub.info/api/languages/";
+/* Testing only (tools/test_server.py on a laptop, opened with ?relay): Message Hub through that laptop, for when a
+   device refuses Message Hub's certificate. Never on the published (https) app. */
+const MH_RELAY = location.protocol === "http:" && (/[?&]relay\b/.test(location.search) || localStorage.getItem("bp.mhRelay") === "1");
+if (MH_RELAY) try { localStorage.setItem("bp.mhRelay", "1"); } catch { }
+const MH_API = MH_RELAY ? new URL("mhrelay/api/languages/", location.href).href : "https://search.messagehub.info/api/languages/";
 let API = MH_API;  // when connected, sermons go through the laptop (works without internet too)
 /* Sermon languages: Message Hub has about 70; the ones shown are chosen in ⋯ → Sermon languages (this device).
    French is "Français-A" (fra): nearly all sermons, where the older "fr" has about 130. */
@@ -628,40 +632,78 @@ async function seekYear(fetchPage, year, first, pages) {
   return { page: lo, pages, cached: seen.get(lo) };
 }
 
-// full-text search on the Message Hub server (all sermons, no download needed)
+// full-text search: on this device for a language whose sermons are all here, otherwise on the Message Hub server
+/** Message Hub's search, remembered for a few minutes (the count shown while typing is the first page of results). */
+const mhMemo = new Map();
+function mhSearch(lang, text, match, page) {
+  const key = `${lang}|${match}|${page}|${text}`, hit = mhMemo.get(key);
+  if (hit && Date.now() - hit.t < 5 * 60e3) return hit.p;
+  const p = api(`${lang}/sermons/search?` + new URLSearchParams({
+    searchText: text, fullText: "false", languageCode: lang, filter: 0, match, pageNumber: page, sermonId: 0 }));
+  mhMemo.set(key, { t: Date.now(), p });
+  p.catch(() => mhMemo.delete(key));
+  if (mhMemo.size > 200) mhMemo.delete(mhMemo.keys().next().value);
+  return p;
+}
 async function searchSermons(text, more = false) {
   const year = wantedYear();
-  const q = (lang, match, page) => api(`${lang}/sermons/search?` + new URLSearchParams({
-    searchText: text, fullText: "false", languageCode: lang, filter: 0, match, pageNumber: page, sermonId: 0 }));
+  const q = (lang, match, page) => mhSearch(lang, text, match, page);
   const ul = $("sermon-list");
   if (!more) {
     ul.innerHTML = `<li class="info">Searching${year ? ` in ${year === 9999 ? "the other items" : year}` : ""}…</li>`;
-    state.hits = { text, year, items: [], total: 0, next: {}, langs: SERMON_LANGS.slice() };
+    state.hits = { text, year, items: [], total: 0, next: {}, langs: SERMON_LANGS.slice(), local: {}, mode: searchMode() };
     remember(text);
   }
-  const h = state.hits, SEARCH_LANGS = h.langs;
+  const h = state.hits, SEARCH_LANGS = h.langs, words = searchWords(text);
   try {
     if (!more) {
+      // on this device: a language whose sermons are all here (or any that has some, without internet)
+      for (const l of SEARCH_LANGS) {
+        if (!isComplete(l) && (navigator.onLine || !onDeviceCount(l))) continue;
+        if (!lidx[l]) ul.innerHTML = `<li class="info">Preparing the search on this device (${esc(langName(l))})… <span class="idx-pct"></span></li>`;
+        try { h.local[l] = await localIndex(l); } catch { /* then online */ }
+      }
+      const first = async (l, match) => {
+        const ix = h.local[l];
+        if (ix) {
+          const ks = localFind(ix, words, match === 1, year);
+          return { total: ks.length, next: ks.length ? { ks, page: 0 } : null };
+        }
+        let r;
+        try { r = await q(l, match, 1); } catch (e) {
+          if (!onDeviceCount(l)) throw e;
+          h.local[l] = await localIndex(l);  // no connection: the sermons on this device
+          h.partial = true;
+          return first(l, match);
+        }
+        return { total: (r.pageInfo && r.pageInfo.totalHits) || 0, r, pages: (r.pageInfo && r.pageInfo.pageCount) || 0 };
+      };
       // Exact: the words right after each other, in this order (if nothing is found that way: all the words, anywhere
       // in the paragraph, and the title says so). All words: straight away.
-      let match = searchMode() === "exact" ? 1 : 0;
-      let first = await Promise.all(SEARCH_LANGS.map((l) => q(l, match, 1)));
-      if (match === 1 && first.every((r) => !r.pageInfo || !r.pageInfo.totalHits)) {
+      let match = h.mode === "exact" ? 1 : 0;
+      let res = await Promise.all(SEARCH_LANGS.map((l) => first(l, match)));
+      if (match === 1 && res.every((x) => !x.total)) {
         match = 0;
-        first = await Promise.all(SEARCH_LANGS.map((l) => q(l, match, 1)));
+        res = await Promise.all(SEARCH_LANGS.map((l) => first(l, match)));
       }
       h.match = match;
-      h.total = first.reduce((n, r) => n + ((r.pageInfo && r.pageInfo.totalHits) || 0), 0);
+      h.total = res.reduce((n, x) => n + x.total, 0);
       await Promise.all(SEARCH_LANGS.map(async (l, i) => {
-        const pages = (first[i].pageInfo && first[i].pageInfo.pageCount) || 0;
-        h.next[l] = !pages ? null : year ? await seekYear((p) => q(l, match, p), year, first[i], pages)
-                                         : { page: 1, pages, cached: first[i] };
+        const x = res[i];
+        if (h.local[l]) { h.next[l] = x.next; return; }
+        h.next[l] = !x.pages ? null : year ? await seekYear((p) => q(l, match, p), year, x.r, x.pages)
+                                           : { page: 1, pages: x.pages, cached: x.r };
       }));
+      noteResult(h);
     }
     // one page per language
     const got = await Promise.all(SEARCH_LANGS.map(async (l) => {
       const n = h.next[l];
       if (!n) return [];
+      if (n.ks) {  // on this device: 50 at a time
+        h.next[l] = (n.page + 1) * 50 < n.ks.length ? { ks: n.ks, page: n.page + 1 } : null;
+        return localQuotes(l, h.local[l], n.ks.slice(n.page * 50, n.page * 50 + 50), words, h.match === 1);
+      }
       const r = n.cached || await q(l, h.match, n.page);
       const quotes = r.quotes || [];
       const past = year && quotes.length && hitYear(quotes[quotes.length - 1]) > year;
@@ -671,7 +713,7 @@ async function searchSermons(text, more = false) {
     for (const g of got) h.items.push(...g);
     h.more = SEARCH_LANGS.some((l) => h.next[l]);
   } catch (e) {
-    ul.innerHTML = `<li class="info">${navigator.onLine ? "Search failed: " + e.message : "Searching needs internet."}</li>`;
+    ul.innerHTML = `<li class="info">${navigator.onLine ? "Search failed: " + esc(e.message) : "Searching needs internet (or the sermons on this device: Download all…)."}</li>`;
     return;
   }
   // with a year, a page can hold few hits of that year: read on until there is something to show
@@ -686,7 +728,8 @@ function renderHits() {
   $("sermon-list-title").textContent = `FOUND · ${count} paragraph${n === 1 ? "" : "s"}` +
     (h.year ? ` in ${h.year === 9999 ? "other" : h.year}` : "") +
     (!n || h.text.trim().split(/\s+/).length < 2 ? "" : h.match === 1 ? " · exact" :
-      searchMode() === "exact" ? " · not exact: all words" : " · all words");
+      h.mode === "exact" ? " · not exact: all words" : " · all words") +
+    (h.partial ? " · only the sermons on this device" : h.langs.every((l) => h.local[l]) ? " · on this device" : "");
   for (const q of h.items) {
     const li = el("li");
     const code = q.dateCode.toUpperCase();
@@ -721,53 +764,360 @@ function paintSearchMode() {
     : "All words: anywhere in the paragraph, in any order. Tap for: exact (the words right after each other)";
 }
 
-/* The searches done (Search the text of all sermons): kept on this device until Clear history, newest first. */
-const searchHistory = () => store.get("searchHistory", []);
-function remember(text) {
-  const t = text.trim(), key = fold(t);
-  if (!t) return;
-  store.set("searchHistory", [t, ...searchHistory().filter((x) => fold(x) !== key)].slice(0, 1000));
+/* The searches done (Search the text of all sermons): kept on this device until Clear history, newest first.
+   Each: {t: the words, m: "exact" | "all", at: when (ms), n: paragraphs found (null: not known)}. */
+function searchHistory() {
+  return store.get("searchHistory", []).map((x) => (typeof x === "string" ? { t: x, m: "exact", at: 0, n: null } : x));
 }
-/** The list under the search field: earlier searches that match what is typed (all when it is empty). */
-function showSearchHistory() {
-  const box = $("search-history"), input = $("sermon-search");
-  const typed = fold(input.value.trim());
-  const all = searchHistory(), hits = all.filter((t) => !typed || fold(t).includes(typed));
+const histKey = (x) => `${x.m}|${fold(x.t)}`;
+function remember(text) {
+  const t = text.trim();
+  if (!t) return;
+  const e = { t, m: searchMode(), at: Date.now(), n: null };
+  store.set("searchHistory", [e, ...searchHistory().filter((x) => histKey(x) !== histKey(e))].slice(0, 1000));
+}
+/** The number found, with the search in the history (not for a search in one year). */
+function noteResult(h) {
+  if (h.year) return;
+  const all = searchHistory(), e = all.find((x) => x.t === h.text.trim() && x.m === h.mode);
+  if (!e) return;
+  e.n = h.total;
+  if (h.match === 0 && h.mode === "exact") e.loose = true;  // nothing exact: all the words
+  store.set("searchHistory", all);
+}
+const histLabel = (x) => (x.m === "exact" && x.t.trim().includes(" ") ? `“${x.t}”` : x.t);
+const histWhen = (x) => (x.at ? new Date(x.at).toLocaleString([], { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
+const histFound = (x) => (x.n == null ? "" : `${x.n} paragraph${x.n === 1 ? "" : "s"}${x.loose ? " (all words)" : ""}`);
+/** Search again as then: the same words and the same kind (exact / all words). */
+function searchAgain(x) {
+  $("sermon-search").value = x.t;
+  if (x.m !== searchMode()) { store.set("searchMode", x.m); paintSearchMode(); }
+  $("search-history").classList.add("hidden");
+  $("sermon-search").blur();
+  setTab("sermons");
+  searchSermons(x.t);
+}
+function clearHistory(after) {
+  const kept = store.get("searchHistory", []);
+  store.set("searchHistory", []);
+  toastUndo("Search history cleared", () => { store.set("searchHistory", kept); if (after) after(); });
+  if (after) after();
+}
+
+/** The search history as a page of its own: when, how many found; find in it, search again, remove. */
+function showHistoryDialog() {
+  $("search-history").classList.add("hidden");
+  showDialog(`<div class="hist-head"><button id="hd-clear" class="ghost small">Clear</button>
+      <h2>Search history</h2><button id="hd-close" class="ghost small" aria-label="Close">✕</button></div>
+    <input id="hd-find" type="search" autocomplete="off" spellcheck="false" placeholder="Find in your searches…">
+    <ul class="hist-list" id="hd-list"></ul>`, (d) => {
+    d.classList.add("wide", "hist-dialog");
+    const paint = () => {
+      const typed = fold(d.querySelector("#hd-find").value.trim()), ul = d.querySelector("#hd-list");
+      const all = searchHistory(), shown = all.filter((x) => !typed || fold(x.t).includes(typed));
+      ul.innerHTML = "";
+      d.querySelector("#hd-clear").disabled = !all.length;
+      if (!shown.length) ul.innerHTML = `<li class="info">${all.length ? "No search with these words." : "No searches yet. They are kept here until you tap Clear."}</li>`;
+      for (const x of shown.slice(0, 400)) {
+        const li = el("li");
+        const body = el("div", "hd-body");
+        body.append(el("div", "hd-q", histLabel(x)),
+                    el("div", "hd-meta", [histWhen(x), histFound(x), x.m === "exact" ? "exact" : "all words"].filter(Boolean).join("  ·  ")));
+        const del = el("button", "sh-x", "✕");
+        del.title = "Remove from the history";
+        del.onclick = (e) => {
+          e.stopPropagation();
+          store.set("searchHistory", searchHistory().filter((y) => !(y.t === x.t && y.m === x.m)));
+          paint();
+        };
+        li.append(body, del);
+        li.onclick = () => { closeDialog(); searchAgain(x); };
+        ul.append(li);
+      }
+    };
+    d.querySelector("#hd-find").addEventListener("input", paint);
+    d.querySelector("#hd-close").onclick = closeDialog;
+    d.querySelector("#hd-clear").onclick = () => clearHistory(paint);
+    paint();
+  });
+}
+
+/* While typing in Search the text: suggestions with the number of paragraphs that have them (from the search on
+   this device: at once; else Message Hub's count for the whole phrase, after a short pause), and earlier searches. */
+let suggestTimer = 0, onlineTimer = 0, suggestSeq = 0;
+function showSuggest() {
+  clearTimeout(suggestTimer);
+  suggestTimer = setTimeout(paintSuggest, 60);
+}
+function paintSuggest() {
+  const box = $("search-history"), input = $("sermon-search"), seq = ++suggestSeq;
+  if (document.activeElement !== input) { box.classList.add("hidden"); return; }
+  const typed = input.value, words = searchWords(typed), hist = searchHistory();
   box.innerHTML = "";
-  if (!hits.length || document.activeElement !== input || (hits.length === 1 && fold(hits[0]) === typed)) {
-    box.classList.add("hidden");
+  const section = (title, extra = []) => {
+    const head = el("div", "sh-head");
+    head.append(el("span", "", title), ...extra);
+    box.append(head);
+    const ul = el("ul");
+    box.append(ul);
+    return ul;
+  };
+  const row = (ul, label, count, onTap, cls = "") => {
+    const li = el("li", cls);
+    li.append(el("span", "sh-t", label));
+    const c = el("span", "sh-n", count == null ? "" : String(count));
+    li.append(c);
+    li.onclick = onTap;
+    ul.append(li);
+    return c;
+  };
+  const histRows = (ul, items) => {
+    for (const x of items) {
+      const li = el("li");
+      li.append(el("span", "sh-t", histLabel(x)), el("span", "sh-n", x.n == null ? "" : String(x.n)));
+      const del = el("button", "sh-x", "✕");
+      del.type = "button";
+      del.title = "Remove from the history";
+      del.onclick = (e) => {
+        e.stopPropagation();
+        store.set("searchHistory", searchHistory().filter((y) => !(y.t === x.t && y.m === x.m)));
+        paintSuggest();
+      };
+      li.append(del);
+      li.onclick = () => searchAgain(x);
+      ul.append(li);
+    }
+  };
+  const allBtn = () => { const b = el("button", "ghost small", "All…"); b.type = "button"; b.onclick = showHistoryDialog; return b; };
+  if (!words.length) {  // nothing typed yet: the latest searches
+    if (!hist.length) { box.classList.add("hidden"); return; }
+    histRows(section(`Earlier searches · ${hist.length}`, [allBtn()]), hist.slice(0, 12));
+    box.classList.remove("hidden");
     return;
   }
-  const head = el("div", "sh-head");
-  head.append(el("span", "", `Earlier searches · ${all.length}`));
-  const clear = el("button", "ghost small", "Clear history");
-  clear.type = "button";
-  clear.onclick = () => {
-    const kept = searchHistory();
-    store.set("searchHistory", []);
-    box.classList.add("hidden");
-    toastUndo("Search history cleared", () => store.set("searchHistory", kept));
-  };
-  head.append(clear);
-  box.append(head);
-  const ul = el("ul");
-  for (const t of hits.slice(0, 60)) {
-    const li = el("li");
-    li.append(el("span", "sh-t", t));
-    const x = el("button", "sh-x", "✕");
-    x.type = "button";
-    x.title = "Remove from the history";
-    x.onclick = (e) => {
-      e.stopPropagation();
-      store.set("searchHistory", searchHistory().filter((s) => s !== t));
-      showSearchHistory();
-    };
-    li.append(x);
-    li.onclick = () => { input.value = t; box.classList.add("hidden"); input.blur(); searchSermons(t); };
-    ul.append(li);
+  // on this device, with the counts
+  const local = SERMON_LANGS.filter((l) => lidx[l] && lidx[l].n === onDeviceCount(l));
+  const waiting = SERMON_LANGS.filter((l) => !local.includes(l) && isComplete(l));
+  for (const l of waiting) localIndex(l).then(() => { if (seq === suggestSeq) paintSuggest(); }).catch(() => {});
+  const ul = section(local.length ? "Paragraphs on this device" : "Suggestions");
+  const phrase = words.join(" ");
+  const ending = /\s$/.test(typed);
+  let localExact = 0;
+  for (const l of local) localExact += localFind(lidx[l], words, true, 0).length;
+  const online = SERMON_LANGS.filter((l) => !local.includes(l) && !waiting.includes(l));
+  const comps = !ending && local.length ? completions(local, words).filter(([w]) => w !== words[words.length - 1]).slice(0, 10) : [];
+  // what is typed, exactly (not when only a half-typed word was found nowhere, while it can be completed)
+  const exactCount = online.length || localExact || !comps.length
+    ? row(ul, words.length > 1 ? `“${phrase}”` : phrase, online.length ? (local.length ? `${localExact} + …` : "…") : localExact,
+          () => searchAgain({ t: typed.trim(), m: words.length > 1 ? "exact" : searchMode() }), "sh-main")
+    : el("span");
+  if (waiting.length) {
+    const p = row(ul, `Preparing the search on this device (${waiting.map(langName).join(", ")})…`, null, () => {}, "sh-wait");
+    p.classList.add("idx-pct");
+    paintIndexProgress();
   }
-  box.append(ul);
+  for (const [w, n] of comps) {  // the last word, completed (with the words before it in the sermons), most found first
+    const full = [...words.slice(0, -1), w].join(" ");
+    row(ul, words.length > 1 ? `“${full}”` : full, n, () => searchAgain({ t: full, m: words.length > 1 ? "exact" : searchMode() }));
+  }
+  // Message Hub's count of the exact phrase, after a short pause in typing (also the first page of the results)
+  clearTimeout(onlineTimer);
+  if (online.length && navigator.onLine && phrase.length >= 3) {
+    onlineTimer = setTimeout(async () => {
+      try {
+        const rs = await Promise.all(online.map((l) => mhSearch(l, typed.trim(), 1, 1)));
+        if (seq !== suggestSeq) return;
+        const n = rs.reduce((s, r) => s + ((r.pageInfo && r.pageInfo.totalHits) || 0), 0);
+        exactCount.textContent = String(localExact + n);
+      } catch { if (seq === suggestSeq) exactCount.textContent = local.length ? String(localExact) : ""; }
+    }, 700);
+  } else if (online.length) exactCount.textContent = local.length ? String(localExact) : "";
+  const key = fold(typed.trim());
+  const earlier = hist.filter((x) => fold(x.t).includes(key) && fold(x.t) !== key).slice(0, 5);
+  if (earlier.length) histRows(section("Earlier searches", [allBtn()]), earlier);
   box.classList.remove("hidden");
+}
+
+// ---------------------------------------------------------------- searching on this device
+/* With a language's sermons on this device (Download all), its text search runs here: at once, without internet,
+   with suggestions and their counts while typing. The index of a language: all its paragraphs as one long text of
+   plain words (lower case, no accents or punctuation), " \n " between paragraphs, and where each paragraph starts.
+   It is built from the downloaded sermons once (some seconds) and kept in a cache of its own, so it loads at once later. */
+const IDX_CACHE = "bp-search-index", IDX_VERSION = 1;
+const lidx = {}, lidxJob = {}, lidxProgress = {};
+const WORD_RE = /[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu;
+const plainWords = (t) => (fold(t).replace(/[’‘`]/g, "'").match(WORD_RE) || []).join(" ");
+const searchWords = (t) => plainWords(t).split(" ").filter(Boolean);
+const onDeviceCount = (lang) => (onDevice && !conn.info ? sermonsIn(lang).filter((c) => onDevice.has(`${lang}/${c}`)).length : 0);
+/** All (or nearly all: a few Message Hub cannot deliver) sermons of the language are on this device. */
+function isComplete(lang) {
+  const all = sermonsIn(lang).length;
+  return all > 0 && onDeviceCount(lang) >= all * 0.98;
+}
+function paintIndexProgress() {
+  const vals = Object.values(lidxProgress);
+  const pct = vals.length ? `${Math.round(100 * Math.min(...vals))}%` : "";
+  for (const x of document.querySelectorAll(".idx-pct")) x.textContent = pct;
+}
+/** The index of a language (loaded, or built when the sermons on this device changed). */
+function localIndex(lang) {
+  if (lidx[lang] && lidx[lang].n === onDeviceCount(lang)) return Promise.resolve(lidx[lang]);
+  if (!lidxJob[lang]) {
+    lidxJob[lang] = (async () => {
+      try {
+        const c = await caches.open(IDX_CACHE);
+        const m = await c.match(`idx/${lang}/meta`);
+        if (m) {
+          const meta = await m.json();
+          const t = meta.v === IDX_VERSION && meta.n === onDeviceCount(lang) ? await c.match(`idx/${lang}/text`) : null;
+          if (t) return (lidx[lang] = makeIndex(await t.text(), meta));
+        }
+        return (lidx[lang] = await buildIndex(lang));
+      } finally { delete lidxJob[lang]; delete lidxProgress[lang]; paintIndexProgress(); }
+    })();
+  }
+  return lidxJob[lang];
+}
+async function buildIndex(lang) {
+  await loadOnDevice();
+  const cache = await caches.open(SERMON_STORE);
+  const codes = sermonsIn(lang).filter((c) => onDevice.has(`${lang}/${c}`)).sort();
+  const chunks = [" "], starts = [], sermon = [], nums = [], df = new Map();
+  let pos = 1;
+  lidxProgress[lang] = 0;
+  for (let i = 0; i < codes.length; i++) {
+    let data = null;
+    try { const res = await cache.match(blocksUrl(lang, codes[i])); if (res) data = await res.json(); } catch { /* skip it */ }
+    for (const b of (data && data.blocks) || []) {
+      const w = plainWords(b.blockText || "");
+      if (!w) continue;
+      starts.push(pos); sermon.push(i); nums.push(b.blockNumber);
+      chunks.push(w, " \n ");
+      pos += w.length + 3;
+      for (const word of new Set(w.split(" "))) df.set(word, (df.get(word) || 0) + 1);
+    }
+    if (i % 20 === 19) {  // keep the app responsive
+      lidxProgress[lang] = i / codes.length;
+      paintIndexProgress();
+      await new Promise((r) => setTimeout(r));
+    }
+  }
+  const text = chunks.join("");
+  const meta = { v: IDX_VERSION, n: codes.length, codes, starts, sermon, nums, df: [...df] };
+  try {
+    const c = await caches.open(IDX_CACHE);
+    await c.put(`idx/${lang}/text`, new Response(text, { headers: { "Content-Type": "text/plain" } }));
+    await c.put(`idx/${lang}/meta`, new Response(JSON.stringify(meta), { headers: { "Content-Type": "application/json" } }));
+  } catch { /* storage full: it is built again next time */ }
+  return makeIndex(text, meta);
+}
+function makeIndex(text, meta) {
+  return { text, n: meta.n, codes: meta.codes, starts: Uint32Array.from(meta.starts), sermon: Uint16Array.from(meta.sermon),
+           nums: Uint16Array.from(meta.nums), df: new Map(meta.df), words: meta.df.map((x) => x[0]).sort() };
+}
+/** The paragraph (its index) a position in the text is in. */
+function paraAt(ix, pos) {
+  let lo = 0, hi = ix.starts.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (ix.starts[mid] <= pos) lo = mid; else hi = mid - 1; }
+  return lo;
+}
+/** The paragraphs (in date order) with the words: exact = right after each other; else all of them, anywhere. */
+function localFind(ix, words, exact, year) {
+  const hits = [], T = ix.text;
+  if (!words.length) return hits;
+  const okYear = (k) => !year || yearOf(ix.codes[ix.sermon[k]]) === year;
+  let needle = ` ${words.join(" ")} `, others = [];
+  if (!exact && words.length > 1) {  // go through the paragraphs of the rarest word, check the others there
+    const uniq = [...new Set(words)].sort((a, b) => (ix.df.get(a) || 0) - (ix.df.get(b) || 0));
+    if (!ix.df.get(uniq[0])) return hits;
+    needle = ` ${uniq[0]} `;
+    others = uniq.slice(1).map((w) => ` ${w} `);
+  }
+  let last = -1;
+  for (let at = T.indexOf(needle); at >= 0; at = T.indexOf(needle, at + 1)) {
+    const k = paraAt(ix, at + 1);
+    if (k === last) continue;
+    last = k;
+    if (!okYear(k)) continue;
+    if (others.length) {
+      const s = T.slice(ix.starts[k] - 1, k + 1 < ix.starts.length ? ix.starts[k + 1] - 2 : T.length);
+      if (!others.every((o) => s.includes(o))) continue;
+    }
+    hits.push(k);
+  }
+  return hits;
+}
+/** [word, paragraphs] that complete the last (unfinished) word of what is typed, most found first. */
+function completions(langs, words) {
+  const prefix = words[words.length - 1], before = words.slice(0, -1), counts = new Map();
+  for (const l of langs) {
+    const ix = lidx[l];
+    if (!before.length) {  // one word: from the words of all sermons
+      let lo = 0, hi = ix.words.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (ix.words[mid] < prefix) lo = mid + 1; else hi = mid; }
+      for (let i = lo; i < ix.words.length && ix.words[i].startsWith(prefix); i++) {
+        counts.set(ix.words[i], (counts.get(ix.words[i]) || 0) + ix.df.get(ix.words[i]));
+      }
+      continue;
+    }
+    // several words: the words that follow them in the sermons (counted once per paragraph)
+    const needle = ` ${before.join(" ")} ${prefix}`, T = ix.text, lastPara = new Map();
+    let seen = 0;
+    for (let at = T.indexOf(needle); at >= 0 && seen < 200000; at = T.indexOf(needle, at + 1), seen++) {
+      const s = at + needle.length - prefix.length, e = T.indexOf(" ", s);
+      const w = T.slice(s, e);
+      const k = paraAt(ix, at + 1);
+      if (lastPara.get(w) === k) continue;
+      lastPara.set(w, k);
+      counts.set(w, (counts.get(w) || 0) + 1);
+    }
+  }
+  return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+}
+/** Results from this device, like Message Hub's: the paragraph's text with the words marked. */
+async function localQuotes(lang, ix, ks, words, exact) {
+  const out = [];
+  for (const k of ks) {
+    const code = ix.codes[ix.sermon[k]], num = ix.nums[k];
+    const p = (await cachedParas(lang, code)).find(([n]) => n === num);
+    out.push({ dateCode: code, blockNumber: num, title: sermonTitle(code, lang), languageCode: lang,
+               blockText: markWords(p ? p[1] : "", words, exact) });
+  }
+  return out;
+}
+async function cachedParas(lang, code) {
+  const key = `${lang}/${code}`;
+  if (!paraCache[key]) {
+    const res = await (await caches.open(SERMON_STORE)).match(blocksUrl(lang, code));
+    const data = res ? await res.json() : { blocks: [] };
+    paraCache[key] = (data.blocks || []).map((b) => [b.blockNumber, cleanText(b.blockText)]);
+  }
+  return paraCache[key];
+}
+/** The text with the found words between \u0002 and \u0003 (exact: only where they stand together). */
+function markWords(text, words, exact) {
+  const toks = [...text.matchAll(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu)];
+  const f = toks.map((m) => fold(m[0]).replace(/’/g, "'"));
+  const on = new Array(toks.length).fill(false);
+  if (exact && words.length > 1) {
+    for (let i = 0; i + words.length <= f.length; i++) {
+      if (words.every((w, j) => f[i + j] === w)) for (let j = 0; j < words.length; j++) on[i + j] = true;
+    }
+  } else {
+    const set = new Set(words);
+    f.forEach((w, i) => { if (set.has(w)) on[i] = true; });
+  }
+  let out = "", last = 0;
+  for (let i = 0; i < toks.length; i++) {
+    if (!on[i]) continue;
+    let j = i;
+    while (exact && j + 1 < toks.length && on[j + 1]) j++;
+    const s = toks[i].index, e = toks[j].index + toks[j][0].length;
+    out += text.slice(last, s) + "\u0002" + text.slice(s, e) + "\u0003";
+    last = e;
+    i = j;
+  }
+  return out + text.slice(last);
 }
 
 // ---------------------------------------------------------------- the list
@@ -776,8 +1126,20 @@ function showSearchHistory() {
 const isNote = (it) => it.kind === "note";
 const passages = (items) => items.filter((it) => !isNote(it));
 /* A passage can be "study only" (it.study): it stays in the list and the notes, but never goes to the laptop's
-   screen (not in its service list, not numbered). Tapping the number in the list switches it. */
-const screenItems = (items) => passages(items).filter((it) => !it.study);
+   screen (not in its service list, not numbered). A note can be shown on the screen (it.screen, with an id of its
+   own, it.tid): then it goes to the laptop as a text slide. Tapping the number in the list switches either. */
+const onScreen = (it) => (isNote(it) ? !!it.screen && !!noteText(it.text) : !it.study);
+const screenItems = (items) => items.filter(onScreen);
+/** A note as text for the screen: its lines, without the formatting (bullets as •). */
+function noteToScreen(html) {
+  const s = String(html || "").replace(/<li[^>]*>/gi, "\n• ").replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(div|p|h[1-6]|li|ul|ol|blockquote)>/gi, "\n").replace(/<[^>]+>/g, "");
+  const t = document.createElement("textarea");
+  t.innerHTML = s;
+  return t.value.replace(/\u00a0/g, " ").split("\n").map((l) => l.trim()).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+const textToNoteHtml = (text) => String(text || "").split("\n").map((l) => `<div>${esc(l) || "<br>"}</div>`).join("");
+const newTid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 const withNote = (it, note) => (note ? { ...it, note } : it);
 
 function itemLabel(it) {
@@ -898,7 +1260,7 @@ function renderList() {
       fillSnippet.tried.add(it);  // one try per item and session (e.g. offline)
       fillSnippet(it);
     }
-    const li = el("li", isNote(it) ? "note" : it.study ? "study" : "");
+    const li = el("li", isNote(it) ? (onScreen(it) ? "note screen" : "note") : it.study ? "study" : "");
     li.classList.toggle("editing", (!!noteSession && noteSession.target === it) || (!!fmtSession && fmtSession.item === it));
     const grip = el("span", "grip", "⠿");
     grip.title = "Drag to change the order";
@@ -911,6 +1273,7 @@ function renderList() {
     const buttons = [];
     if (isNote(it)) {
       body.append(el("div", "note-text", noteText(it.text) || "Empty note"));
+      if (onScreen(it)) body.append(el("div", "screen-tag", "On the screen, as text"));
       body.onclick = () => editListNote(it);
     } else {
       body.append(el("div", "label", itemLabel(it)), el("div", "snip", itemSnippet(it)));
@@ -940,8 +1303,19 @@ function renderList() {
         if (noteSession && noteSession.all) openAllNotes();
       });
     };
-    const numEl = el("span", "num", isNote(it) ? "" : it.study ? "—" : ++num);
-    if (!isNote(it)) {
+    const numEl = el("span", "num", isNote(it) ? (onScreen(it) ? ++num : "▢") : it.study ? "—" : ++num);
+    if (isNote(it)) {
+      numEl.classList.add("num-toggle", "note-toggle");
+      numEl.title = onScreen(it) ? "Shown on the screen as text. Tap to keep it as a note only"
+        : "Tap to show this note on the laptop's screen, as text (e.g. a Strong's description)";
+      numEl.onclick = (e) => {
+        e.stopPropagation();
+        if (!it.screen && !noteText(it.text)) return toast("Write the note first: then it can be shown on the screen.");
+        if (it.screen) delete it.screen; else { it.screen = true; it.tid = it.tid || newTid(); }
+        saveLists(); renderList();
+        toast(it.screen ? "This note is shown on the screen as text (tap its number to change)" : "This note is a note only again: not on the screen");
+      };
+    } else {
       numEl.classList.add("num-toggle");
       numEl.title = it.study ? "Study only: not on the laptop's screen. Tap to show it on the screen again"
         : "Tap to make this study only: it stays in your list and notes, but is not shown on the screen";
@@ -1397,14 +1771,36 @@ function openNoteEditor(s) {
   renderList();       // marks the note that is open
 }
 /** All notes: scroll to a passage's heading (key: the list item, or the laptop's item id). */
+let notesScrolled = null;  // {key, at}: the last passage scrolled to (asked again right after: not scrolled twice)
 function scrollNotesTo(key, smooth = true) {
   const h = [...$("note-body").querySelectorAll(".all-ref")].find((x) => x._key === key || (x._key && key && x._key === key.id));
   if (!h) return false;
+  if (smooth && notesScrolled && notesScrolled.key === h._key && Date.now() - notesScrolled.at < 1500) return true;
+  notesScrolled = { key: h._key, at: Date.now() };
   const body = $("note-body");
-  body.scrollTo({ top: body.scrollTop + h.getBoundingClientRect().top - body.getBoundingClientRect().top - 6, behavior: smooth ? "smooth" : "auto" });
+  const top = body.scrollTop + h.getBoundingClientRect().top - body.getBoundingClientRect().top - 6;
+  glideTo(body, Math.max(0, Math.min(top, body.scrollHeight - body.clientHeight)), smooth);
+  h.classList.remove("flash");
+  void h.offsetWidth;  // start the flash again
   h.classList.add("flash");
   setTimeout(() => h.classList.remove("flash"), 1600);
   return true;
+}
+/** Scroll a box to a place in one even movement (a new target takes over from where it is; a touch stops it). */
+function glideTo(box, target, smooth = true) {
+  cancelAnimationFrame(box._glide || 0);
+  if (!smooth || Math.abs(target - box.scrollTop) < 2) { box.scrollTop = target; return; }
+  const from = box.scrollTop, dist = target - from, dur = Math.min(650, 260 + Math.abs(dist) / 6), t0 = performance.now();
+  if (!box._glideStop) {
+    box._glideStop = () => cancelAnimationFrame(box._glide || 0);
+    for (const ev of ["touchstart", "wheel", "pointerdown"]) box.addEventListener(ev, box._glideStop, { passive: true });
+  }
+  const step = (now) => {
+    const p = Math.min(1, (now - t0) / dur), e = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+    box.scrollTop = from + dist * e;
+    if (p < 1) box._glide = requestAnimationFrame(step);
+  };
+  box._glide = requestAnimationFrame(step);
 }
 /** The All notes buttons show whether All notes is open: tapped again, they close it (back to the Bible / Sermons). */
 function paintNotesButtons() {
@@ -2408,7 +2804,7 @@ async function downloadDialog() {
     <p class="hint" id="dl-status"></p>
     <p class="hint">Keep Bible Present open (and the screen on) while it downloads; it takes about 1 to 2 minutes per hundred sermons.
        Stopped or interrupted? Tap <b>Download</b> again: it continues where it stopped.
-       Searching the text of all sermons still needs internet.</p>
+       With all sermons of a language on this device, searching their text works here too: at once, and without internet.</p>
     <div class="buttons"><button id="dl-close" class="ghost">Close</button><button id="dl-go" class="primary">Download</button></div>`, (d) => {
     const chosen = () => [...d.querySelectorAll(".dl-lang:checked")].map((x) => x.value);
     const size = () => {
@@ -2487,14 +2883,15 @@ async function downloadSermons(langs) {
   const size = $("dl-size");
   if (size) size.textContent = "";
   if (!state.hits) renderSermonList();
+  for (const l of langs) if (isComplete(l)) localIndex(l).catch(() => {});  // the search on this device (in the background)
 }
 
 // ---------------------------------------------------------------- help
 const HELP = [
   ["Getting started", `
     <p>Bible Present Mobile prepares lists of Bible passages and sermon quotes for Bible Present on the laptop.
-       It works without internet, except for searching the sermons and opening a sermon that is not on the iPad yet
-       (<b>Download all…</b> in Sermons puts them all on it).</p>
+       It works without internet, except for opening a sermon that is not on the iPad yet
+       (<b>Download all…</b> in Sermons puts them all on it, and then searching them works offline too).</p>
     <p><b>Add it to the Home Screen</b> (Safari: Share → Add to Home Screen). It then opens as an app, works offline,
        and Safari keeps your lists and notes.</p>`],
   ["Finding Bible verses", `
@@ -2527,14 +2924,22 @@ const HELP = [
     <li><b>Download all…</b> (above the list) puts the sermons on this iPad, so they open without internet: for notes and
         outlines on the go. Choose the languages (Dutch about 40 MB, English and French about 80 MB each) and keep the app open while it downloads;
         it continues where it stopped if it is interrupted. A language in blue in the list (<span class="tag have">NL</span>)
-        is on the iPad. Sermons you opened are kept anyway. Searching the text of all sermons still needs internet.
-        (Download all is in note mode; when presenting, the sermons come from the laptop.)</li>
+        is on the iPad. Sermons you opened are kept anyway. Once a whole language is on the iPad, searching it works
+        offline and almost at once (see Search below). (Download all is in note mode; when presenting, the sermons come from the laptop.)</li>
     <li><b>Search the text</b> of all sermons and tap a result to open the sermon at that paragraph. The words are marked.
         <b>Exact</b> (next to the field) finds the words right after each other, in that order (<code>the token</code>);
         tap it for <b>All words</b>: all the words, anywhere in the paragraph. If nothing is found exactly, Exact shows the
         paragraphs with all the words, and the title says so.</li>
-    <li><b>Earlier searches</b>: tap the search field to see them; tap one to search it again (typing narrows the list).
-        They are kept on this device until you tap <b>Clear history</b>; ✕ removes one.</li>
+    <li><b>Suggestions while you type</b>, with how many paragraphs have them: the words as typed, and ways to finish the last
+        word (<code>the seven s</code> → “the seven seals” 13, “the seven stars” 2). Tap one to search it.
+        The numbers come from the sermons on this iPad; with internet, the first line also counts all of Message Hub.</li>
+    <li><b>On this iPad, without internet</b>: a language whose sermons are all downloaded is searched on the iPad itself,
+        in a fraction of a second, also offline. The first search after downloading prepares it (a minute or so; it shows how far).
+        Without internet, a language with only some sermons downloaded searches those, and the title says so.
+        Otherwise the search goes to Message Hub, which needs internet.</li>
+    <li><b>History</b> (next to Exact) shows all your searches: the words (quoted when exact), when, and how many paragraphs were found.
+        Tap one to search it again, type above to find one, ✕ removes one, <b>Clear</b> removes all (Undo brings them back).
+        Tapping the empty search field also shows the last ones.</li>
     <li><b>Sermon languages</b>: ⋯ → <b>Sermon languages…</b> chooses which of Message Hub's languages are shown and searched
         (Dutch, English and French at first; also German, Spanish and many more). French is Message Hub's “Français-A”, which has nearly all sermons.</li>
     <li><b>Find in this sermon</b>: words or a paragraph number (<code>14</code>). It also looks in the other language:
@@ -2554,7 +2959,12 @@ const HELP = [
         Find one by its name, a passage or words from a note, and tap it to continue with it. The box at the top switches quickly too.</li>
     <li><b>Delete</b> deletes the list shown; <b>Undo</b> brings it back, and ⋯ → Recently deleted keeps it for 30 days.</li>
     <li><b>Study only</b>: tap a passage's <b>number</b> to keep it in the list and your notes, but not on the laptop's screen (it shows —).
-        It does not go to the laptop's service list (nor in the file or text for the laptop), and comes back with your list. Tap — to show it on the screen again.</li></ul>
+        It does not go to the laptop's service list (nor in the file or text for the laptop), and comes back with your list. Tap — to show it on the screen again.</li>
+    <li><b>A note on the screen</b>: a note between the passages (＋ Note) can be shown on the laptop's screen as text, e.g. a welcome or the
+        songs. Tap the <b>▢</b> in front of it: it gets a number and goes to the laptop like a passage (“Text · …”). A long note is shown in parts, like a long paragraph.
+        Tap the number to make it only a note again.</li>
+    <li><b>The dividers</b> between the parts (e.g. between the sermons and their paragraphs, and before the list) can be dragged
+        to make a part wider. Double-tap a divider to put it back. On a phone the divider between sermons and paragraphs moves up and down.</li></ul>
     <img class="help-anim" data-src="help/add-passage.webp" alt="Selecting John 3:16 to 18 and adding it to the list">
     <img class="help-anim" data-src="help/reorder.webp" alt="Dragging Psalm 23:4 higher up in the list">`],
   ["Formatting the text on the screen", `
@@ -2614,8 +3024,9 @@ const HELP = [
     <li><b>Related words</b>: the word it comes from and the words that come from it (chriō → chrisma, Christos → Christianos).
         Tap one to open it; <b>‹ Back</b> or the trail at the top takes you back.</li>
     <li><b>Bible references</b> in the lexicon (blue, dotted): tap one to read the verse right there (tap again to close).</li>
-    <li><b>Where it is used</b>: every verse of the KJV with this Greek or Hebrew word, by book. Tap a reference to read the verse
-        (the word itself is marked), or tap <b>Whole verses</b> to read them all. <b>+</b> at a verse adds it to the note too.</li>
+    <li><b>Where it is used</b> (the right half of the window; on a narrow screen the second tab at the top): every verse of the KJV with this
+        Greek or Hebrew word, whole, with the word marked, like a concordance. Scroll through them; tap a book at the top to see only its verses
+        (the number is how many). Tap a reference for the verses around it; <b>+</b> at a verse adds it to the note too.</li>
     <li>Tap <b>+</b> at the meanings and related words you want in the note too, choose how under <b>Add as</b>
         (the preview shows exactly what goes in), and tap <b>Add to note</b>: it goes where your cursor was in the note. <b>Copy</b> copies it instead.</li></ol>
     <p>Tap next to the window to close it. Sources: KJV with Strong's numbers (CrossWire / eBible.org), Strong's dictionaries
@@ -2642,7 +3053,11 @@ const HELP = [
        whether the screen shows both, or only the top or the bottom one.</li>
     <li>Your notes stay on the iPad: the console shows them in their places in the service list, only for you.
         Under the list are the same buttons as in note mode: <b>＋ Note</b>, <b>All notes</b> and <b>Outline</b>.
-        With All notes open, tapping an item to present it (or Next into the next item) goes to that passage in All notes.</li>
+        With All notes open, tapping an item to present it (or Next into the next item) goes to that passage in All notes,
+        and so does tapping a study-only item.</li>
+    <li>During presenting you can still change what goes on the screen: tap an item's <b>number</b> to take it off the laptop's list
+        (it stays in your notes as study only, —); tap <b>—</b> to put it back in its place, or <b>▢</b> to show a note as text.
+        <b>✎</b> at a note on the screen changes its text; the laptop shows the change straight away.</li>
     <li><b>Back to note mode</b> brings the list back, with the changes and your notes.</li>
     <li>Without Wi-Fi: <b>Send as file</b> (AirDrop, mail) and open it on the laptop with Service list ⋯ → Open list, or <b>Share as text</b> and Paste list.</li></ul>`],
   ["Keeping your notes safe", `
@@ -2693,8 +3108,16 @@ function showHelp() {
       });
       box.append(sec);
     }
+    const ver = el("p", "hint app-version", `Bible Present Mobile ${appVersion()}` +
+      (conn.info && conn.info.version ? ` · laptop: Bible Present ${conn.info.version}` : ""));
+    box.after(ver);
     d.querySelector("#h-close").onclick = closeDialog;
   });
+}
+/** This app's version: the ?v= of the script (raised with every published version). */
+function appVersion() {
+  const s = document.querySelector('script[src*="app.js"]');
+  return (s && new URL(s.src, location.href).searchParams.get("v")) || "";
 }
 /** Drag an item by its grip. The item lifts and follows the finger (it is only moved visually,
     so iPadOS keeps tracking the finger); the other items glide out of the way; on release it
@@ -2775,14 +3198,14 @@ function showItem(it) {
 /** Text the Windows app understands (Service list ⋯ → Paste list): one passage per line. */
 function listAsText(list) {
   const lines = [`# ${list.name || "Bible Present list"}`];
-  for (const it of screenItems(list.items)) {
+  for (const it of screenItems(list.items).filter((x) => !isNote(x))) {  // text slides need the file
     lines.push(it.kind === "sermon" ? `${it.code} ${range(it.v1, it.v2)}` : `${BOOKS_NL[it.b]} ${it.c}:${range(it.v1, it.v2)}`);
   }
   return lines.join("\n");
 }
 /** The same file format as the Windows app's Save list / Open list. */
 function listAsFile(list) {
-  const service = screenItems(list.items).map((it) => it.kind === "sermon"
+  const service = screenItems(list.items).map((it) => isNote(it) ? { ref: "Text", ...toService(it) } : it.kind === "sermon"
     ? { ref: itemLabel(it), kind: "sermon", code: it.code, v1: it.v1, v2: it.v2 }
     : { ref: `${BOOKS_NL[it.b]} ${it.c}:${range(it.v1, it.v2)}`, b: it.b, c: it.c, v1: it.v1, v2: it.v2 });
   const name = (list.name || "Bible Present list").replace(/[\\/:*?"<>|]+/g, "-").trim();
@@ -3385,9 +3808,10 @@ function lexFullHtml(code) {
 /* Bible references in the lexicon ("Luk.5:37", "Mrk 1:4, 9", "3Ki.19:16"): tapped, the verses open under the line.
    STEPBible's abbreviations; in the Greek lexicon (Abbott-Smith) the Old Testament is the Greek one (LXX), where
    1-4 Kingdoms are 1-2 Samuel and 1-2 Kings, and some books (Psalms) can be numbered differently. */
-const STEP_BOOKS = Object.fromEntries(("Gen Exo Lev Num Deu Jos Jdg Rut 1Sa 2Sa 1Ki 2Ki 1Ch 2Ch Ezr Neh Est Job Psa Pro Ecc Sng Isa Jer " +
+const STEP_ABBR = ("Gen Exo Lev Num Deu Jos Jdg Rut 1Sa 2Sa 1Ki 2Ki 1Ch 2Ch Ezr Neh Est Job Psa Pro Ecc Sng Isa Jer " +
   "Lam Eze Dan Hos Jol Amo Oba Jon Mic Nam Hab Zep Hag Zec Mal Mat Mrk Luk Jhn Act Rom 1Co 2Co Gal Eph Php Col 1Th 2Th 1Ti 2Ti " +
-  "Tit Phm Heb Jas 1Pe 2Pe 1Jn 2Jn 3Jn Jud Rev").split(" ").map((a, i) => [a.toLowerCase(), i]));
+  "Tit Phm Heb Jas 1Pe 2Pe 1Jn 2Jn 3Jn Jud Rev").split(" ");
+const STEP_BOOKS = Object.fromEntries(STEP_ABBR.map((a, i) => [a.toLowerCase(), i]));
 Object.assign(STEP_BOOKS, { mt: 39, mk: 40, lk: 41, jn: 42, acts: 43, la: 24, ps: 18, phi: 49, jude: 64 });
 const APOCRYPHA = /^(?:[1-4]\s?)?(?:sir|wis|tob|jdth?|jdt|ma|mac|bar|sus|bel|es|esd|man|aza|lje)$/i;
 /** {b, verses: [[c, v]], label} for a reference in the lexicon; {apocrypha} or null when it is not a Bible book. */
@@ -3440,8 +3864,9 @@ function toggleRefVerses(btn, greek) {
   li.after(box);
 }
 
-/* The verses where the word is used in the KJV (Strong's numbers), like a concordance: the references by book,
-   a reference tapped shows its verse; "Whole verses" shows them all. + puts a verse in the note too. */
+/* "Where it is used": every KJV verse with the Strong's number, like a concordance (as on Blue Letter Bible): the
+   books with how often (tap one to see only its verses), each verse whole with the word marked. Tapping a reference
+   shows the verses around it; + puts the verse in the note too. */
 function strongsVerses(code) {
   strongs.uses ||= new Map();
   if (strongs.uses.has(code)) return strongs.uses.get(code);
@@ -3453,53 +3878,47 @@ function strongsVerses(code) {
   strongs.uses.set(code, out);
   return out;
 }
-const usesView = () => (store.get("lexUses") === "text" ? "text" : "refs");
 /** A verse with the word itself marked. */
 function useHtml(code, b, c, v) {
   const t = strongs.bible.books[b][c - 1][v - 1], n = code.slice(1);
   return esc(t).replace(/\{([^|}]*)\|(\d+)\}/g, (_, w, k) => (k === n ? `<mark>${w}</mark>` : w)).replace(/[[\]]/g, "");
 }
-function lexUsesHtml(code) {
-  if (!strongs.bible) return "";
-  const all = strongsVerses(code);
-  if (!all.length) return "";
-  const view = usesView(), limit = lex.usesAll ? all.length : view === "text" ? 40 : 400;
-  const picked = (b, c, v) => lex.picked.some((p) => p.key === `v:${code}:${b}:${c}:${v}`);
-  const tick = (b, c, v) => `<button type="button" class="u-tick rel-tick${picked(b, c, v) ? " on" : ""}" data-v="${b}:${c}:${v}" aria-label="Add this verse to the note too">${picked(b, c, v) ? "✓" : "+"}</button>`;
-  let body = "";
-  if (view === "refs") {
-    const byBook = new Map();
-    for (const [b, c, v] of all.slice(0, limit)) { if (!byBook.has(b)) byBook.set(b, []); byBook.get(b).push([c, v]); }
-    body = [...byBook].map(([b, cvs]) => `<div class="u-book"><b>${esc(bookName(b, "en"))}</b> ${cvs.map(([c, v]) =>
-      `<button type="button" class="uref" data-v="${b}:${c}:${v}">${c}:${v}</button>`).join(" ")}</div>`).join("");
-  } else {
-    body = `<ul class="u-verses">${all.slice(0, limit).map(([b, c, v]) => `<li><span class="u-t"><b>${esc(bookName(b, "en"))} ${c}:${v}</b> ${useHtml(code, b, c, v)}</span>${tick(b, c, v)}</li>`).join("")}</ul>`;
-  }
-  return `<div class="lex-uses"><div class="lx-head"><span class="rel-h">Where it is used · ${all.length} verse${all.length === 1 ? "" : "s"} in the KJV</span>
-      <span class="lx-views"><button type="button" class="fmt-opt u-view${view === "refs" ? " on" : ""}" data-v="refs">References</button><button type="button" class="fmt-opt u-view${view === "text" ? " on" : ""}" data-v="text">Whole verses</button></span></div>
-    ${body}${all.length > limit ? `<button type="button" class="rel-more u-all">Show all ${all.length}…</button>` : ""}
-    <div class="rel-tip">${view === "refs" ? "Tap a reference to read the verse." : "+ adds the verse to the note as well."}</div></div>`;
+const CONC_STEP = 150;  // verses drawn at a time (more while scrolling)
+const concRows = (code) => { const all = strongsVerses(code); return lex.concBook == null ? all : all.filter(([b]) => b === lex.concBook); };
+function concRow(code, b, c, v) {
+  const key = `${b}:${c}:${v}`, on = lex.picked.some((p) => p.key === `v:${code}:${key}`);
+  return `<li data-v="${key}"><button type="button" class="c-ref">${esc(STEP_ABBR[b])} ${c}:${v}</button>` +
+    `<span class="c-t">${useHtml(code, b, c, v)}</span><button type="button" class="u-tick rel-tick${on ? " on" : ""}" aria-label="Add this verse to the note too">${on ? "✓" : "+"}</button></li>`;
 }
-/** A reference in "Where it is used", tapped: its verse under the line of its book (tapped again: closed). */
-function toggleUse(btn, code) {
-  const row = btn.closest(".u-book"), key = btn.dataset.v;
-  const open = btn.classList.contains("on");
-  for (const x of btn.closest(".lex-uses").querySelectorAll(".u-open")) x.remove();
-  for (const x of btn.closest(".lex-uses").querySelectorAll(".uref.on")) x.classList.remove("on");
+function concordanceHtml(code) {
+  if (!strongs.bible) return '<p class="sw-wait">Loading…</p>';
+  const all = strongsVerses(code);
+  if (!all.length) return '<p class="lex-small">This number is not in the KJV.</p>';
+  const books = new Map();
+  for (const [b] of all) books.set(b, (books.get(b) || 0) + 1);
+  const rows = concRows(code), n = Math.min(rows.length, lex.concShown || CONC_STEP);
+  return `<div class="conc-books"><button type="button" class="cb${lex.concBook == null ? " on" : ""}" data-b="">All <small>${all.length}</small></button>${
+    [...books].map(([b, k]) => `<button type="button" class="cb${lex.concBook === b ? " on" : ""}" data-b="${b}">${esc(bookName(b, "en"))} <small>${k}</small></button>`).join("")}</div>
+    <ol class="conc">${rows.slice(0, n).map(([b, c, v]) => concRow(code, b, c, v)).join("")}</ol>
+    ${rows.length > n ? `<div class="conc-more">${rows.length - n} more…</div>` : ""}`;
+}
+/** The verses around a verse of the concordance, under it (tapped again: closed). */
+function toggleContext(li, code) {
+  const next = li.nextElementSibling, open = next && next.classList.contains("c-ctx");
+  for (const x of li.parentElement.querySelectorAll(".c-ctx")) x.remove();
+  for (const x of li.parentElement.querySelectorAll("li.ctx-on")) x.classList.remove("ctx-on");
   if (open) return;
-  btn.classList.add("on");
-  const [b, c, v] = key.split(":").map(Number);
-  const box = el("div", "u-open");
-  const t = el("span", "u-t");
-  t.innerHTML = `<b>${esc(bookName(b, "en"))} ${c}:${v}</b> ${useHtml(code, b, c, v)}`;
-  const on = lex.picked.some((p) => p.key === `v:${code}:${key}`);
-  const tick = el("button", `u-tick rel-tick${on ? " on" : ""}`, on ? "✓" : "+");
-  tick.type = "button";
-  tick.dataset.v = key;
-  tick.setAttribute("aria-label", "Add this verse to the note too");
-  tick.onclick = () => { pickVerse(code, key); tick.classList.toggle("on"); tick.textContent = tick.classList.contains("on") ? "✓" : "+"; paintLexPreview(); };
-  box.append(t, tick);
-  row.after(box);
+  const [b, c, v] = li.dataset.v.split(":").map(Number);
+  const box = el("li", "c-ctx");
+  for (let k = v - 2; k <= v + 2; k++) {
+    const t = kjvPlain(b, c, k);
+    if (!t) continue;
+    const p = el("div", k === v ? "c-now" : "");
+    p.innerHTML = `<sup>${k}</sup> ${k === v ? useHtml(code, b, c, k) : esc(t)}`;
+    box.append(p);
+  }
+  li.classList.add("ctx-on");
+  li.after(box);
 }
 function pickVerse(code, key) {
   const k = `v:${code}:${key}`, at = lex.picked.findIndex((p) => p.key === k);
@@ -3519,7 +3938,7 @@ function paintLexPreview() {
 let lex = null;
 function showLexicon(code, word, ref, editor) {
   if (!lexEntry(code)) return toast(`${code} is not in Strong's dictionary.`);
-  lex = { word, ref, editor, trail: [code], ticked: new Set(), picked: [] };
+  lex = { word, ref, editor, trail: [code], ticked: new Set(), picked: [], tab: lex && lex.tab };
   renderLex();
   if (!strongs.lex) loadLexicon().then(() => { if (lex && !$("overlay").classList.contains("hidden")) renderLex(); }, () => {});
 }
@@ -3540,46 +3959,86 @@ function renderLex() {
   };
   const from = lexFrom(e), kids = lexChildren(code).filter((c) => !from.includes(c));
   const shown = lex.showAll ? kids : kids.slice(0, 8);
-  const n = strongsCount(code);
+  const n = strongsCount(code), uses = strongs.bible ? strongsVerses(code).length : 0;
   const trail = lex.trail.map((c, i) => i === lex.trail.length - 1 ? `<span class="t-now">${esc(lexEntry(c).xlit)}</span>`
     : `<button type="button" class="t-step" data-i="${i}">${esc(lexEntry(c).xlit)}</button>`).join(" › ");
-  const fmt = lexFormat();
+  const fmt = lexFormat(), tab = lex.tab || "lex";
   showDialog(`<div class="lex">
-    <div class="lex-trail">${lex.trail.length > 1 ? '<button type="button" class="lex-back">‹ Back</button>' : ""}
-      <span class="t-word">${esc(lex.word)}</span> <span class="lex-ref">${esc(lex.ref)}</span>${lex.trail.length > 1 ? ` › ${trail}` : ""}</div>
-    <div class="lex-badge l-${L.key}">${L.name.toUpperCase()} · ${L.part}</div>
-    <div class="lex-lemma" lang="${L.key === "g" ? "el" : "he"}" dir="${L.key === "g" ? "ltr" : "rtl"}">${esc(e.lemma)}</div>
-    <div class="lex-sub l-${L.key}">${esc(e.xlit)}${e.pron ? ` · <i>${esc(e.pron)}</i>` : ""} · Strong's ${code}</div>
-    <p class="lex-def">${link(e.def)}</p>
-    ${e.deriv ? `<p class="lex-small"><b>Origin</b> ${link(e.deriv)}</p>` : ""}
-    ${e.kjv ? `<p class="lex-small"><b>In the KJV</b> ${link(e.kjv)}</p>` : ""}
-    <p class="lex-small">${n === 0 ? "Not" : n === 1 ? "Once" : `${n} times`} in the KJV</p>
-    ${lexFullHtml(code)}
-    ${lexUsesHtml(code)}
-    ${from.length || kids.length ? `<div class="lex-rel">
-      ${from.length ? `<div class="rel-h">Comes from</div><ul>${from.map(rel).join("")}</ul>` : ""}
-      ${kids.length ? `<div class="rel-h">Words that come from it</div><ul>${shown.map(rel).join("")}</ul>
-        ${kids.length > shown.length ? `<button type="button" class="rel-more">${kids.length - shown.length} more…</button>` : ""}` : ""}
-      <div class="rel-tip">Tap a word to open it; + adds it to the note as well.</div></div>` : ""}
-    <div class="lex-fmt"><span>Add as</span>${Object.entries(LEX_FORMATS).map(([k, v]) =>
-      `<button type="button" class="fmt-opt${k === fmt ? " on" : ""}" data-f="${k}">${v}</button>`).join("")}</div>
-    <div class="lex-preview note-doc">${lexLines(code, [...lex.ticked]).map((l) => `<div>${l}</div>`).join("")}</div>
-    <p class="lex-credit">Strong's dictionaries: Open Scriptures (CC-BY-SA) · KJV with Strong's numbers: CrossWire / eBible.org ·
-      Lexicons (BDB abridged, Abbott-Smith): Tyndale House Cambridge / <a href="https://STEPBible.github.io/STEPBible-Data" target="_blank" rel="noopener">STEPBible.org</a> (CC BY 4.0)</p>
-    <div class="buttons"><button id="lex-copy" class="ghost">Copy</button><button id="lex-close" class="ghost">Close</button>
-      <button id="lex-add" class="primary">Add to note</button></div></div>`, (d) => {
+    <div class="lex-top">
+      <div class="lex-trail">${lex.trail.length > 1 ? '<button type="button" class="lex-back">‹ Back</button>' : ""}
+        <span class="t-word">${esc(lex.word)}</span> <span class="lex-ref">${esc(lex.ref)}</span>${lex.trail.length > 1 ? ` › ${trail}` : ""}
+        <button type="button" id="lex-x" class="lex-x" aria-label="Close">✕</button></div>
+      <div class="lex-headline">
+        <div class="lex-lemma" lang="${L.key === "g" ? "el" : "he"}" dir="${L.key === "g" ? "ltr" : "rtl"}">${esc(e.lemma)}</div>
+        <div><div class="lex-badge l-${L.key}">${L.name.toUpperCase()} · ${L.part}</div>
+          <div class="lex-sub l-${L.key}">${esc(e.xlit)}${e.pron ? ` · <i>${esc(e.pron)}</i>` : ""} · Strong's ${code}</div>
+          <div class="lex-small">${n === 0 ? "Not" : n === 1 ? "Once" : `${n} times`} in the KJV${uses && uses !== n ? `, in ${uses} verses` : ""}</div></div>
+      </div>
+      <div class="lex-tabs"><button type="button" data-t="lex" class="${tab === "lex" ? "on" : ""}">Meaning</button>
+        <button type="button" data-t="conc" class="${tab === "conc" ? "on" : ""}">Where it is used${uses ? ` · ${uses}` : ""}</button></div>
+    </div>
+    <div class="lex-body" data-tab="${tab}">
+      <div class="lex-col lex-left">
+        <p class="lex-def">${link(e.def)}</p>
+        ${e.deriv ? `<p class="lex-small"><b>Origin</b> ${link(e.deriv)}</p>` : ""}
+        ${e.kjv ? `<p class="lex-small"><b>In the KJV</b> ${link(e.kjv)}</p>` : ""}
+        ${lexFullHtml(code)}
+        ${from.length || kids.length ? `<div class="lex-rel">
+          ${from.length ? `<div class="rel-h">Comes from</div><ul>${from.map(rel).join("")}</ul>` : ""}
+          ${kids.length ? `<div class="rel-h">Words that come from it</div><ul>${shown.map(rel).join("")}</ul>
+            ${kids.length > shown.length ? `<button type="button" class="rel-more">${kids.length - shown.length} more…</button>` : ""}` : ""}
+          <div class="rel-tip">Tap a word to open it; + adds it to the note as well.</div></div>` : ""}
+        <p class="lex-credit">Strong's dictionaries: Open Scriptures (CC-BY-SA) · KJV with Strong's numbers: CrossWire / eBible.org ·
+          Lexicons (BDB abridged, Abbott-Smith): Tyndale House Cambridge / <a href="https://STEPBible.github.io/STEPBible-Data" target="_blank" rel="noopener">STEPBible.org</a> (CC BY 4.0)</p>
+      </div>
+      <div class="lex-col lex-right">
+        <div class="rel-h conc-h">Where it is used · ${uses} verse${uses === 1 ? "" : "s"} in the KJV</div>
+        ${concordanceHtml(code)}
+        <div class="rel-tip">Tap a reference for the verses around it; + adds the verse to the note as well.</div>
+      </div>
+    </div>
+    <div class="lex-foot">
+      <div class="lex-fmt"><span>Add as</span>${Object.entries(LEX_FORMATS).map(([k, v]) =>
+        `<button type="button" class="fmt-opt${k === fmt ? " on" : ""}" data-f="${k}">${v}</button>`).join("")}</div>
+      <div class="lex-preview note-doc">${lexLines(code, [...lex.ticked]).map((l) => `<div>${l}</div>`).join("")}</div>
+      <div class="buttons"><button id="lex-copy" class="ghost">Copy</button><button id="lex-close" class="ghost">Close</button>
+        <button id="lex-add" class="primary">Add to note</button></div>
+    </div></div>`, (d) => {
     d.classList.add("lex-dialog");
-    const go = (c) => { if (lexEntry(c)) { lex.trail.push(c); lex.showAll = false; lex.usesAll = false; renderLex(); d.scrollTop = 0; } };
+    const go = (c) => { if (lexEntry(c)) { lex.trail.push(c); lex.showAll = false; lex.concBook = null; lex.concShown = 0; renderLex(); } };
     d.querySelector("#lex-close").onclick = closeDialog;
+    d.querySelector("#lex-x").onclick = closeDialog;
+    for (const b of d.querySelectorAll(".lex-tabs button")) b.onclick = () => { lex.tab = b.dataset.t; keep(renderLex); };
     for (const b of d.querySelectorAll(".bref")) b.onclick = () => toggleRefVerses(b, code[0] === "G");
-    for (const b of d.querySelectorAll(".uref")) b.onclick = () => toggleUse(b, code);
-    for (const b of d.querySelectorAll(".u-view")) b.onclick = () => { store.set("lexUses", b.dataset.v); lex.usesAll = false; keep(renderLex); };
-    const usesAll = d.querySelector(".u-all");
-    if (usesAll) usesAll.onclick = () => { lex.usesAll = true; keep(renderLex); };
-    for (const b of d.querySelectorAll(".u-verses .u-tick")) b.onclick = () => { pickVerse(code, b.dataset.v); keep(renderLex); };
+    // the concordance: books, references (the verses around), + (into the note), more while scrolling
+    const right = d.querySelector(".lex-right");
+    for (const b of d.querySelectorAll(".cb")) b.onclick = () => { lex.concBook = b.dataset.b === "" ? null : +b.dataset.b; lex.concShown = 0; renderLex(); };
+    right.addEventListener("click", (ev) => {
+      const li = ev.target.closest(".conc > li[data-v]");
+      if (!li) return;
+      if (ev.target.closest(".u-tick")) {
+        const t = ev.target.closest(".u-tick");
+        pickVerse(code, li.dataset.v);
+        t.classList.toggle("on");
+        t.textContent = t.classList.contains("on") ? "✓" : "+";
+        paintLexPreview();
+      } else if (ev.target.closest(".c-ref")) toggleContext(li, code);
+    });
+    const more = d.querySelector(".conc-more");
+    if (more) {  // the next verses, when scrolled near the end (or "… more" tapped)
+      const grow = () => {
+        if (!more.isConnected) return;
+        const rows = concRows(code), from = d.querySelectorAll(".conc > li[data-v]").length, to = Math.min(rows.length, from + CONC_STEP);
+        d.querySelector(".conc").insertAdjacentHTML("beforeend", rows.slice(from, to).map(([b, c, v]) => concRow(code, b, c, v)).join(""));
+        lex.concShown = to;
+        if (to >= rows.length) more.remove(); else more.textContent = `${rows.length - to} more…`;
+      };
+      more.onclick = grow;
+      right.addEventListener("scroll", () => { if (right.scrollTop + right.clientHeight > right.scrollHeight - 600) grow(); }, { passive: true });
+    }
     const back = d.querySelector(".lex-back");
-    if (back) back.onclick = () => { lex.trail.pop(); renderLex(); };
-    for (const b of d.querySelectorAll(".t-step")) b.onclick = () => { lex.trail.length = +b.dataset.i + 1; renderLex(); };
+    if (back) back.onclick = () => { lex.trail.pop(); lex.concBook = null; lex.concShown = 0; renderLex(); };
+    for (const b of d.querySelectorAll(".t-step")) b.onclick = () => { lex.trail.length = +b.dataset.i + 1; lex.concBook = null; lex.concShown = 0; renderLex(); };
     for (const b of d.querySelectorAll(".sref, .rel-go")) b.onclick = () => go(b.dataset.s);
     for (const b of d.querySelectorAll(".lx-tick")) {
       b.onclick = () => {
@@ -3592,11 +4051,11 @@ function renderLex() {
     for (const b of d.querySelectorAll(".lx-view")) b.onclick = () => { store.set("lexView", b.dataset.v); keep(renderLex); };
     const refsBtn = d.querySelector(".lx-refs");
     if (refsBtn) refsBtn.onclick = () => { store.set("lexRefs", !lexRefs()); keep(renderLex); };
-    for (const b of d.querySelectorAll(".rel-tick:not(.lx-tick)")) {
+    for (const b of d.querySelectorAll(".rel-tick:not(.lx-tick):not(.u-tick)")) {
       b.onclick = () => { const c = b.dataset.s; if (lex.ticked.has(c)) lex.ticked.delete(c); else lex.ticked.add(c); keep(renderLex); };
     }
-    const more = d.querySelector(".rel-more");
-    if (more) more.onclick = () => { lex.showAll = true; keep(renderLex); };
+    const relMore = d.querySelector(".rel-more");
+    if (relMore) relMore.onclick = () => { lex.showAll = true; keep(renderLex); };
     for (const b of d.querySelectorAll(".fmt-opt[data-f]")) b.onclick = () => { store.set("lexFormat", b.dataset.f); keep(renderLex); };
     const lines = () => lexLines(code, [...lex.ticked]);
     d.querySelector("#lex-copy").onclick = async () => {
@@ -3608,7 +4067,12 @@ function renderLex() {
       toast(insertInNote(l, lex.editor && lex.editor()) ? `Added to the note: ${e.xlit} (${code})` : "No note open to add to.");
     };
   });
-  function keep(fn) { const top = $("dialog").scrollTop; fn(); $("dialog").scrollTop = top; }
+  /** Redraw, keeping where both columns were scrolled to. */
+  function keep(fn) {
+    const tops = [...document.querySelectorAll("#dialog .lex-col")].map((x) => x.scrollTop);
+    fn();
+    document.querySelectorAll("#dialog .lex-col").forEach((x, i) => { x.scrollTop = tops[i] || 0; });
+  }
 }
 /* Where the cursor was in a note (tapping a word moves the selection away from it). */
 let noteCaret = null;
@@ -4081,28 +4545,31 @@ const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const b64enc = (obj) => btoa(unescape(encodeURIComponent(JSON.stringify(obj)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const b64dec = (s) => JSON.parse(decodeURIComponent(escape(atob(s.replace(/-/g, "+").replace(/_/g, "/")))));
 const withFmt = (d, fmt) => (fmt ? { ...d, fmt } : d);  // the formatting for the screen travels along
-const toService = (it) => withFmt(it.kind === "sermon" ? { kind: "sermon", code: it.code, v1: it.v1, v2: it.v2 }
-                                                       : { kind: "bible", b: it.b, c: it.c, v1: it.v1, v2: it.v2 }, it.fmt);
-const fromService = (d) => withFmt(d.kind === "sermon" ? { kind: "sermon", code: d.code, v1: d.v1, v2: d.v2 }
-                                                       : { kind: "bible", b: d.b, c: d.c, v1: d.v1, v2: d.v2 }, d.fmt);
+const toService = (it) => (isNote(it) ? { kind: "text", text: noteToScreen(it.text), tid: it.tid }
+  : withFmt(it.kind === "sermon" ? { kind: "sermon", code: it.code, v1: it.v1, v2: it.v2 }
+                                 : { kind: "bible", b: it.b, c: it.c, v1: it.v1, v2: it.v2 }, it.fmt));
+const fromService = (d) => (d.kind === "text" ? { kind: "note", text: textToNoteHtml(d.text), screen: true, tid: d.tid || newTid() }
+  : withFmt(d.kind === "sermon" ? { kind: "sermon", code: d.code, v1: d.v1, v2: d.v2 }
+                                : { kind: "bible", b: d.b, c: d.c, v1: d.v1, v2: d.v2 }, d.fmt));
 /** A list item with its notes (what travels to the console and back). */
 const withStudy = (it, study) => (study ? { ...it, study: true } : it);
-const toPlan = (it) => (isNote(it) ? { kind: "note", text: it.text || "" } : withStudy(withNote(toService(it), it.note), it.study));
-const fromPlan = (d) => (isNote(d) ? { kind: "note", text: d.text || "" } : withStudy(withNote(fromService(d), d.note), d.study));
+const planNote = (it) => (it.screen ? { kind: "note", text: it.text || "", screen: true, tid: it.tid } : { kind: "note", text: it.text || "" });
+const toPlan = (it) => (isNote(it) ? planNote(it) : withStudy(withNote(toService(it), it.note), it.study));
+const fromPlan = (d) => (isNote(d) ? planNote(d) : withStudy(withNote(fromService(d), d.note), d.study));
 
 /** The laptop's service list with the notes of the prepared list (plan) in their places. A free note
     follows the passage it followed in the plan; a note on a passage stays on that passage (a passage
     in the list twice: counted in order). Notes whose passage is no longer there come last.
     Returns [{item, planned}] for passages (planned: the plan's passage with its note) and [{note}]. */
-const refKey = (it) => it.kind === "sermon" ? `S ${String(it.code).toUpperCase()} ${it.v1}-${it.v2 || it.v1}`
-                                           : `B ${it.b} ${it.c} ${it.v1}-${it.v2 || it.v1}`;
+const refKey = (it) => it.kind === "note" || it.kind === "text" ? `T ${it.tid}`
+  : it.kind === "sermon" ? `S ${String(it.code).toUpperCase()} ${it.v1}-${it.v2 || it.v1}` : `B ${it.b} ${it.c} ${it.v1}-${it.v2 || it.v1}`;
 function weave(service, plan) {
   const counter = () => { const seen = {}; return (it) => { const k = refKey(it); seen[k] = (seen[k] || 0) + 1; return `${k}#${seen[k]}`; }; };
   const free = new Map(), planned = new Map();
   let anchor = "^", anchorOf = counter();
   for (const it of plan) {
     // a study-only passage is never on the laptop: it keeps its place like a free note
-    if (isNote(it) || it.study) { if (!free.has(anchor)) free.set(anchor, []); free.get(anchor).push(it); }
+    if (!onScreen(it)) { if (!free.has(anchor)) free.set(anchor, []); free.get(anchor).push(it); }
     else { anchor = anchorOf(it); planned.set(anchor, it); }
   }
   const out = [], used = new Set();
@@ -4116,14 +4583,16 @@ function weave(service, plan) {
     notesAt(a);
   }
   for (const [a, notes] of free) if (!used.has(a)) for (const n of notes) out.push({ note: n });
-  for (const p of planned.values()) if (p.note) out.push({ note: p, orphan: itemLabel(p) });
+  // no longer on the laptop: a note shown on the screen stays a note, a passage's note comes along on its own
+  for (const p of planned.values()) if (isNote(p)) out.push({ note: p }); else if (p.note) out.push({ note: p, orphan: itemLabel(p) });
   return out;
 }
 /** The woven list as list items again (a note whose passage is gone becomes a free note). */
 // The laptop's formatting of an item wins; a laptop up to 1.6.2 does not know formatting (no "fmt" at all):
 // then the item keeps the one it had in the list.
 const wovenItems = (service, plan) => weave(service, plan).map((w) =>
-  w.item ? withNote(withFmt(fromService(w.item), "fmt" in w.item ? w.item.fmt : w.planned && w.planned.fmt), w.planned && w.planned.note)
+  w.item && w.item.kind === "text" ? (w.planned ? planNote(w.planned) : fromService(w.item))
+  : w.item ? withNote(withFmt(fromService(w.item), "fmt" in w.item ? w.item.fmt : w.planned && w.planned.fmt), w.planned && w.planned.note)
     : w.orphan ? { kind: "note", text: `<h3>${esc(w.orphan)}</h3>${noteHtml(w.note.note)}` }
     : w.note.study ? fromPlan(w.note) : { kind: "note", text: w.note.text });
 
@@ -4387,6 +4856,14 @@ function backToLists() {
 const consolePlan = () => (conn.retList && conn.retList.plan) || [];
 /** Notes in the console: edited here, kept on this iPad until going back to the lists. */
 function consoleNote(w) {
+  if (w.item && w.item.kind === "text" && w.planned) {  // a note shown as text: the note itself is what is shown
+    const n = w.planned;
+    return {
+      target: n, itemId: w.item.id, title: "Note shown on the screen", html: n.text, heading: null, sub: "", passage: null,
+      save: (h) => { n.text = h; store.set("returnList", conn.retList); sendTextSoon(w.item.id, h); },
+      remove: () => {},  // emptied: it stays on the list (✕ there removes it)
+    };
+  }
   if (w.item && !w.planned) {  // added on the laptop: no note
     return { heading: w.item.label, sub: w.item.snippet || "", passage: fromService(w.item), itemId: w.item.id };
   }
@@ -4447,7 +4924,7 @@ function renderRemote() {
     conn.follow = null;
     followLive(r.live.pos);
     // Next / Previous went on to another item: All notes (if open) follows to it
-    if (noteSession && noteSession.all && r.live.item !== f.item && !$("note-body").contains(document.activeElement)) scrollNotesTo(r.live.item);
+    if (noteSession && noteSession.all && r.live.item && r.live.item !== f.item && !$("note-body").contains(document.activeElement)) scrollNotesTo(r.live.item);
   }
   if (dragging) return;  // the list is redrawn when the drag ends
   ul.innerHTML = "";
@@ -4459,9 +4936,10 @@ function renderRemote() {
       const body = el("div", "body");
       body.append(el("div", "label", itemLabel(w.note)), el("div", "snip", "Study only: not on the screen"));
       if (w.note.note) body.append(noteLine(w.note.note, () => editConsoleNote(w)));
-      body.onclick = () => editConsoleNote(w);
-      const n = el("span", "num", "—");
-      n.title = "Study only: not on the laptop's screen";
+      body.onclick = () => showItem(w.note);  // on the left (or there in All notes)
+      const n = el("span", "num num-toggle", "—");
+      n.title = "Study only: not on the laptop's screen. Tap to add it to the laptop's list here";
+      n.onclick = (e) => { e.stopPropagation(); consoleOnScreen(w); };
       li.append(el("span", "grip ghost-grip", "⠿"), n, body);
       ul.appendChild(li);
       continue;
@@ -4472,7 +4950,14 @@ function renderRemote() {
       const body = el("div", "body");
       body.append(el("div", "note-text", w.orphan ? `${w.orphan}: ${noteText(w.note.note)}` : noteText(w.note.text) || "Empty note"));
       body.onclick = () => editConsoleNote(w);
-      li.append(el("span", "grip ghost-grip", "⠿"), el("span", "num", ""), body);
+      const n = el("span", "num", "");
+      if (!w.orphan) {
+        n.textContent = "▢";
+        n.classList.add("num-toggle", "note-toggle");
+        n.title = "Tap to show this note on the laptop's screen, as text";
+        n.onclick = (e) => { e.stopPropagation(); consoleOnScreen(w); };
+      }
+      li.append(el("span", "grip ghost-grip", "⠿"), n, body);
       ul.appendChild(li);
       continue;
     }
@@ -4496,10 +4981,11 @@ function renderRemote() {
     if (w.planned && w.planned.note) body.append(noteLine(w.planned.note, () => editConsoleNote(w)));
     body.title = "Tap to put this on the screen";
     body.onclick = () => {
-      followNext();
+      followNext(it.id);
       cmd("present_item", { id: it.id });
       if (noteSession && noteSession.all) scrollNotesTo(it.id);  // All notes open: go to this passage there too
     };
+    if (it.kind === "text") li.classList.add("note", "screen");
     const del = el("button", "del", "✕");
     del.title = "Remove from the service list";
     del.onclick = () => cmd("remove", { id: it.id });
@@ -4507,7 +4993,18 @@ function renderRemote() {
       it.fmt = fmt;  // shown at once; the laptop keeps it
       cmd("format", { id: it.id, fmt });
     } }));
-    li.append(grip, el("span", "num", it.done && !li.classList.contains("live") ? "✓" : i), body, fmtBtn, del);
+    const numEl = el("span", "num num-toggle", it.done && !li.classList.contains("live") ? "✓" : i);
+    numEl.title = it.kind === "text" ? "Tap to take this note off the screen (it stays a note)"
+      : "Tap to make this study only: off the laptop's list, kept in your notes";
+    numEl.onclick = (e) => { e.stopPropagation(); consoleOffScreen(w); };
+    let tools = [fmtBtn];
+    if (it.kind === "text") {  // a note shown as text: written here, the laptop gets the text
+      const edit = el("button", "del note-btn", "✎");
+      edit.title = "Edit this text";
+      edit.onclick = () => editConsoleNote(w);
+      tools = w.planned ? [edit] : [];
+    }
+    li.append(grip, numEl, body, ...tools, del);
     ul.appendChild(li);
   }
   $("list-empty").classList.toggle("hidden", r.service.length > 0);
@@ -4535,10 +5032,76 @@ function renderRemote() {
   }
 }
 
-/** Remember where the screen is now; the left side follows when it changes (or within 2 s). */
-function followNext() {
+/** Remember where the screen is now; the left side follows when it changes (or within 2 s).
+    item: the list item tapped (All notes went there already). */
+function followNext(item) {
   const pos = conn.remote && conn.remote.live.pos;
-  conn.follow = { before: JSON.stringify(pos || null), until: Date.now() + 2000, item: conn.remote && conn.remote.live.item };
+  conn.follow = { before: JSON.stringify(pos || null), until: Date.now() + 2000,
+                  item: item !== undefined ? item : conn.remote && conn.remote.live.item };
+}
+/** The console's list as list items, and where entry w is in it (the plan is made to match it first). */
+function consoleItems(w) {
+  if (!conn.retList) conn.retList = { id: newList().id, name: "", plan: [] };  // connected without a list: this starts one
+  const woven = weave(conn.remote.service, consolePlan());
+  const at = woven.findIndex((x) => (w.item ? x.item && x.item.id === w.item.id : x.note === w.note));
+  return { woven, items: wovenItems(conn.remote.service, consolePlan()), at };
+}
+function keepPlan(items) {
+  conn.retList.plan = items.map(toPlan);
+  store.set("returnList", conn.retList);
+  return conn.retList.plan;
+}
+/** Console, the number tapped: a passage becomes study only (a note shown as text: a note only). It leaves the
+    laptop's list and stays in its place in your notes. */
+function consoleOffScreen(w) {
+  if (!conn.remote || !w.item) return;
+  if (noteSession && !noteSession.all) closeNoteEditor();
+  const { items, at } = consoleItems(w);
+  if (at < 0) return;
+  const it = items[at];
+  if (isNote(it)) delete it.screen; else it.study = true;
+  const plan = keepPlan(items), kept = plan[at];
+  conn.remote.service = conn.remote.service.filter((x) => x.id !== w.item.id);  // at once; then the laptop
+  cmd("remove", { id: w.item.id });
+  refreshConsoleNotes();
+  toastUndo(isNote(it) ? "Off the screen: kept as a note" : `Study only: ${itemLabel(it)} is off the laptop's list, kept in your notes`, () => {
+    const back = weave(conn.remote.service, consolePlan()).find((x) => x.note === kept);
+    if (back) consoleOnScreen(back);
+  });
+}
+/** Console: a study-only passage (or a note) onto the laptop's list, after the passage before it. */
+function consoleOnScreen(w) {
+  if (!conn.remote || w.item) return;
+  if (isNote(w.note) && !noteText(w.note.text)) return toast("Write the note first: then it can be shown on the screen.");
+  if (noteSession && !noteSession.all) closeNoteEditor();
+  const { woven, items, at } = consoleItems(w);
+  if (at < 0) return;
+  const it = items[at];
+  if (isNote(it)) { it.screen = true; it.tid = it.tid || newTid(); } else delete it.study;
+  let after = null;
+  for (let j = at - 1; j >= 0; j--) if (woven[j].item) { after = woven[j].item.id; break; }
+  keepPlan(items);
+  const d = toService(it);
+  const pos = after == null ? 0 : conn.remote.service.findIndex((x) => x.id === after) + 1;
+  conn.remote.service.splice(pos, 0, { ...d, id: `new-${Date.now()}`, label: isNote(it) ? "Text" : itemLabel(it), snippet: "" });  // until the laptop answers
+  cmd("insert", { after, service: [d] });
+  refreshConsoleNotes();
+  toast(isNote(it) ? "This note is on the laptop's list: shown as text" : `${itemLabel(it)} is on the laptop's list again`);
+}
+/** After the console's list changed: redraw it, and All notes (if open) with it. */
+function refreshConsoleNotes() {
+  renderRemote();
+  if (noteSession && noteSession.all) {
+    const top = $("note-body").scrollTop;
+    openAllConsoleNotes();
+    $("note-body").scrollTop = top;
+  }
+}
+let textTimer = 0;
+/** A note shown as text, changed in the console: the laptop gets the new text (after a short pause in typing). */
+function sendTextSoon(id, html) {
+  clearTimeout(textTimer);
+  textTimer = setTimeout(() => { const t = noteToScreen(html); if (t) cmd("edit_text", { id, text: t }); }, 900);
 }
 
 /** The coral frame on the verse / paragraph that is on the laptop's screen. */
@@ -4557,6 +5120,7 @@ function paintLive() {
 }
 /** Show the live passage on the left (after tapping a list item, Next or Previous on the iPad). */
 async function followLive(pos) {
+  if (pos.kind === "text") return;  // a note shown as text: nothing to show on the left
   if (pos.kind === "bible") {
     const [c, v] = pos.verses[0];
     setTab("bible");
@@ -4669,6 +5233,61 @@ function setMode(mode) {
   for (const b of document.querySelectorAll(".mode-switch button")) b.classList.toggle("active", b.dataset.mode === mode);
 }
 
+// ---------------------------------------------------------------- dividers
+/* Dividers to drag: between the sermon list and the paragraphs, and between the left side and the list.
+   Where they are is kept on this device; a double tap puts one back. */
+function applySplits() {
+  const s = store.get("splits", {});
+  const sl = document.querySelector(".sermon-list-col"), cols = document.querySelector(".sermon-cols");
+  const vertical = getComputedStyle(cols).flexDirection === "column";
+  sl.style.width = !vertical && s.sermons ? `${s.sermons}%` : "";
+  sl.style.flex = vertical && s.sermonsV ? `0 0 ${s.sermonsV}%` : "";
+  document.querySelector(".pane.list").style.width = s.list && innerWidth > 760 ? `${s.list}px` : "";
+}
+function initSplitters() {
+  for (const sp of document.querySelectorAll(".splitter")) {
+    const which = sp.dataset.split;
+    sp.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      sp.setPointerCapture(e.pointerId);
+      sp.classList.add("dragging");
+      document.body.classList.add("splitting");
+      const s = store.get("splits", {});
+      const move = (ev) => {
+        if (which === "list") {
+          const r = $("layout").getBoundingClientRect();
+          s.list = Math.round(Math.max(240, Math.min(r.width * 0.65, r.right - 12 - ev.clientX)));
+        } else {
+          const cols = document.querySelector(".sermon-cols"), r = cols.getBoundingClientRect();
+          const vertical = getComputedStyle(cols).flexDirection === "column";
+          const pct = vertical ? ((ev.clientY - r.top) / r.height) * 100 : ((ev.clientX - r.left) / r.width) * 100;
+          s[vertical ? "sermonsV" : "sermons"] = Math.round(Math.max(15, Math.min(80, pct)));
+        }
+        store.set("splits", s);
+        applySplits();
+      };
+      const up = () => {
+        sp.classList.remove("dragging");
+        document.body.classList.remove("splitting");
+        sp.removeEventListener("pointermove", move);
+        sp.removeEventListener("pointerup", up);
+        sp.removeEventListener("pointercancel", up);
+      };
+      sp.addEventListener("pointermove", move);
+      sp.addEventListener("pointerup", up);
+      sp.addEventListener("pointercancel", up);
+    });
+    sp.addEventListener("dblclick", () => {
+      const s = store.get("splits", {});
+      if (which === "list") delete s.list; else { delete s.sermons; delete s.sermonsV; }
+      store.set("splits", s);
+      applySplits();
+    });
+  }
+  addEventListener("resize", applySplits);
+  applySplits();
+}
+
 // ---------------------------------------------------------------- start
 /* The iPad's on-screen keyboard does not make the page smaller: Safari moves the whole page up instead,
    and the header and the note toolbar go out of sight. Pulling the page back fights Safari (it moves it
@@ -4764,8 +5383,9 @@ async function init() {
     if (t) { $("sermon-search").blur(); searchSermons(t); } else renderSermonList();
   });
   $("sermon-search").addEventListener("search", () => { if (!$("sermon-search").value.trim()) renderSermonList(); });
-  for (const ev of ["focus", "input"]) $("sermon-search").addEventListener(ev, showSearchHistory);
-  $("sermon-search").addEventListener("blur", () => setTimeout(showSearchHistory, 150));
+  for (const ev of ["focus", "input"]) $("sermon-search").addEventListener(ev, showSuggest);
+  $("sermon-search").addEventListener("blur", () => setTimeout(showSuggest, 150));
+  $("search-hist-btn").onclick = showHistoryDialog;
   for (const ev of ["pointerdown", "mousedown"]) $("search-history").addEventListener(ev, (e) => e.preventDefault());  // the field keeps the focus
   paintSearchMode();
   $("sermon-exact").onclick = () => {
@@ -4784,6 +5404,7 @@ async function init() {
   });
   initNoteEditor();
   initFormatPane();
+  initSplitters();
   $("list-select").onchange = (e) => { closeNoteEditor(); closeFormat(); state.current = e.target.value; saveLists(); renderList(); };
   $("list-name").addEventListener("input", (e) => { currentList().name = e.target.value; saveLists(); renderLists(); });
   $("list-new").onclick = () => { closeNoteEditor(); const l = newList(); state.lists.push(l); state.current = l.id; saveLists(); renderList(); $("list-name").focus(); };
