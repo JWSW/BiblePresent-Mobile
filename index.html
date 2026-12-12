@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=1.45">
+<link rel="stylesheet" href="style.css?v=1.46">
 <title>Bible Present Mobile</title>
 </head>
 <body>
@@ -100,20 +100,25 @@
       </div>
     </div>
 
-    <!-- Ask (beta): a question about the sermons, answered from paragraphs found at Message Hub -->
+    <!-- Ask (beta): a chat about the sermons, answered from paragraphs found at Message Hub -->
     <div id="ask-pane" class="tabpane hidden">
+      <div class="ask-top">
+        <span class="col-title">ASK <span class="beta">beta</span></span>
+        <button id="ask-chats-btn" class="ghost small" title="Earlier chats on this device">Chats</button>
+        <button id="ask-new" class="ghost small">＋ New chat</button>
+      </div>
+      <div id="ask-chats" class="ask-chats hidden"></div>
+      <div id="ask-out" class="scroll ask-out"></div>
       <div id="ask-code-box" class="ask-code hidden">
         <p class="hint">Asking needs the access code of the Ask server (once on this device).</p>
         <div class="row"><input type="password" id="ask-code" placeholder="Access code" autocomplete="off"><button id="ask-code-ok" class="primary small">Save</button></div>
       </div>
-      <div id="ask-form" class="row ask-form">
-        <textarea id="ask-q" rows="2" placeholder="Ask a question about the sermons…"></textarea>
-        <button id="ask-go" class="primary">Ask</button>
+      <div id="ask-form" class="ask-form">
+        <textarea id="ask-q" rows="1" placeholder="Ask about the sermons…" enterkeyhint="send"></textarea>
+        <button id="ask-go" class="primary" title="Ask" aria-label="Ask">↑</button>
       </div>
-      <div class="ask-status"><span class="hint" id="ask-status"></span></div>
-      <div id="ask-out" class="scroll ask-out"></div>
-      <p class="hint ask-foot"><b>Beta.</b> An AI can be wrong: tap the references and read the paragraphs before you use them. Only your question and the paragraphs found are sent to it.
-        <a href="#" id="ask-recode">Access code…</a> · <a id="ask-nb" target="_blank" rel="noopener">Ask in NotebookLM ↗</a></p>
+      <p class="hint ask-foot">An AI can be wrong: check the sources. Sent: your question, the earlier ones of this chat and the paragraphs found.
+        <a href="#" id="ask-recode">Access code…</a> · <a id="ask-nb" target="_blank" rel="noopener">NotebookLM ↗</a></p>
     </div>
 
     <!-- a note, opened from the list: over the Bible / Sermons side -->
@@ -290,6 +295,6 @@
 
 <div id="overlay" class="overlay hidden"><div class="dialog" id="dialog"></div></div>
 <div id="toast" role="status"></div>
-<script src="app.js?v=1.45"></script>
+<script src="app.js?v=1.46"></script>
 </body>
 </html>

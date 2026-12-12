@@ -3256,18 +3256,20 @@ const HELP = [
        (Open Scriptures), the lexicons from Tyndale House / STEPBible.org.</p>
     <img class="help-anim" data-src="help/strongs.webp" alt="The Greek word behind “loved” in John 3:16, with a meaning added to the note">`],
   ["Ask (AI, beta)", `
-    <p>The <b>Ask</b> tab (next to Bible and Sermons) answers questions about the sermons.</p>
-    <ol><li>Type a question and tap <b>Ask</b> (the first time: the access code of the Ask server, once on this device).</li>
+    <p>The <b>Ask</b> tab (next to Bible and Sermons) is a chat about the sermons.</p>
+    <ol><li>Type a question (Dutch, English or French) and tap <b>↑</b>, or tap one of the example questions. The first time: the access
+        code of the Ask server, once on this device.</li>
     <li>The AI picks search words, the app searches the sermons at Message Hub (in this device's sermon languages), and the AI
-        answers only from the paragraphs found, naming them, like <b>47-0412 ¶14</b>.</li>
-    <li>Tap such a reference: the paragraph opens in the Sermons tab. Tap <b>Ask</b> to go back to the answer.
+        answers only from the paragraphs found. The small numbers in the answer are its sources: tap one to read that paragraph,
+        then <b>Open paragraph</b> (it opens in the Sermons tab; tap <b>Ask</b> to go back) or <b>＋ Add to list</b>.
         A reference crossed out was not among the paragraphs found: do not trust it.</li>
-    <li><b>Paragraphs used</b> lists what the answer was made from; <b>＋</b> adds one to the list.
-        <b>＋ Add as note</b> puts the question and the answer in the list as a note; <b>Copy</b> copies them.</li>
-    <li><b>Earlier questions</b> (this device, the last 30) open again with a tap, without asking again; ✕ forgets one.</li></ol>
+    <li><b>Sources</b> under an answer lists all the paragraphs it was made from, numbered the same way.</li>
+    <li>Ask on in the same chat (“what does he mean by that?”), or tap a suggested follow-up question. <b>＋ New chat</b> starts over.</li>
+    <li><b>＋ Add as note</b> puts the question and the answer in the list as a note; <b>Copy</b> copies them.</li>
+    <li><b>Chats</b>: the earlier chats on this device (the last 15) open again with a tap, without asking again; ✕ forgets one.</li></ol>
     <ul><li>Check what it says: an AI can be wrong. Read the paragraphs themselves before you use a quote.</li>
-    <li>Only your question and the paragraphs found are sent to the AI, nothing of your notes or lists.</li>
-    <li><b>Ask in NotebookLM ↗</b> at the bottom opens the shared NotebookLM notebook (Google account) in a new tab.</li></ul>`],
+    <li>Sent to the AI: your question, the earlier questions and answers of the same chat, and the paragraphs found; nothing of your notes or lists.</li>
+    <li><b>NotebookLM ↗</b> at the bottom opens the shared NotebookLM notebook (Google account) in a new tab.</li></ul>`],
   ["Outline, Word and PDF", `
     <p><b>Outline</b> (under the list) shows the whole list as you will go through it: your notes, the references and the full texts.
        Choose what goes in: <i>Bible and sermon texts</i>, <i>Their formatting</i> (bold, colours as made with <b>Aa</b>) and
@@ -3328,13 +3330,13 @@ const HELP = [
     <li>It also works as a backup: a new or reset iPad gets everything back by joining with the code (write it down somewhere safe).</li>
     <li>On a laptop, Chrome and Edge can install it as an app (the install icon in the address bar): its own window, and it works offline.</li></ul>`, "sync"],
 ];
-/* Ask. Two ways: (1) the shared NotebookLM notebook (Google), opened in a new tab; (2) beta: ask here. The app
-   finds paragraphs at Message Hub with search words the AI suggests, the AI (through the Ask server, see
-   ask-server/worker.js, which holds its key) answers only from those paragraphs and names them, and the names
-   become links to the paragraphs. Only the question and those paragraphs are sent; nothing of the notes. */
+/* Ask (beta): a chat about the sermons, in the Ask tab. The AI (through the Ask server, ask-server/worker.js, which
+   holds its key) suggests search words, the app finds paragraphs at Message Hub, and the AI answers only from those
+   paragraphs, naming them; the names become numbered citations (tap: the paragraph). Sent: the question, the
+   earlier questions and answers of the same chat (for follow-up questions) and the paragraphs; nothing of the notes.
+   The shared NotebookLM notebook is linked at the bottom. */
 const NOTEBOOK_URL = "https://notebook.google.com/notebook/c48021a1-6900-486f-8b4c-58461d5091f2";
 const askUrl = () => store.get("askUrl", "") || SYNC_URL.replace("//bp-sync.", "//bp-ask.");
-let askLast = null;  // {question, text, sources}: the answer shown in the Ask tab
 async function askPost(body) {
   const res = await fetch(`${askUrl()}/ask`, { method: "POST", headers: { "Content-Type": "application/json" },
                                              body: JSON.stringify({ code: store.get("askCode", ""), ...body }) });
@@ -3346,6 +3348,21 @@ async function askPost(body) {
 /** A search result's paragraph as plain text (Message Hub's marks and line codes out). */
 const hitText = (t) => String(t || "").replace(/[\u0002\u0003]/g, "").replace(/[\u001f\r]+/g, " ").replace(/@@|%[#%]/g, " ")
   .replace(/\^\^|\\/g, "").replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
+const ASK_STOP = new Set((
+  "the a an and or of to in on at for is are was were be been what which who whom whose why how when where does do did can could " +
+  "would should will shall about with from that this these those there their his her its it he she they we you me my our your not " +
+  "no as by into than then so if but also any some all more most very just say said says mean means meant tell explain brother branham " +
+  "de het een en van te op aan voor zijn was waren wat welke wie waarom hoe wanneer waar doet deed kan kun kunnen zou zal over met uit " +
+  "dat dit deze die er hun haar hij zij wij jij ik mij mijn ons onze jouw niet geen als door dan ook alle meer zeer zegt zei betekent " +
+  "bedoelt wordt worden broeder vertel leg uit " +
+  "le la les un une des et ou du au aux pour est sont était que qui quoi quel quelle pourquoi comment quand où fait peut sur avec dans " +
+  "ce cette ces il elle ils nous vous je mon ma mes pas ne plus très dit frère").split(" "));
+/** Search words from the question itself (when the AI gave none): its longest words, at most 4. */
+function askOwnWords(q) {
+  const words = (q.toLowerCase().match(/[\p{L}\p{N}'’-]+/gu) || []).map((w) => w.replace(/^['’-]+|['’-]+$/g, ""))
+    .filter((w) => w.length > 2 && !ASK_STOP.has(w));
+  return [...new Set(words)].sort((a, b) => b.length - a.length).slice(0, 4);
+}
 /** The paragraphs for a question: every search word in its language at Message Hub (exact, else all the words);
     a paragraph found by more words ranks higher; at most 3 per sermon, 12 in all. */
 async function askSources(terms, langs) {
@@ -3377,118 +3394,218 @@ async function askSources(terms, langs) {
   }
   return out;
 }
-/** The answer as html: paragraphs, **bold**, and [47-0412 ¶14] as links to the paragraphs. */
+/** The answer as html: paragraphs, **bold**, and [47-0412 ¶14] as numbered citations (the number of the source). */
 function askHtml(answer, sources) {
-  const byRef = new Map(sources.map((s) => [`${s.code}/${s.n}`, s]));
+  const idx = new Map(sources.map((s, i) => [`${s.code}/${s.n}`, i]));
   return esc(answer).split(/\n{2,}/).map((p) => `<p>${p.replace(/\n/g, "<br>")
     .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
-    .replace(/\[([^\]]*\d{2}-\d{4}[^\]]*)\]/g, (all, inner) => inner.replace(/(\d{2}-\d{4}[A-Za-z]?)\s*¶\s*(\d+)/g, (m, code, n) => {
-      const s = byRef.get(`${code.toUpperCase()}/${n}`);
-      return s ? `<a class="ask-ref" data-code="${s.code}" data-n="${s.n}" data-lang="${s.lang}">${s.code} ¶${s.n}</a>` : `<span class="ask-bad" title="Not one of the paragraphs found: check it">${m}</span>`;
-    }))}</p>`).join("");
+    .replace(/\[([^\]]*\d{2}-\d{4}[^\]]*)\]/g, (all, inner) => {
+      const refs = [...inner.matchAll(/(\d{2}-\d{4}[A-Za-z]?)\s*¶\s*(\d+)/g)];
+      if (!refs.length) return all;
+      return refs.map(([m, code, n]) => {
+        const i = idx.get(`${code.toUpperCase()}/${n}`);
+        return i == null ? `<span class="ask-bad" title="Not one of the paragraphs found: check it">${m}</span>`
+                         : `<button class="cite" data-i="${i}" title="${sources[i].ref}">${i + 1}</button>`;
+      }).join("");
+    })}</p>`).join("");
 }
-/** A paragraph from the answer, tapped: it opens on the left (a note that is open closes, saved). */
-/** A paragraph from an answer, tapped: it opens in the Sermons tab (the Ask tab keeps the answer: tap Ask to go back). */
-async function askOpen(a) {
+/** A paragraph from an answer: it opens in the Sermons tab (the Ask tab keeps the chat: tap Ask to go back). */
+async function askOpen(s) {
+  askPopClose();
   setMode("browse");
   setTab("sermons");
-  await openSermon(a.dataset.code, +a.dataset.n, a.dataset.lang);
+  await openSermon(s.code, s.n, s.lang);
 }
-/* The Ask tab (next to Bible and Sermons). Earlier questions are kept on this device (the last 30), without the
-   paragraphs' texts: the answer, its references and the titles. */
-const askHistory = () => store.get("askHistory", []);
-function askSave(a) {
-  const keep = { question: a.question, text: a.text, t: Date.now(),
-                 sources: a.sources.map(({ ref, code, n, lang, title }) => ({ ref, code, n, lang, title })) };
-  store.set("askHistory", [keep, ...askHistory().filter((x) => x.question !== a.question)].slice(0, 30));
+/* The chat shown, and earlier chats (this device, the last 15; the paragraphs' texts shortened). */
+let askChat = null;      // {id, turns: [{question, text, sources, followups}]}
+let askPending = null;   // {question, status, error}: the question being answered
+const askChats = () => store.get("askChats", []);
+function askSaveChat() {
+  if (!askChat || !askChat.turns.length) return;
+  const slim = { id: askChat.id, t: Date.now(), turns: askChat.turns.map((x) => ({ question: x.question, text: x.text, followups: x.followups || [],
+    sources: x.sources.map(({ ref, code, n, lang, title, text }) => ({ ref, code, n, lang, title, text: String(text || "").slice(0, 500) })) })) };
+  store.set("askChats", [slim, ...askChats().filter((c) => c.id !== slim.id)].slice(0, 15));
 }
-const askNoteHtml = (a) => [`<div><b>${esc(a.question)}</b></div>`,
-  ...a.text.split(/\n{2,}/).map((p) => `<div>${esc(p).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>")}</div>`)].join("");
+const askNoteHtml = (x) => [`<div><b>${esc(x.question)}</b></div>`,
+  ...x.text.split(/\n{2,}/).map((p) => `<div>${esc(p).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>")}</div>`)].join("");
+const ASK_STARTERS = ["What is the seventh seal?", "What does it mean to be born again?",
+                      "Wat wordt er gezegd over het teken?", "Qu'est-ce que le baptême du Saint-Esprit ?"];
+
+/* The popup of a citation: the paragraph (as found), Open and ＋ list. */
+function askPopClose() { const p = document.querySelector(".ask-pop"); if (p) p.remove(); }
+function askCite(btn, s, i) {
+  const had = document.querySelector(`.ask-pop[data-for="${s.code}/${s.n}"]`);
+  askPopClose();
+  if (had) return;  // a second tap closes it
+  const pop = el("div", "ask-pop");
+  pop.dataset.for = `${s.code}/${s.n}`;
+  pop.innerHTML = `<div class="ask-pop-head"><span class="num">${i + 1}</span><b>${s.ref}</b>
+    <span class="name">${esc(s.title || "")}</span><span class="tag">${langTag(s.lang)}</span></div>
+    <div class="ask-pop-text">${esc(s.text || "")}${(s.text || "").length >= 500 ? "…" : ""}</div>`;
+  const bar = el("div", "ask-bar"), open = el("button", "primary small", "Open paragraph"), add = el("button", "ghost small", "＋ Add to list");
+  open.onclick = () => askOpen(s);
+  add.onclick = () => { addItem({ kind: "sermon", code: s.code, v1: s.n, v2: s.n, lang: s.lang }); askPopClose(); };
+  bar.append(open, add);
+  pop.append(bar);
+  document.body.append(pop);
+  const r = btn.getBoundingClientRect(), w = Math.min(440, innerWidth - 16);
+  pop.style.width = `${w}px`;
+  pop.style.left = `${Math.max(8, Math.min(r.left - 20, innerWidth - w - 8))}px`;
+  const below = r.bottom + 6, h = pop.offsetHeight;
+  pop.style.top = `${below + h < innerHeight - 8 ? below : Math.max(8, r.top - h - 6)}px`;
+}
+document.addEventListener("pointerdown", (e) => { if (!e.target.closest(".ask-pop, .cite")) askPopClose(); });
+
+function askTurnEl(x, last) {
+  const wrap = el("div", "ask-turn");
+  wrap.append(el("div", "ask-user", x.question));
+  const card = el("div", "ask-card");
+  const a = el("div", "ask-a");
+  a.innerHTML = askHtml(x.text, x.sources);
+  for (const b of a.querySelectorAll(".cite")) b.onclick = () => askCite(b, x.sources[+b.dataset.i], +b.dataset.i);
+  const bar = el("div", "ask-bar");
+  const copy = el("button", "ghost small", "Copy"), add = el("button", "ghost small", "＋ Add as note");
+  copy.onclick = () => navigator.clipboard.writeText(`${x.question}\n\n${x.text}`).then(() => toast("Copied"), () => toast("Could not copy"));
+  add.title = "The question and the answer as a note in the list (with its references)";
+  add.onclick = () => addItem({ kind: "note", text: askNoteHtml(x) });
+  bar.append(copy, add);
+  const src = el("details", "ask-src");
+  src.append(el("summary", "", `Sources · ${x.sources.length}`));
+  x.sources.forEach((s, i) => {
+    const row = el("div", "ask-src-row");
+    row.innerHTML = `<span class="num">${i + 1}</span><a class="ask-ref">${s.ref}</a>
+      <span class="name">${esc(s.title || "")}</span><span class="tag">${langTag(s.lang)}</span>`;
+    row.querySelector(".ask-ref").onclick = () => askOpen(s);
+    const plus = el("button", "ghost small ask-add", "＋");
+    plus.title = "Add this paragraph to the list";
+    plus.onclick = () => addItem({ kind: "sermon", code: s.code, v1: s.n, v2: s.n, lang: s.lang });
+    row.append(plus);
+    src.append(row);
+  });
+  card.append(a, bar, src);
+  wrap.append(card);
+  if (last && !askPending && (x.followups || []).length) {
+    const f = el("div", "ask-chips");
+    for (const q of x.followups) { const c = el("button", "chip", q); c.onclick = () => askQuestion(q); f.append(c); }
+    wrap.append(f);
+  }
+  return wrap;
+}
 function renderAsk() {
+  askPopClose();
   const ready = !!store.get("askCode", "");
   $("ask-code-box").classList.toggle("hidden", ready);
   $("ask-form").classList.toggle("hidden", !ready);
+  $("ask-new").disabled = !(askChat && askChat.turns.length) && !askPending;
   const out = $("ask-out");
   out.innerHTML = "";
-  const a = askLast;
-  if (a) {
-    const box = el("div", "ask-answer");
-    box.innerHTML = `<div class="ask-q">${esc(a.question)}</div><div class="ask-a">${askHtml(a.text, a.sources)}</div>`;
-    const bar = el("div", "ask-bar");
-    const copy = el("button", "ghost small", "Copy"), add = el("button", "ghost small", "＋ Add as note");
-    copy.onclick = () => navigator.clipboard.writeText(`${a.question}\n\n${a.text}`).then(() => toast("Copied"), () => toast("Could not copy"));
-    add.title = "The question and the answer as a note in the list (with its references)";
-    add.onclick = () => addItem({ kind: "note", text: askNoteHtml(a) });
-    bar.append(copy, add);
-    box.append(bar);
-    const src = el("div", "ask-src");
-    src.append(el("div", "col-title", `PARAGRAPHS USED · ${a.sources.length}`));
-    for (const s of a.sources) {
-      const row = el("div", "ask-src-row");
-      row.innerHTML = `<a class="ask-ref" data-code="${s.code}" data-n="${s.n}" data-lang="${s.lang}">${s.ref}</a>
-        <span class="name">${esc(s.title || "")}</span> <span class="tag">${langTag(s.lang)}</span>`;
-      const plus = el("button", "ghost small ask-add", "＋");
-      plus.title = "Add this paragraph to the list";
-      plus.onclick = () => addItem({ kind: "sermon", code: s.code, v1: s.n, v2: s.n, lang: s.lang });
-      row.append(plus);
-      src.append(row);
-    }
-    box.append(src);
-    out.append(box);
+  const turns = askChat ? askChat.turns : [];
+  if (!turns.length && !askPending) {
+    const w = el("div", "ask-welcome");
+    w.innerHTML = `<h3>Ask about the sermons</h3><p class="hint">Ask in your own words, in Dutch, English or French. The answer comes only
+      from paragraphs found in the sermons, with numbered sources: tap a number to read the paragraph. Ask a follow-up question in the same chat.</p>`;
+    const chips = el("div", "ask-chips");
+    for (const q of ASK_STARTERS) { const c = el("button", "chip", q); c.onclick = () => askQuestion(q); chips.append(c); }
+    w.append(chips);
+    out.append(w);
   }
-  const hist = askHistory().filter((h) => !a || h.question !== a.question);
-  if (hist.length) {
-    const h = el("details", "ask-hist");
-    h.open = !a;
-    h.append(el("summary", "", `Earlier questions · ${hist.length}`));
-    for (const x of hist) {
-      const row = el("div", "ask-hist-row");
-      const q = el("a", "ask-hist-q", x.question);
-      q.onclick = () => { askLast = x; $("ask-q").value = x.question; renderAsk(); $("ask-out").scrollTop = 0; };
-      const del = el("button", "ghost small", "✕");
-      del.title = "Forget this question";
-      del.onclick = () => { store.set("askHistory", askHistory().filter((y) => y.question !== x.question)); renderAsk(); };
-      row.append(q, el("span", "when", new Date(x.t).toLocaleDateString()), del);
-      h.append(row);
-    }
-    out.append(h);
+  turns.forEach((x, i) => out.append(askTurnEl(x, i === turns.length - 1)));
+  if (askPending) {
+    const wrap = el("div", "ask-turn");
+    wrap.append(el("div", "ask-user", askPending.question));
+    const card = el("div", "ask-card");
+    if (askPending.error) {
+      card.append(el("p", "ask-err", askPending.error));
+      const bar = el("div", "ask-bar"), again = el("button", "ghost small", "Try again"), drop = el("button", "ghost small", "Dismiss");
+      const q = askPending.question;
+      again.onclick = () => { askPending = null; askQuestion(q); };
+      drop.onclick = () => { askPending = null; $("ask-q").value = q; renderAsk(); };
+      bar.append(again, drop);
+      card.append(bar);
+    } else card.append(el("div", "ask-wait", askPending.status));
+    wrap.append(card);
+    out.append(wrap);
   }
-  if (!a && !hist.length) {
-    out.append(el("p", "hint ask-empty", "Ask a question about the sermons, e.g. “What is the seventh seal?” or “Wat wordt er gezegd over het vrouwelijk nageslacht?”. " +
-      "The AI picks search words, the app searches the sermons at Message Hub, and the AI answers only from the paragraphs found, with references you can tap."));
-  }
-  for (const x of out.querySelectorAll(".ask-ref")) x.onclick = (e) => { e.preventDefault(); askOpen(x); };
 }
-async function askQuestion() {
-  const question = $("ask-q").value.trim(), go = $("ask-go"), status = $("ask-status");
-  if (!question || go.disabled) return;
+/** The last question at the top of the view (like a chat). */
+function askScroll() {
+  const out = $("ask-out"), t = out.querySelector(".ask-turn:last-child");
+  out.scrollTop = t ? t.offsetTop - out.offsetTop - 6 : 0;
+}
+async function askQuestion(qIn) {
+  const question = (typeof qIn === "string" ? qIn : $("ask-q").value).trim();
+  if (!question || (askPending && !askPending.error)) return;
+  if (!store.get("askCode", "")) { renderAsk(); return toast("First enter the access code."); }
   if (!navigator.onLine) return toast("Asking needs internet.");
-  go.disabled = true;
+  if (!askChat) askChat = { id: Date.now().toString(36), turns: [] };
+  $("ask-q").value = "";
+  askGrow();
+  askPending = { question, status: "Choosing what to search for…" };
+  const step = (s) => { askPending.status = s; renderAsk(); askScroll(); };
+  step(askPending.status);
+  // the last two questions and answers of this chat: for a follow-up question ("what does he mean by that?")
+  const history = askChat.turns.slice(-2).map((t) => ({ q: t.question, a: t.text.replace(/\s*\[[^\]]*¶[^\]]*\]/g, "").slice(0, 1200) }));
   try {
     const langs = SERMON_LANGS.slice(0, 3);  // the languages searched (this device's sermon languages)
-    status.textContent = "Choosing what to search for…";
-    const { terms, lang } = await askPost({ op: "terms", question, langs });
-    if (langs.includes(lang)) langs.sort((x, y) => (y === lang) - (x === lang));  // its paragraphs in the question's language first
-    status.textContent = `Searching the sermons: ${langs.flatMap((l) => terms[l] || []).join(", ")}…`;
+    const got = await askPost({ op: "terms", question, langs, history });
+    const terms = got.terms || {};
+    if (langs.includes(got.lang)) langs.sort((x, y) => (y === got.lang) - (x === got.lang));  // the question's language first
+    let words = langs.flatMap((l) => terms[l] || []);
+    if (!words.length) {  // the AI gave no search words: the question's own words, in every language
+      if (got.raw) console.warn("Ask: no search words from the AI:", got.raw);
+      words = askOwnWords(question);
+      for (const l of langs) terms[l] = words;
+    }
+    const shown = [...new Set(words)];
+    step(`Searching the sermons: ${shown.join(", ")}…`);
     const sources = await askSources(terms, langs);
-    if (!sources.length) throw new Error("Nothing was found in the sermons for this question. Try other words.");
-    status.textContent = `Writing the answer from ${sources.length} paragraphs…`;
-    const { answer, used } = await askPost({ op: "answer", question, sources: sources.map(({ ref, title, text }) => ({ ref, title, text })) });
-    askLast = { question, text: answer, sources: sources.slice(0, used || sources.length) };  // the server may use only the best ones
-    askSave(askLast);
-    status.textContent = "";
-    renderAsk();
-    $("ask-out").scrollTop = 0;
+    if (!sources.length) throw new Error(`Nothing was found in the sermons for: ${shown.map((w) => `“${w}”`).join(", ") || "(no search words)"}. Try other words.`);
+    step(`Reading ${sources.length} paragraphs and writing the answer…`);
+    const { answer, used, followups } = await askPost({ op: "answer", question, history,
+      sources: sources.map(({ ref, title, text }) => ({ ref, title, text })) });
+    askChat.turns.push({ question, text: answer, sources: sources.slice(0, used || sources.length),  // the server may use only the best ones
+                         followups: Array.isArray(followups) ? followups.filter((f) => typeof f === "string").slice(0, 3) : [] });
+    askPending = null;
+    askSaveChat();
   } catch (e) {
-    status.textContent = "";
-    toast(e.message || String(e));
-    $("ask-out").prepend(el("p", "ask-err", e.message || String(e)));
-    if (!store.get("askCode", "")) renderAsk();
-  } finally { go.disabled = false; }
+    askPending.error = e.message || String(e);
+  }
+  renderAsk();
+  askScroll();
+}
+function askGrow() { const t = $("ask-q"); t.style.height = "auto"; t.style.height = `${Math.min(t.scrollHeight + 2, 140)}px`; }
+function renderAskChats() {
+  const box = $("ask-chats");
+  box.innerHTML = "";
+  const list = askChats();
+  if (!list.length) box.append(el("p", "hint", "No earlier chats on this device yet."));
+  for (const c of list) {
+    const row = el("div", "ask-chat-row");
+    const q = el("a", "ask-chat-q", c.turns[0].question);
+    q.onclick = () => { askChat = JSON.parse(JSON.stringify(c)); askPending = null; box.classList.add("hidden"); renderAsk(); askScroll(); };
+    const n = c.turns.length > 1 ? ` · ${c.turns.length} questions` : "";
+    const del = el("button", "ghost small", "✕");
+    del.title = "Forget this chat";
+    del.onclick = () => {
+      store.set("askChats", askChats().filter((y) => y.id !== c.id));
+      if (askChat && askChat.id === c.id) { askChat = null; renderAsk(); }
+      renderAskChats();
+    };
+    row.append(q, el("span", "when", new Date(c.t).toLocaleDateString() + n), del);
+    box.append(row);
+  }
 }
 function initAsk() {
-  $("ask-go").onclick = askQuestion;
+  { // earlier questions (1.45) become chats
+    const old = store.get("askHistory", null);
+    if (Array.isArray(old) && old.length && !askChats().length) {
+      store.set("askChats", old.slice(0, 15).map((h, i) => ({ id: `old${i}`, t: h.t, turns: [{ question: h.question, text: h.text, followups: [], sources: h.sources || [] }] })));
+    }
+    try { localStorage.removeItem("bp.askHistory"); } catch { }
+  }
+  $("ask-go").onclick = () => askQuestion();
   $("ask-q").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); askQuestion(); } });
+  $("ask-q").addEventListener("input", askGrow);
   $("ask-code-ok").onclick = () => {
     const v = $("ask-code").value.trim();
     if (!v) return;
@@ -3498,6 +3615,9 @@ function initAsk() {
     $("ask-q").focus();
   };
   $("ask-recode").onclick = (e) => { e.preventDefault(); $("ask-code-box").classList.toggle("hidden"); };
+  $("ask-new").onclick = () => { askChat = null; askPending = null; $("ask-chats").classList.add("hidden"); renderAsk(); $("ask-q").focus(); };
+  $("ask-chats-btn").onclick = () => { const b = $("ask-chats"); b.classList.toggle("hidden"); if (!b.classList.contains("hidden")) renderAskChats(); };
+  $("ask-out").addEventListener("scroll", askPopClose, { passive: true });
   $("ask-nb").href = NOTEBOOK_URL;
   renderAsk();
 }
