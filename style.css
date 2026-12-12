@@ -742,3 +742,24 @@ html.kb-edit .note-body, html.kb-edit .note-passage-text { overscroll-behavior: 
 /* the + of the Strong's window: a square button with the + in its middle */
 .rel-tick { padding: 0; min-height: 0; display: inline-flex; align-items: center; justify-content: center; }
 .lex-dialog .lex-left { padding-right: 12px; }
+.pf-strongs { border-top: 1px solid var(--border); margin-top: 6px; padding-top: 4px; }
+/* Ask */
+.ask-dialog { max-width: 720px; }
+.ask-dialog h2 .beta { font-size: 11px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; color: var(--blue);
+  border: 1px solid var(--blue); border-radius: 6px; padding: 1px 6px; vertical-align: middle; }
+.ask-dialog textarea { width: 100%; box-sizing: border-box; background: var(--field); border: 1px solid var(--border); border-radius: 10px;
+  padding: 9px 12px; font: inherit; color: inherit; resize: vertical; }
+.ask-dialog .row { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin-top: 6px; }
+.ask-dialog .ask-code .row input { flex: 1; }
+.ask-out { max-height: 45vh; overflow-y: auto; }
+.ask-out .ask-q { font-weight: 700; margin: 10px 0 4px; }
+.ask-out .ask-a p { margin: 6px 0; line-height: 1.45; }
+.ask-ref { color: var(--blue); cursor: pointer; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; white-space: nowrap; }
+.ask-bad { color: var(--coral); text-decoration: line-through; }
+.ask-src { margin: 8px 0; font-size: 13px; }
+.ask-src summary { cursor: pointer; color: var(--muted); font-weight: 700; }
+.ask-src div { margin: 3px 0; }
+.ask-src .tag { font-size: 11px; color: var(--muted); }
+.ask-err { color: var(--coral); }
+.ask-nb { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; border-top: 1px solid var(--border);
+  padding-top: 10px; margin-top: 6px; font-size: 14px; }

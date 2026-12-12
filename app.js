@@ -1731,6 +1731,7 @@ function cleanNote(html) {
       if (c.nodeType !== 1 || /^(SCRIPT|STYLE|IFRAME|OBJECT|EMBED|TEMPLATE|SVG|MATH)$/i.test(c.tagName)) { c.remove(); continue; }
       walk(c);
       if (/^(SPAN|FONT|MARK)$/.test(c.tagName)) {  // marker, colour, font: <mark class="m-green c-red f-serif">
+        if (!c.textContent) { c.remove(); continue; }
         const st = inlineStyle(c);
         if (!st.marker && !st.color && !st.font) { c.replaceWith(...c.childNodes); continue; }
         const m = document.createElement(st.marker ? "mark" : "span");
@@ -2107,8 +2108,14 @@ function autoList(e) {
   document.execCommand("delete");
   applyList(m[1] ? "ul" : m[2] ? "ol" : "check");
 }
-/** The marker colour under the cursor (or null). */
+/** The marker colour under the cursor (or null): from the words themselves (the first selected ones), else
+    what the browser will type next. */
 function currentMarker() {
+  const sel = getSelection(), { ed } = editorBlock();
+  if (ed && sel.rangeCount) {
+    const r = sel.getRangeAt(0), first = r.collapsed ? (r.startContainer.nodeType === 3 ? r.startContainer : null) : textsIn(ed, r)[0];
+    if (first) return markersOf(first, ed)[0] || null;
+  }
   try { return markerName(document.queryCommandValue("hiliteColor")) || markerName(document.queryCommandValue("backColor")); }
   catch { return null; }
 }
@@ -2123,12 +2130,13 @@ function applyMarker(name) {
   if (ed && sel.rangeCount && !sel.isCollapsed && !markedAs(ed, sel.getRangeAt(0), want)) markRange(ed, sel, want);
   if (name !== "none") { store.set("marker", name); paintMarkerButton(); }
 }
-/** The marker of a text node in the editor: of the nearest span / mark around it that has one. */
-function markerOf(t, ed) {
+/** The markers around a text node in the editor, the nearest first (more than one: one over another). */
+function markersOf(t, ed) {
+  const out = [];
   for (let n = t.parentElement; n && n !== ed; n = n.parentElement) {
-    if (/^(SPAN|MARK|FONT)$/.test(n.tagName)) { const m = inlineStyle(n).marker; if (m) return m; }
+    if (/^(SPAN|MARK|FONT)$/.test(n.tagName)) { const m = inlineStyle(n).marker; if (m) out.push(m); }
   }
-  return null;
+  return out;
 }
 /** The text nodes of the editor in a range (whitespace between list items and the like left out). */
 function textsIn(ed, r) {
@@ -2142,7 +2150,8 @@ function textsIn(ed, r) {
   }
   return out;
 }
-const markedAs = (ed, r, want) => textsIn(ed, r).every((t) => markerOf(t, ed) === want);
+/** Every selected word has exactly this marker (none: no marker), not one colour over another (Safari does that). */
+const markedAs = (ed, r, want) => textsIn(ed, r).every((t) => { const m = markersOf(t, ed); return want ? m.length === 1 && m[0] === want : !m.length; });
 /** The marker `want` (null: none) on the selected words, without the editing commands. */
 function markRange(ed, sel, want) {
   const r = sel.getRangeAt(0);
@@ -2177,6 +2186,10 @@ function markRange(ed, sel, want) {
     }
   }
   for (const b of ed.querySelectorAll("div, p, li, h1, h2, h3")) b.style.backgroundColor = "";  // never a whole paragraph
+  for (const x of ed.querySelectorAll("span, mark, font")) {  // what is left empty or without a style
+    if (!x.textContent) x.remove();
+    else if (x.tagName === "SPAN" && !x.getAttribute("style") && !x.className) x.replaceWith(...x.childNodes);
+  }
   if (texts.length) {  // the same words selected again
     const last = texts[texts.length - 1], back = document.createRange();
     back.setStart(texts[0], 0); back.setEnd(last, last.data.length);
@@ -2243,6 +2256,13 @@ function initNoteEditor() {
         return;
       }
       let { ed } = editorBlock();
+      if (!ed && (b.dataset.marker || b.dataset.color !== undefined) && noteWords && body.contains(noteWords.ed)
+          && noteWords.ed.contains(noteWords.range.startContainer)) {  // the tap took the selection away: the same words again
+        ed = noteWords.ed;
+        ed.focus();
+        getSelection().removeAllRanges();
+        getSelection().addRange(noteWords.range);
+      }
       if (!ed) { ed = (lastEditor && body.contains(lastEditor)) ? lastEditor : body.querySelector(".note-editor"); placeCaretAtEnd(ed); }
       if (b.dataset.marker) applyMarker(b.dataset.marker);  // the colours stay open (A closes them)
       else if (b.dataset.color !== undefined) applyTextStyle("color", b.dataset.color, ed);
@@ -3194,7 +3214,8 @@ const HELP = [
     <li>The language box at the top of All notes (<b>As added</b>, <b>NL</b>, <b>EN</b>, <b>FR</b>) shows the passages in another language:
         the reference, the first words and the unfolded text. Dutch uses the Dutch Bible the passage was formatted in, else an added one (e.g. the HSV) before the SV;
         English the KJV, French the Louis Segond. A sermon shows in that language when Message Hub has it, otherwise as added.
-        Your notes stay as they are; Word and PDF of All notes use the same language.</li>
+        Your notes stay as they are; Word and PDF of All notes use the same language. With <b>KJV · Strong's</b> on, Dutch and French show
+        the verses in that language with the KJV and its Strong's numbers under them.</li>
     <li>In All notes, tap a passage's <b>reference</b> (dotted underline): All notes closes and that passage opens on the left,
         selected (a sermon at its paragraph). <b>All notes</b> opens again at that passage. While All notes is open, tapping an item in the list
         (a passage, a note, or the note under a passage) goes to it in All notes, with a short glow.</li>
@@ -3235,10 +3256,15 @@ const HELP = [
        (Open Scriptures), the lexicons from Tyndale House / STEPBible.org.</p>
     <img class="help-anim" data-src="help/strongs.webp" alt="The Greek word behind “loved” in John 3:16, with a meaning added to the note">`],
   ["Ask (AI)", `
-    <p><b>Ask</b> at the top opens a shared <b>NotebookLM</b> notebook (Google, free, with a Google account) in a new tab. It answers questions
-       from the sermons and texts put in it and shows where it took each answer from.</p>
-    <ul><li>Check what it says: an AI can be wrong. Tap its references in the notebook and read the quote itself before you use it.</li>
-    <li>Nothing from Bible Present is sent to it: copy what you want into a note yourself.</li></ul>`],
+    <p><b>Ask</b> at the top has two ways to ask questions about the sermons:</p>
+    <ul><li><b>Here (beta):</b> type a question and tap <b>Ask</b>. The AI picks search words, the app searches the sermons at Message Hub
+        (in this device's sermon languages), and the AI answers only from the paragraphs found, naming them, like <b>47-0412 ¶14</b>.
+        Tap such a reference to open the paragraph on the left. A reference crossed out was not among the paragraphs found: do not trust it.
+        <b>12 paragraphs found</b> lists what the answer was made from. <b>Add to note</b> puts the question and the answer in the open note
+        (where the cursor was); <b>Copy</b> copies them. The first time it asks for the access code of the Ask server.</li>
+    <li><b>NotebookLM:</b> <b>Open the notebook</b> opens the shared NotebookLM notebook (Google, with a Google account) in a new tab.</li>
+    <li>Check what it says: an AI can be wrong. Read the paragraphs themselves before you use a quote.</li>
+    <li>Only your question and the paragraphs found are sent to the AI, nothing of your notes or lists.</li></ul>`],
   ["Outline, Word and PDF", `
     <p><b>Outline</b> (under the list) shows the whole list as you will go through it: your notes, the references and the full texts.
        Choose what goes in: <i>Bible and sermon texts</i>, <i>Their formatting</i> (bold, colours as made with <b>Aa</b>) and
@@ -3299,17 +3325,153 @@ const HELP = [
     <li>It also works as a backup: a new or reset iPad gets everything back by joining with the code (write it down somewhere safe).</li>
     <li>On a laptop, Chrome and Edge can install it as an app (the install icon in the address bar): its own window, and it works offline.</li></ul>`, "sync"],
 ];
-const ASK_URL = "https://notebook.google.com/notebook/c48021a1-6900-486f-8b4c-58461d5091f2";
+/* Ask. Two ways: (1) the shared NotebookLM notebook (Google), opened in a new tab; (2) beta: ask here. The app
+   finds paragraphs at Message Hub with search words the AI suggests, the AI (through the Ask server, see
+   ask-server/worker.js, which holds its key) answers only from those paragraphs and names them, and the names
+   become links to the paragraphs. Only the question and those paragraphs are sent; nothing of the notes. */
+const NOTEBOOK_URL = "https://notebook.google.com/notebook/c48021a1-6900-486f-8b4c-58461d5091f2";
+const askUrl = () => store.get("askUrl", "") || SYNC_URL.replace("//bp-sync.", "//bp-ask.");
+let askLast = null;  // {question, html, text, sources}: the last answer, shown again when Ask opens
+async function askPost(body) {
+  const res = await fetch(`${askUrl()}/ask`, { method: "POST", headers: { "Content-Type": "application/json" },
+                                             body: JSON.stringify({ code: store.get("askCode", ""), ...body }) });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 403) { store.set("askCode", ""); throw new Error("The access code is not right. Enter it again."); }
+  if (!res.ok) throw new Error(data.error || `The Ask server answered ${res.status}.`);
+  return data;
+}
+/** A search result's paragraph as plain text (Message Hub's marks and line codes out). */
+const hitText = (t) => String(t || "").replace(/[\u0002\u0003]/g, "").replace(/[\u001f\r]+/g, " ").replace(/@@|%[#%]/g, " ")
+  .replace(/\^\^|\\/g, "").replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
+/** The paragraphs for a question: every search word in its language at Message Hub (exact, else all the words);
+    a paragraph found by more words ranks higher; at most 3 per sermon, 12 in all. */
+async function askSources(terms, langs) {
+  const found = new Map();  // code/number -> {code, n, score, byLang: {lang: hit}}
+  const jobs = [];
+  for (const l of langs) {
+    for (const term of terms[l] || []) {
+      jobs.push((async () => {
+        let r = await mhSearch(l, term, 1, 1).catch(() => null);
+        if (r && !(r.quotes || []).length && term.includes(" ")) r = await mhSearch(l, term, 0, 1).catch(() => null);
+        for (const q of (r && r.quotes) || []) {
+          const key = `${q.dateCode.toUpperCase()}/${q.blockNumber}`;
+          const f = found.get(key) || { code: q.dateCode.toUpperCase(), n: q.blockNumber, score: 0, byLang: {} };
+          f.score += 1;
+          f.byLang[l] = f.byLang[l] || q;
+          found.set(key, f);
+        }
+      })());
+    }
+  }
+  await Promise.all(jobs);
+  const perSermon = new Map(), out = [];
+  for (const f of [...found.values()].sort((a, b) => b.score - a.score)) {
+    if ((perSermon.get(f.code) || 0) >= 3) continue;
+    perSermon.set(f.code, (perSermon.get(f.code) || 0) + 1);
+    const lang = langs.find((l) => f.byLang[l]), q = f.byLang[lang];
+    out.push({ ref: `${f.code} ¶${f.n}`, code: f.code, n: f.n, lang, title: q.title, text: hitText(q.blockText).slice(0, 2500) });
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+/** The answer as html: paragraphs, **bold**, and [47-0412 ¶14] as links to the paragraphs. */
+function askHtml(answer, sources) {
+  const byRef = new Map(sources.map((s) => [`${s.code}/${s.n}`, s]));
+  return esc(answer).split(/\n{2,}/).map((p) => `<p>${p.replace(/\n/g, "<br>")
+    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+    .replace(/\[([^\]]*\d{2}-\d{4}[^\]]*)\]/g, (all, inner) => inner.replace(/(\d{2}-\d{4}[A-Za-z]?)\s*¶\s*(\d+)/g, (m, code, n) => {
+      const s = byRef.get(`${code.toUpperCase()}/${n}`);
+      return s ? `<a class="ask-ref" data-code="${s.code}" data-n="${s.n}" data-lang="${s.lang}">${s.code} ¶${s.n}</a>` : `<span class="ask-bad" title="Not one of the paragraphs found: check it">${m}</span>`;
+    }))}</p>`).join("");
+}
+/** A paragraph from the answer, tapped: it opens on the left (a note that is open closes, saved). */
+async function askOpen(a) {
+  closeDialog();
+  if (noteSession) closeNoteEditor();
+  setMode("browse");
+  setTab("sermons");
+  await openSermon(a.dataset.code, +a.dataset.n, a.dataset.lang);
+}
 function showAsk() {
-  showDialog(`<h2>Ask</h2>
-    <p>A shared <b>NotebookLM</b> notebook (Google) answers questions from the sermons and texts put in it, with the places it took them from.</p>
+  const ready = !!store.get("askCode", "");
+  showDialog(`<h2>Ask <span class="beta">beta</span></h2>
+    <div class="ask-code ${ready ? "hidden" : ""}">
+      <p class="hint">Asking here needs the access code of the Ask server (once on this device).</p>
+      <div class="row"><input type="password" id="ask-code" placeholder="Access code" autocomplete="off"><button id="ask-code-ok" class="primary">Save</button></div>
+    </div>
+    <div class="ask-form ${ready ? "" : "hidden"}">
+      <textarea id="ask-q" rows="2" placeholder="Ask a question about the sermons…"></textarea>
+      <div class="row"><span class="hint" id="ask-status"></span><button id="ask-go" class="primary">Ask</button></div>
+    </div>
+    <div id="ask-out" class="ask-out"></div>
     <p class="note-box"><b>Check what it says.</b> An AI can be wrong or put things together that do not belong together.
-      Look up the quotes it gives (tap them in the notebook) before you use them.</p>
-    <p class="hint">It opens in a new tab and needs a Google account. Nothing from Bible Present is sent to it.</p>
-    <div class="buttons"><button id="ask-close" class="ghost">Close</button>
-      <a class="button primary" id="ask-open" href="${ASK_URL}" target="_blank" rel="noopener">Open the notebook</a></div>`, (d) => {
+      Tap the references and read the paragraphs themselves before you use them.</p>
+    <p class="hint">Only your question and the paragraphs found are sent to the AI, nothing of your notes.
+      <a href="#" id="ask-recode">Access code…</a></p>
+    <div class="ask-nb"><span>Or in the shared <b>NotebookLM</b> notebook (Google account; opens in a new tab):</span>
+      <a class="button" id="ask-open" href="${NOTEBOOK_URL}" target="_blank" rel="noopener">Open the notebook</a></div>
+    <div class="buttons"><button id="ask-close" class="ghost">Close</button></div>`, (d) => {
+    d.classList.add("ask-dialog");
+    const q = d.querySelector("#ask-q"), out = d.querySelector("#ask-out"), status = d.querySelector("#ask-status");
+    const showAnswer = (a) => {
+      out.innerHTML = `<div class="ask-q">${esc(a.question)}</div><div class="ask-a">${a.html}</div>`;
+      const src = el("details", "ask-src");
+      src.append(el("summary", "", `${a.sources.length} paragraphs found`));
+      for (const s of a.sources) {
+        const row = el("div");
+        row.innerHTML = `<a class="ask-ref" data-code="${s.code}" data-n="${s.n}" data-lang="${s.lang}">${s.ref}</a> ${esc(s.title || "")} <span class="tag">${langTag(s.lang)}</span>`;
+        src.append(row);
+      }
+      const bar = el("div", "row ask-bar");
+      const copy = el("button", "ghost small", "Copy"), add = el("button", "ghost small", "Add to note");
+      copy.onclick = () => navigator.clipboard.writeText(`${a.question}\n\n${a.text}`).then(() => toast("Copied"), () => toast("Could not copy"));
+      add.onclick = () => {
+        const lines = [`<b>${esc(a.question)}</b>`, ...a.text.split(/\n{2,}/).map((p) => esc(p).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>"))];
+        if (insertInNote(lines)) { closeDialog(); toast("Added to the note"); } else toast("Open a note first (✎ on a passage, ＋ Note or All notes).");
+      };
+      bar.append(copy, add);
+      out.append(src, bar);
+      for (const x of out.querySelectorAll(".ask-ref")) x.onclick = (e) => { e.preventDefault(); askOpen(x); };
+    };
+    if (askLast) { showAnswer(askLast); q.value = askLast.question; }
     d.querySelector("#ask-close").onclick = closeDialog;
     d.querySelector("#ask-open").onclick = () => setTimeout(closeDialog, 300);
+    d.querySelector("#ask-recode").onclick = (e) => { e.preventDefault(); d.querySelector(".ask-code").classList.toggle("hidden"); };
+    d.querySelector("#ask-code-ok").onclick = () => {
+      const v = d.querySelector("#ask-code").value.trim();
+      if (!v) return;
+      store.set("askCode", v);
+      d.querySelector(".ask-code").classList.add("hidden");
+      d.querySelector(".ask-form").classList.remove("hidden");
+      q.focus();
+    };
+    q.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); d.querySelector("#ask-go").click(); } });
+    d.querySelector("#ask-go").onclick = async () => {
+      const question = q.value.trim(), go = d.querySelector("#ask-go");
+      if (!question) return;
+      if (!navigator.onLine) return toast("Asking needs internet.");
+      go.disabled = true;
+      out.innerHTML = "";
+      try {
+        const langs = SERMON_LANGS.slice(0, 3);  // the languages searched (this device's sermon languages)
+        status.textContent = "Choosing what to search for…";
+        const { terms, lang } = await askPost({ op: "terms", question, langs });
+        if (langs.includes(lang)) langs.sort((a, b) => (b === lang) - (a === lang));  // its paragraphs in the question's language first
+        status.textContent = `Searching the sermons: ${langs.flatMap((l) => terms[l] || []).join(", ")}…`;
+        const sources = await askSources(terms, langs);
+        if (!sources.length) throw new Error("Nothing was found in the sermons for this question. Try other words.");
+        status.textContent = `Writing the answer from ${sources.length} paragraphs…`;
+        const { answer } = await askPost({ op: "answer", question, sources: sources.map(({ ref, title, text }) => ({ ref, title, text })) });
+        askLast = { question, text: answer, html: askHtml(answer, sources), sources };
+        status.textContent = "";
+        if (d.isConnected) showAnswer(askLast);
+      } catch (e) {
+        status.textContent = "";
+        out.innerHTML = `<p class="ask-err">${esc(e.message || String(e))}</p>`;
+        if (!store.get("askCode", "")) { d.querySelector(".ask-code").classList.remove("hidden"); d.querySelector(".ask-form").classList.add("hidden"); }
+      } finally { go.disabled = false; }
+    };
+    if (ready && !askLast) setTimeout(() => q.focus(), 50);
   });
 }
 function showHelp() {
@@ -3773,18 +3935,21 @@ function passageFold(it, sub) {
     const lp = notesLang() ? itemIn(it, notesLang()) : null;  // All notes in another language
     const paras = lp ? lp.paras : passageParas(it);
     box.innerHTML = "";
-    if (it.kind !== "sermon") {
-      box.append(strongsToggle());
-      if (strongsOn()) {  // the editor of this passage: the one right after its heading in All notes
-        fillStrongs(box, it, () => { if (d.isConnected && d.open) fill(); }, () => {
-          const next = d.closest(".all-ref") && d.closest(".all-ref").nextElementSibling;
-          return next && next.classList.contains("note-editor") ? next : null;
-        });
-        return true;
-      }
+    // KJV · Strong's on: the KJV with Strong's numbers instead of the text; with Dutch or French chosen at the
+    // top, under the text in that language (so the verses do change language)
+    const study = it.kind !== "sermon" && strongsOn(), under = study && notesLang() && notesLang() !== "en";
+    const strongsIn = (into) => fillStrongs(into, it, () => { if (d.isConnected && d.open) fill(); }, () => {
+      const next = d.closest(".all-ref") && d.closest(".all-ref").nextElementSibling;  // this passage's note
+      return next && next.classList.contains("note-editor") ? next : null;
+    });
+    if (it.kind !== "sermon") box.append(strongsToggle());
+    if (study && !under) { strongsIn(box); return true; }
+    if (!paras) { box.append(el("p", "", "Loading…")); return false; }
+    if (lp) {
+      for (const [n, t, key] of paras) box.append(passageP("", it, lp.src, n, t, key, true));
+      if (under) { const sw = el("div", "pf-strongs"); box.append(sw); strongsIn(sw); }
+      return true;
     }
-    if (!paras) { box.textContent = "Loading…"; return false; }
-    if (lp) { for (const [n, t, key] of paras) box.append(passageP("", it, lp.src, n, t, key, true)); return true; }
     const src = it.kind === "sermon" ? sermonLang(it) : state.bibleId;
     for (const [n, t] of paras) box.append(passageP("", it, src, n, t, it.kind === "sermon" ? String(n) : `${it.c}:${n}`, true));
     return true;
@@ -4307,14 +4472,14 @@ function renderLex() {
   }
 }
 /* Where the cursor was in a note (tapping a word moves the selection away from it). */
-let noteCaret = null;
+let noteCaret = null, noteWords = null;  // noteWords: the words selected last in a note
 document.addEventListener("selectionchange", () => {
   const s = getSelection();
   if (!s.rangeCount) return;
   const r = s.getRangeAt(0), n = r.startContainer;
   const ed = (n.nodeType === 1 ? n : n.parentElement);
   const note = ed && ed.closest && ed.closest(".note-editor");
-  if (note) noteCaret = { ed: note, range: r.cloneRange() };
+  if (note) { noteCaret = { ed: note, range: r.cloneRange() }; noteWords = r.collapsed ? null : noteCaret; }
 });
 /** Puts lines (html) in the note: where the cursor was in it, else at its end. False: no note open. */
 function insertInNote(lines, preferred) {
