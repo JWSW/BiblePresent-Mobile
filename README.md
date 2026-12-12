@@ -10,7 +10,7 @@ A web app for the iPad (or a phone): prepare lists of Bible passages and sermon 
   - you go live, step with Next/Previous, and blank,
   - you add verses and sermon paragraphs on the spot.
 
-  *Back to my lists* brings the list back, including any changes made in church.
+  *Back to note mode* brings the list back, including any changes made in church.
 - **Without Wi-Fi to the laptop:** send the list as a file (AirDrop, mail…) and open it in Bible Present with *Service list ⋯ → Open list…*
 
 ## Putting it on the iPad

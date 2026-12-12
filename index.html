@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=1.38">
+<link rel="stylesheet" href="style.css?v=1.39">
 <title>Bible Present Mobile</title>
 </head>
 <body>
@@ -22,7 +22,7 @@
   </div>
   <div class="conn conn-only" id="conn">
     <span class="dot"></span><span id="conn-name">Laptop</span>
-    <button id="back-btn" class="ghost small hidden">Back to my lists</button>
+    <button id="back-btn" class="ghost small hidden" title="Stop presenting from this iPad and go back to preparing, with the list as it is now">‹ Back to note mode</button>
   </div>
   <nav class="mode-switch" aria-label="View">
     <button data-mode="browse" class="active">Browse</button>
@@ -74,7 +74,9 @@
       <form id="sermon-search-form" class="row">
         <input id="sermon-search" type="search" autocomplete="off" spellcheck="false" enterkeyhint="search"
                placeholder="Search the text of all sermons…  e.g. do you now believe">
+        <button type="button" id="sermon-exact" class="ghost small mode-btn">Exact</button>
         <button type="submit" class="primary small">Search</button>
+        <div id="search-history" class="search-history hidden"></div>
       </form>
       <div class="cols sermon-cols">
         <div class="col sermon-list-col">
@@ -99,6 +101,8 @@
     <div class="note-pane hidden" id="note-pane">
       <div class="note-head">
         <span class="note-title" id="note-title">Note</span>
+        <span class="zoom-btns"><button id="note-smaller" class="ghost small" aria-label="Smaller text" title="Smaller text">A−</button><button
+          id="note-bigger" class="ghost small" aria-label="Larger text" title="Larger text">A+</button></span>
         <button id="note-delete" class="ghost small">Delete</button>
         <button id="note-fold" class="ghost small hidden" title="Show or hide the whole text of every passage">▾ All texts</button>
         <button id="note-word" class="ghost small hidden">Word</button>
@@ -208,8 +212,7 @@
     </div>
     <input id="list-name" class="list-name prep-only" type="text" placeholder="Name of this list (e.g. Sunday 19 October)">
     <!-- connected to the laptop -->
-    <div class="col-title conn-only"><span>SERVICE LIST · LAPTOP</span>
-      <span><button id="remote-notes" class="ghost small">All notes</button> <span id="remote-count"></span></span></div>
+    <div class="col-title conn-only"><span>SERVICE LIST · LAPTOP</span><span id="remote-count"></span></div>
 
     <ul id="list-items" class="scroll"></ul>
     <div class="list-empty" id="list-empty">
@@ -230,6 +233,12 @@
       <p class="hint">Without Wi-Fi to the laptop: send the file (AirDrop, mail…) and open it with Service list ⋯ → <b>Open list…</b></p>
     </div>
 
+    <!-- the same buttons in the same place as when preparing -->
+    <div class="list-tools conn-only">
+      <button id="remote-note" class="ghost">＋ Note</button>
+      <button id="remote-notes" class="ghost">All notes</button>
+      <button id="remote-outline" class="ghost">Outline</button>
+    </div>
     <div class="console conn-only">
       <div class="live-card" id="live-card">
         <div class="live-head"><span class="badge" id="live-badge">NOT LIVE</span><span id="live-ref"></span></div>
@@ -249,6 +258,6 @@
 
 <div id="overlay" class="overlay hidden"><div class="dialog" id="dialog"></div></div>
 <div id="toast" role="status"></div>
-<script src="app.js?v=1.38"></script>
+<script src="app.js?v=1.39"></script>
 </body>
 </html>
