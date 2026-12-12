@@ -3255,16 +3255,19 @@ const HELP = [
     <p>Tap next to the window to close it. Sources: KJV with Strong's numbers (CrossWire / eBible.org), Strong's dictionaries
        (Open Scriptures), the lexicons from Tyndale House / STEPBible.org.</p>
     <img class="help-anim" data-src="help/strongs.webp" alt="The Greek word behind “loved” in John 3:16, with a meaning added to the note">`],
-  ["Ask (AI)", `
-    <p><b>Ask</b> at the top has two ways to ask questions about the sermons, as two tabs (it opens at the one you used last):</p>
-    <ul><li><b>Here (beta):</b> type a question and tap <b>Ask</b>. The AI picks search words, the app searches the sermons at Message Hub
-        (in this device's sermon languages), and the AI answers only from the paragraphs found, naming them, like <b>47-0412 ¶14</b>.
-        Tap such a reference to open the paragraph on the left. A reference crossed out was not among the paragraphs found: do not trust it.
-        <b>12 paragraphs found</b> lists what the answer was made from. <b>Add to note</b> puts the question and the answer in the open note
-        (where the cursor was); <b>Copy</b> copies them. The first time it asks for the access code of the Ask server.</li>
-    <li><b>NotebookLM:</b> <b>Open the notebook</b> opens the shared NotebookLM notebook (Google, with a Google account) in a new tab.</li>
-    <li>Check what it says: an AI can be wrong. Read the paragraphs themselves before you use a quote.</li>
-    <li>Only your question and the paragraphs found are sent to the AI, nothing of your notes or lists.</li></ul>`],
+  ["Ask (AI, beta)", `
+    <p>The <b>Ask</b> tab (next to Bible and Sermons) answers questions about the sermons.</p>
+    <ol><li>Type a question and tap <b>Ask</b> (the first time: the access code of the Ask server, once on this device).</li>
+    <li>The AI picks search words, the app searches the sermons at Message Hub (in this device's sermon languages), and the AI
+        answers only from the paragraphs found, naming them, like <b>47-0412 ¶14</b>.</li>
+    <li>Tap such a reference: the paragraph opens in the Sermons tab. Tap <b>Ask</b> to go back to the answer.
+        A reference crossed out was not among the paragraphs found: do not trust it.</li>
+    <li><b>Paragraphs used</b> lists what the answer was made from; <b>＋</b> adds one to the list.
+        <b>＋ Add as note</b> puts the question and the answer in the list as a note; <b>Copy</b> copies them.</li>
+    <li><b>Earlier questions</b> (this device, the last 30) open again with a tap, without asking again; ✕ forgets one.</li></ol>
+    <ul><li>Check what it says: an AI can be wrong. Read the paragraphs themselves before you use a quote.</li>
+    <li>Only your question and the paragraphs found are sent to the AI, nothing of your notes or lists.</li>
+    <li><b>Ask in NotebookLM ↗</b> at the bottom opens the shared NotebookLM notebook (Google account) in a new tab.</li></ul>`],
   ["Outline, Word and PDF", `
     <p><b>Outline</b> (under the list) shows the whole list as you will go through it: your notes, the references and the full texts.
        Choose what goes in: <i>Bible and sermon texts</i>, <i>Their formatting</i> (bold, colours as made with <b>Aa</b>) and
@@ -3331,7 +3334,7 @@ const HELP = [
    become links to the paragraphs. Only the question and those paragraphs are sent; nothing of the notes. */
 const NOTEBOOK_URL = "https://notebook.google.com/notebook/c48021a1-6900-486f-8b4c-58461d5091f2";
 const askUrl = () => store.get("askUrl", "") || SYNC_URL.replace("//bp-sync.", "//bp-ask.");
-let askLast = null;  // {question, html, text, sources}: the last answer, shown again when Ask opens
+let askLast = null;  // {question, text, sources}: the answer shown in the Ask tab
 async function askPost(body) {
   const res = await fetch(`${askUrl()}/ask`, { method: "POST", headers: { "Content-Type": "application/json" },
                                              body: JSON.stringify({ code: store.get("askCode", ""), ...body }) });
@@ -3385,109 +3388,118 @@ function askHtml(answer, sources) {
     }))}</p>`).join("");
 }
 /** A paragraph from the answer, tapped: it opens on the left (a note that is open closes, saved). */
+/** A paragraph from an answer, tapped: it opens in the Sermons tab (the Ask tab keeps the answer: tap Ask to go back). */
 async function askOpen(a) {
-  closeDialog();
-  if (noteSession) closeNoteEditor();
   setMode("browse");
   setTab("sermons");
   await openSermon(a.dataset.code, +a.dataset.n, a.dataset.lang);
 }
-function showAsk() {
+/* The Ask tab (next to Bible and Sermons). Earlier questions are kept on this device (the last 30), without the
+   paragraphs' texts: the answer, its references and the titles. */
+const askHistory = () => store.get("askHistory", []);
+function askSave(a) {
+  const keep = { question: a.question, text: a.text, t: Date.now(),
+                 sources: a.sources.map(({ ref, code, n, lang, title }) => ({ ref, code, n, lang, title })) };
+  store.set("askHistory", [keep, ...askHistory().filter((x) => x.question !== a.question)].slice(0, 30));
+}
+const askNoteHtml = (a) => [`<div><b>${esc(a.question)}</b></div>`,
+  ...a.text.split(/\n{2,}/).map((p) => `<div>${esc(p).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>")}</div>`)].join("");
+function renderAsk() {
   const ready = !!store.get("askCode", "");
-  showDialog(`<h2>Ask</h2>
-    <div class="seg ask-tabs"><button data-t="here">Ask here <span class="beta">beta</span></button><button data-t="nb">NotebookLM</button></div>
-    <div class="ask-pane" data-p="here">
-    <div class="ask-code ${ready ? "hidden" : ""}">
-      <p class="hint">Asking here needs the access code of the Ask server (once on this device).</p>
-      <div class="row"><input type="password" id="ask-code" placeholder="Access code" autocomplete="off"><button id="ask-code-ok" class="primary">Save</button></div>
-    </div>
-    <div class="ask-form ${ready ? "" : "hidden"}">
-      <textarea id="ask-q" rows="2" placeholder="Ask a question about the sermons…"></textarea>
-      <div class="row"><span class="hint" id="ask-status"></span><button id="ask-go" class="primary">Ask</button></div>
-    </div>
-    <div id="ask-out" class="ask-out"></div>
-    <p class="note-box"><b>Check what it says.</b> An AI can be wrong or put things together that do not belong together.
-      Tap the references and read the paragraphs themselves before you use them.</p>
-    <p class="hint">Only your question and the paragraphs found are sent to the AI, nothing of your notes.
-      <a href="#" id="ask-recode">Access code…</a></p>
-    </div>
-    <div class="ask-pane" data-p="nb">
-      <p>A shared <b>NotebookLM</b> notebook (Google) answers questions from the sermons and texts put in it, with the places it took them from.
-        It opens in a new tab and needs a Google account. Nothing from Bible Present is sent to it.</p>
-      <p class="note-box"><b>Check what it says.</b> Tap its references in the notebook and read the quote itself before you use it.</p>
-      <div class="buttons"><a class="button primary" id="ask-open" href="${NOTEBOOK_URL}" target="_blank" rel="noopener">Open the notebook</a></div>
-    </div>
-    <div class="buttons"><button id="ask-close" class="ghost">Close</button></div>`, (d) => {
-    d.classList.add("ask-dialog");
-    const tab = (t) => {  // the two ways to ask; the last one used opens next time
-      store.set("askTab", t);
-      for (const x of d.querySelectorAll(".ask-tabs button")) x.classList.toggle("active", x.dataset.t === t);
-      for (const x of d.querySelectorAll(".ask-pane")) x.classList.toggle("hidden", x.dataset.p !== t);
-    };
-    for (const x of d.querySelectorAll(".ask-tabs button")) x.onclick = () => tab(x.dataset.t);
-    tab(store.get("askTab", "here") === "nb" ? "nb" : "here");
-    const q = d.querySelector("#ask-q"), out = d.querySelector("#ask-out"), status = d.querySelector("#ask-status");
-    const showAnswer = (a) => {
-      out.innerHTML = `<div class="ask-q">${esc(a.question)}</div><div class="ask-a">${a.html}</div>`;
-      const src = el("details", "ask-src");
-      src.append(el("summary", "", `${a.sources.length} paragraphs found`));
-      for (const s of a.sources) {
-        const row = el("div");
-        row.innerHTML = `<a class="ask-ref" data-code="${s.code}" data-n="${s.n}" data-lang="${s.lang}">${s.ref}</a> ${esc(s.title || "")} <span class="tag">${langTag(s.lang)}</span>`;
-        src.append(row);
-      }
-      const bar = el("div", "row ask-bar");
-      const copy = el("button", "ghost small", "Copy"), add = el("button", "ghost small", "Add to note");
-      copy.onclick = () => navigator.clipboard.writeText(`${a.question}\n\n${a.text}`).then(() => toast("Copied"), () => toast("Could not copy"));
-      add.onclick = () => {
-        const lines = [`<b>${esc(a.question)}</b>`, ...a.text.split(/\n{2,}/).map((p) => esc(p).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>"))];
-        if (insertInNote(lines)) { closeDialog(); toast("Added to the note"); } else toast("Open a note first (✎ on a passage, ＋ Note or All notes).");
-      };
-      bar.append(copy, add);
-      out.append(src, bar);
-      for (const x of out.querySelectorAll(".ask-ref")) x.onclick = (e) => { e.preventDefault(); askOpen(x); };
-    };
-    if (askLast) { showAnswer(askLast); q.value = askLast.question; }
-    d.querySelector("#ask-close").onclick = closeDialog;
-    d.querySelector("#ask-open").onclick = () => setTimeout(closeDialog, 300);
-    d.querySelector("#ask-recode").onclick = (e) => { e.preventDefault(); d.querySelector(".ask-code").classList.toggle("hidden"); };
-    d.querySelector("#ask-code-ok").onclick = () => {
-      const v = d.querySelector("#ask-code").value.trim();
-      if (!v) return;
-      store.set("askCode", v);
-      d.querySelector(".ask-code").classList.add("hidden");
-      d.querySelector(".ask-form").classList.remove("hidden");
-      q.focus();
-    };
-    q.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); d.querySelector("#ask-go").click(); } });
-    d.querySelector("#ask-go").onclick = async () => {
-      const question = q.value.trim(), go = d.querySelector("#ask-go");
-      if (!question) return;
-      if (!navigator.onLine) return toast("Asking needs internet.");
-      go.disabled = true;
-      out.innerHTML = "";
-      try {
-        const langs = SERMON_LANGS.slice(0, 3);  // the languages searched (this device's sermon languages)
-        status.textContent = "Choosing what to search for…";
-        const { terms, lang } = await askPost({ op: "terms", question, langs });
-        if (langs.includes(lang)) langs.sort((a, b) => (b === lang) - (a === lang));  // its paragraphs in the question's language first
-        status.textContent = `Searching the sermons: ${langs.flatMap((l) => terms[l] || []).join(", ")}…`;
-        const sources = await askSources(terms, langs);
-        if (!sources.length) throw new Error("Nothing was found in the sermons for this question. Try other words.");
-        status.textContent = `Writing the answer from ${sources.length} paragraphs…`;
-        const { answer, used } = await askPost({ op: "answer", question, sources: sources.map(({ ref, title, text }) => ({ ref, title, text })) });
-        const usedSources = sources.slice(0, used || sources.length);  // the server may use only the best ones
-        askLast = { question, text: answer, html: askHtml(answer, usedSources), sources: usedSources };
-        status.textContent = "";
-        if (d.isConnected) showAnswer(askLast);
-      } catch (e) {
-        status.textContent = "";
-        out.innerHTML = `<p class="ask-err">${esc(e.message || String(e))}</p>`;
-        if (!store.get("askCode", "")) { d.querySelector(".ask-code").classList.remove("hidden"); d.querySelector(".ask-form").classList.add("hidden"); }
-      } finally { go.disabled = false; }
-    };
-    if (ready && !askLast && store.get("askTab", "here") === "here") setTimeout(() => q.focus(), 50);
-  });
+  $("ask-code-box").classList.toggle("hidden", ready);
+  $("ask-form").classList.toggle("hidden", !ready);
+  const out = $("ask-out");
+  out.innerHTML = "";
+  const a = askLast;
+  if (a) {
+    const box = el("div", "ask-answer");
+    box.innerHTML = `<div class="ask-q">${esc(a.question)}</div><div class="ask-a">${askHtml(a.text, a.sources)}</div>`;
+    const bar = el("div", "ask-bar");
+    const copy = el("button", "ghost small", "Copy"), add = el("button", "ghost small", "＋ Add as note");
+    copy.onclick = () => navigator.clipboard.writeText(`${a.question}\n\n${a.text}`).then(() => toast("Copied"), () => toast("Could not copy"));
+    add.title = "The question and the answer as a note in the list (with its references)";
+    add.onclick = () => addItem({ kind: "note", text: askNoteHtml(a) });
+    bar.append(copy, add);
+    box.append(bar);
+    const src = el("div", "ask-src");
+    src.append(el("div", "col-title", `PARAGRAPHS USED · ${a.sources.length}`));
+    for (const s of a.sources) {
+      const row = el("div", "ask-src-row");
+      row.innerHTML = `<a class="ask-ref" data-code="${s.code}" data-n="${s.n}" data-lang="${s.lang}">${s.ref}</a>
+        <span class="name">${esc(s.title || "")}</span> <span class="tag">${langTag(s.lang)}</span>`;
+      const plus = el("button", "ghost small ask-add", "＋");
+      plus.title = "Add this paragraph to the list";
+      plus.onclick = () => addItem({ kind: "sermon", code: s.code, v1: s.n, v2: s.n, lang: s.lang });
+      row.append(plus);
+      src.append(row);
+    }
+    box.append(src);
+    out.append(box);
+  }
+  const hist = askHistory().filter((h) => !a || h.question !== a.question);
+  if (hist.length) {
+    const h = el("details", "ask-hist");
+    h.open = !a;
+    h.append(el("summary", "", `Earlier questions · ${hist.length}`));
+    for (const x of hist) {
+      const row = el("div", "ask-hist-row");
+      const q = el("a", "ask-hist-q", x.question);
+      q.onclick = () => { askLast = x; $("ask-q").value = x.question; renderAsk(); $("ask-out").scrollTop = 0; };
+      const del = el("button", "ghost small", "✕");
+      del.title = "Forget this question";
+      del.onclick = () => { store.set("askHistory", askHistory().filter((y) => y.question !== x.question)); renderAsk(); };
+      row.append(q, el("span", "when", new Date(x.t).toLocaleDateString()), del);
+      h.append(row);
+    }
+    out.append(h);
+  }
+  if (!a && !hist.length) {
+    out.append(el("p", "hint ask-empty", "Ask a question about the sermons, e.g. “What is the seventh seal?” or “Wat wordt er gezegd over het vrouwelijk nageslacht?”. " +
+      "The AI picks search words, the app searches the sermons at Message Hub, and the AI answers only from the paragraphs found, with references you can tap."));
+  }
+  for (const x of out.querySelectorAll(".ask-ref")) x.onclick = (e) => { e.preventDefault(); askOpen(x); };
+}
+async function askQuestion() {
+  const question = $("ask-q").value.trim(), go = $("ask-go"), status = $("ask-status");
+  if (!question || go.disabled) return;
+  if (!navigator.onLine) return toast("Asking needs internet.");
+  go.disabled = true;
+  try {
+    const langs = SERMON_LANGS.slice(0, 3);  // the languages searched (this device's sermon languages)
+    status.textContent = "Choosing what to search for…";
+    const { terms, lang } = await askPost({ op: "terms", question, langs });
+    if (langs.includes(lang)) langs.sort((x, y) => (y === lang) - (x === lang));  // its paragraphs in the question's language first
+    status.textContent = `Searching the sermons: ${langs.flatMap((l) => terms[l] || []).join(", ")}…`;
+    const sources = await askSources(terms, langs);
+    if (!sources.length) throw new Error("Nothing was found in the sermons for this question. Try other words.");
+    status.textContent = `Writing the answer from ${sources.length} paragraphs…`;
+    const { answer, used } = await askPost({ op: "answer", question, sources: sources.map(({ ref, title, text }) => ({ ref, title, text })) });
+    askLast = { question, text: answer, sources: sources.slice(0, used || sources.length) };  // the server may use only the best ones
+    askSave(askLast);
+    status.textContent = "";
+    renderAsk();
+    $("ask-out").scrollTop = 0;
+  } catch (e) {
+    status.textContent = "";
+    toast(e.message || String(e));
+    $("ask-out").prepend(el("p", "ask-err", e.message || String(e)));
+    if (!store.get("askCode", "")) renderAsk();
+  } finally { go.disabled = false; }
+}
+function initAsk() {
+  $("ask-go").onclick = askQuestion;
+  $("ask-q").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); askQuestion(); } });
+  $("ask-code-ok").onclick = () => {
+    const v = $("ask-code").value.trim();
+    if (!v) return;
+    store.set("askCode", v);
+    $("ask-code").value = "";
+    renderAsk();
+    $("ask-q").focus();
+  };
+  $("ask-recode").onclick = (e) => { e.preventDefault(); $("ask-code-box").classList.toggle("hidden"); };
+  $("ask-nb").href = NOTEBOOK_URL;
+  renderAsk();
 }
 function showHelp() {
   showDialog(`<h2>Help</h2><div class="help" id="help"></div>
@@ -5655,6 +5667,8 @@ function setTab(tab) {
   for (const b of document.querySelectorAll(".tabs button")) b.classList.toggle("active", b.dataset.tab === tab);
   $("bible-pane").classList.toggle("hidden", tab !== "bible");
   $("sermons-pane").classList.toggle("hidden", tab !== "sermons");
+  $("ask-pane").classList.toggle("hidden", tab !== "ask");
+  document.body.classList.toggle("tab-ask", tab === "ask");  // the bar of a selected passage: not over Ask
   paintSelection();
 }
 function setMode(mode) {
@@ -5866,7 +5880,7 @@ async function init() {
     store.set("notesLang", $("note-lang").value);
     reopenAllNotes();
   };
-  $("ask-btn").onclick = showAsk;
+  initAsk();
   $("note-fold").onclick = () => {  // all passages' whole texts open, or all shut again
     const all = [...$("note-body").querySelectorAll("details.passage-full")];
     const open = !all.every((d) => d.open);
