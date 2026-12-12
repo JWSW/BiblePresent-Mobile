@@ -3512,14 +3512,37 @@ const askNoteHtml = (x) => [`<div><b>${esc(x.question)}</b></div>`,
 const ASK_STARTERS = ["What is the seventh seal?", "What does it mean to be born again?",
                       "Wat wordt er gezegd over het teken?", "Qu'est-ce que le baptême du Saint-Esprit ?"];
 
-/* The popup of a citation: the paragraph (as found), Open and ＋ list. */
-function askPopClose() { const p = document.querySelector(".ask-pop"); if (p) p.remove(); }
-function askCite(btn, s, i) {
+/* The popup of a citation: the paragraph (as found), Open and ＋ list. A tap (or click) shows it, a second one closes it;
+   with a mouse it also shows while the pointer rests on the reference (a click then keeps it open). */
+const askMouse = matchMedia("(hover: hover) and (pointer: fine)");
+let askHoverTimer = 0;
+function askPopClose() { clearTimeout(askHoverTimer); const p = document.querySelector(".ask-pop"); if (p) p.remove(); }
+function askHoverEnd() {
+  clearTimeout(askHoverTimer);
+  askHoverTimer = setTimeout(() => { const p = document.querySelector(".ask-pop"); if (p && !p.dataset.pinned && !p.matches(":hover")) p.remove(); }, 300);
+}
+function askHover(btn, s, i) {
+  btn.addEventListener("mouseenter", () => {
+    if (!askMouse.matches) return;
+    clearTimeout(askHoverTimer);
+    askHoverTimer = setTimeout(() => askCite(btn, s, i, true), 250);
+  });
+  btn.addEventListener("mouseleave", () => { if (askMouse.matches) askHoverEnd(); });
+}
+function askCite(btn, s, i, hover = false) {
   const had = document.querySelector(`.ask-pop[data-for="${s.code}/${s.n}"]`);
+  if (had) {
+    if (hover) return;
+    if (!had.dataset.pinned && askMouse.matches) { had.dataset.pinned = "1"; return; }  // shown by the mouse: a click keeps it
+    askPopClose();  // a second tap closes it
+    return;
+  }
   askPopClose();
-  if (had) return;  // a second tap closes it
   const pop = el("div", "ask-pop");
   pop.dataset.for = `${s.code}/${s.n}`;
+  if (!hover) pop.dataset.pinned = "1";
+  pop.addEventListener("mouseenter", () => clearTimeout(askHoverTimer));
+  pop.addEventListener("mouseleave", askHoverEnd);
   pop.innerHTML = `<div class="ask-pop-head"><b>${esc(s.title || s.code)} ¶${s.n}</b>
     <span class="name">${s.code}</span><span class="tag">${langTag(s.lang)}</span></div>
     <div class="ask-pop-text">${esc(s.text || "")}${(s.text || "").length >= 500 ? "…" : ""}</div>`;
@@ -3543,7 +3566,10 @@ function askTurnEl(x, last) {
   const card = el("div", "ask-card");
   const a = el("div", "ask-a");
   a.innerHTML = askHtml(x.text, x.sources);
-  for (const b of a.querySelectorAll(".cite")) b.onclick = () => askCite(b, x.sources[+b.dataset.i], +b.dataset.i);
+  for (const b of a.querySelectorAll(".cite")) {
+    b.onclick = () => askCite(b, x.sources[+b.dataset.i], +b.dataset.i);
+    askHover(b, x.sources[+b.dataset.i], +b.dataset.i);
+  }
   const bar = el("div", "ask-bar");
   const copy = el("button", "ghost small", "Copy"), add = el("button", "ghost small", "＋ Add as note");
   copy.onclick = () => navigator.clipboard.writeText(`${x.question}\n\n${x.text}`).then(() => toast("Copied"), () => toast("Could not copy"));
@@ -3557,6 +3583,7 @@ function askTurnEl(x, last) {
     row.innerHTML = `<a class="ask-ref name">${esc(s.title || s.code)} ¶${s.n}</a>
       <span class="code">${s.code}</span><span class="tag">${langTag(s.lang)}</span>`;
     row.querySelector(".ask-ref").onclick = () => askOpen(s);
+    askHover(row.querySelector(".ask-ref"), s, i);
     const plus = el("button", "ghost small ask-add", "＋");
     plus.title = "Add this paragraph to the list";
     plus.onclick = () => addItem({ kind: "sermon", code: s.code, v1: s.n, v2: s.n, lang: s.lang });
