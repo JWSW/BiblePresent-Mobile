@@ -3256,7 +3256,7 @@ const HELP = [
        (Open Scriptures), the lexicons from Tyndale House / STEPBible.org.</p>
     <img class="help-anim" data-src="help/strongs.webp" alt="The Greek word behind “loved” in John 3:16, with a meaning added to the note">`],
   ["Ask (AI)", `
-    <p><b>Ask</b> at the top has two ways to ask questions about the sermons:</p>
+    <p><b>Ask</b> at the top has two ways to ask questions about the sermons, as two tabs (it opens at the one you used last):</p>
     <ul><li><b>Here (beta):</b> type a question and tap <b>Ask</b>. The AI picks search words, the app searches the sermons at Message Hub
         (in this device's sermon languages), and the AI answers only from the paragraphs found, naming them, like <b>47-0412 ¶14</b>.
         Tap such a reference to open the paragraph on the left. A reference crossed out was not among the paragraphs found: do not trust it.
@@ -3394,7 +3394,9 @@ async function askOpen(a) {
 }
 function showAsk() {
   const ready = !!store.get("askCode", "");
-  showDialog(`<h2>Ask <span class="beta">beta</span></h2>
+  showDialog(`<h2>Ask</h2>
+    <div class="seg ask-tabs"><button data-t="here">Ask here <span class="beta">beta</span></button><button data-t="nb">NotebookLM</button></div>
+    <div class="ask-pane" data-p="here">
     <div class="ask-code ${ready ? "hidden" : ""}">
       <p class="hint">Asking here needs the access code of the Ask server (once on this device).</p>
       <div class="row"><input type="password" id="ask-code" placeholder="Access code" autocomplete="off"><button id="ask-code-ok" class="primary">Save</button></div>
@@ -3408,10 +3410,22 @@ function showAsk() {
       Tap the references and read the paragraphs themselves before you use them.</p>
     <p class="hint">Only your question and the paragraphs found are sent to the AI, nothing of your notes.
       <a href="#" id="ask-recode">Access code…</a></p>
-    <div class="ask-nb"><span>Or in the shared <b>NotebookLM</b> notebook (Google account; opens in a new tab):</span>
-      <a class="button" id="ask-open" href="${NOTEBOOK_URL}" target="_blank" rel="noopener">Open the notebook</a></div>
+    </div>
+    <div class="ask-pane" data-p="nb">
+      <p>A shared <b>NotebookLM</b> notebook (Google) answers questions from the sermons and texts put in it, with the places it took them from.
+        It opens in a new tab and needs a Google account. Nothing from Bible Present is sent to it.</p>
+      <p class="note-box"><b>Check what it says.</b> Tap its references in the notebook and read the quote itself before you use it.</p>
+      <div class="buttons"><a class="button primary" id="ask-open" href="${NOTEBOOK_URL}" target="_blank" rel="noopener">Open the notebook</a></div>
+    </div>
     <div class="buttons"><button id="ask-close" class="ghost">Close</button></div>`, (d) => {
     d.classList.add("ask-dialog");
+    const tab = (t) => {  // the two ways to ask; the last one used opens next time
+      store.set("askTab", t);
+      for (const x of d.querySelectorAll(".ask-tabs button")) x.classList.toggle("active", x.dataset.t === t);
+      for (const x of d.querySelectorAll(".ask-pane")) x.classList.toggle("hidden", x.dataset.p !== t);
+    };
+    for (const x of d.querySelectorAll(".ask-tabs button")) x.onclick = () => tab(x.dataset.t);
+    tab(store.get("askTab", "here") === "nb" ? "nb" : "here");
     const q = d.querySelector("#ask-q"), out = d.querySelector("#ask-out"), status = d.querySelector("#ask-status");
     const showAnswer = (a) => {
       out.innerHTML = `<div class="ask-q">${esc(a.question)}</div><div class="ask-a">${a.html}</div>`;
@@ -3461,8 +3475,9 @@ function showAsk() {
         const sources = await askSources(terms, langs);
         if (!sources.length) throw new Error("Nothing was found in the sermons for this question. Try other words.");
         status.textContent = `Writing the answer from ${sources.length} paragraphs…`;
-        const { answer } = await askPost({ op: "answer", question, sources: sources.map(({ ref, title, text }) => ({ ref, title, text })) });
-        askLast = { question, text: answer, html: askHtml(answer, sources), sources };
+        const { answer, used } = await askPost({ op: "answer", question, sources: sources.map(({ ref, title, text }) => ({ ref, title, text })) });
+        const usedSources = sources.slice(0, used || sources.length);  // the server may use only the best ones
+        askLast = { question, text: answer, html: askHtml(answer, usedSources), sources: usedSources };
         status.textContent = "";
         if (d.isConnected) showAnswer(askLast);
       } catch (e) {
@@ -3471,7 +3486,7 @@ function showAsk() {
         if (!store.get("askCode", "")) { d.querySelector(".ask-code").classList.remove("hidden"); d.querySelector(".ask-form").classList.add("hidden"); }
       } finally { go.disabled = false; }
     };
-    if (ready && !askLast) setTimeout(() => q.focus(), 50);
+    if (ready && !askLast && store.get("askTab", "here") === "here") setTimeout(() => q.focus(), 50);
   });
 }
 function showHelp() {
