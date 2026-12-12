@@ -1130,14 +1130,65 @@ const passages = (items) => items.filter((it) => !isNote(it));
    own, it.tid): then it goes to the laptop as a text slide. Tapping the number in the list switches either. */
 const onScreen = (it) => (isNote(it) ? !!it.screen && !!noteText(it.text) : !it.study);
 const screenItems = (items) => items.filter(onScreen);
-/** A note as text for the screen: its lines, without the formatting (bullets as •). */
-function noteToScreen(html) {
-  const s = String(html || "").replace(/<li[^>]*>/gi, "\n• ").replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(div|p|h[1-6]|li|ul|ol|blockquote)>/gi, "\n").replace(/<[^>]+>/g, "");
-  const t = document.createElement("textarea");
-  t.innerHTML = s;
-  return t.value.replace(/\u00a0/g, " ").split("\n").map((l) => l.trim()).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+/** A note for the screen: its lines (bullets as •) and, like a verse formatted with Aa, its bold, italic, underline,
+    text colours and marker (headings show as normal text). {text, fmt}: fmt = {src: "text", units: {"1": html}} or null. */
+const NOTE_SCREEN_COLORS = { red: "red", orange: "orange", green: "green", blue: "blue", purple: "purple" };
+function noteScreen(html) {
+  const t = document.createElement("template");
+  t.innerHTML = String(html || "");
+  const raw = [];
+  const add = (text, f) => raw.push([text, !!f.b, !!f.i, !!f.u, f.c || null, f.m || null]);
+  const walk = (node, f) => {
+    for (const c of node.childNodes) {
+      if (c.nodeType === 3) { add(c.data.replace(/\u00a0/g, " ").replace(/\s*\n\s*/g, " "), f); continue; }
+      if (c.nodeType !== 1) continue;
+      const tag = c.tagName;
+      if (tag === "BR") { add("\n", {}); continue; }
+      const g = { ...f }, cls = String(c.className || "");
+      if (/^(B|STRONG)$/.test(tag)) g.b = true;
+      if (/^(I|EM)$/.test(tag)) g.i = true;
+      if (tag === "U") g.u = true;
+      const col = (cls.match(/\bc-(\w+)/) || [])[1];
+      if (col) g.c = NOTE_SCREEN_COLORS[col] || null;
+      const mk = (cls.match(/\bm-(\w+)/) || [])[1];
+      if (tag === "MARK" || (mk && MARKERS[mk])) g.m = mk && MARKERS[mk] ? mk : "yellow";
+      const block = /^(DIV|P|H1|H2|H3|H4|LI|UL|OL|BLOCKQUOTE)$/.test(tag);
+      if (block) add("\r", {});  // a block starts and ends on a line of its own (an empty line only where written)
+      if (tag === "LI") add("• ", {});
+      walk(c, g);
+      if (block) add("\r", {});
+    }
+  };
+  walk(t.content, {});
+  // lines without spaces at their ends, at most one empty line between, none at the start or end
+  const segs = [];
+  let nl = 0, started = false;
+  const put = (ch, s) => {
+    const last = segs[segs.length - 1];
+    if (last && last.slice(1).every((v, k) => v === s[k + 1])) last[0] += ch; else segs.push([ch, ...s.slice(1)]);
+  };
+  const trimEnd = () => {
+    while (segs.length) {
+      const last = segs[segs.length - 1], cut = last[0].replace(/[ \t]+$/, "");
+      if (cut) { last[0] = cut; return; }
+      segs.pop();
+    }
+  };
+  for (const s of raw) {
+    for (const ch of s[0]) {
+      if (ch === "\n") { nl++; trimEnd(); continue; }
+      if (ch === "\r") { if (started && !nl) { nl = 1; trimEnd(); } continue; }
+      if (/[ \t]/.test(ch) && (!started || nl)) continue;
+      if (started && nl) put("\n".repeat(Math.min(nl, 2)), ["", false, false, false, null, null]);
+      nl = 0; started = true;
+      put(ch, s);
+    }
+  }
+  trimEnd();
+  const text = fmtPlain(segs);
+  return { text, fmt: text && fmtFormatted(segs) ? { src: "text", units: { 1: fmtHtml(segs, false) } } : null };
 }
+const noteToScreen = (html) => noteScreen(html).text;
 const textToNoteHtml = (text) => String(text || "").split("\n").map((l) => `<div>${esc(l) || "<br>"}</div>`).join("");
 const newTid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 const withNote = (it, note) => (note ? { ...it, note } : it);
@@ -1274,10 +1325,10 @@ function renderList() {
     if (isNote(it)) {
       body.append(el("div", "note-text", noteText(it.text) || "Empty note"));
       if (onScreen(it)) body.append(el("div", "screen-tag", "On the screen, as text"));
-      body.onclick = () => editListNote(it);
+      body.onclick = () => inAllNotes(it) || editListNote(it);
     } else {
       body.append(el("div", "label", itemLabel(it)), el("div", "snip", itemSnippet(it)));
-      if (it.note) body.append(noteLine(it.note, () => editListNote(it)));
+      if (it.note) body.append(noteLine(it.note, () => inAllNotes(it) || editListNote(it)));
       body.onclick = () => showItem(it);
       buttons.push(formatButton(it, () => openFormat({ item: it, save: (fmt) => { setFmt(it, fmt); saveLists(); renderList(); } })));
       const edit = el("button", "del note-btn", "✎");
@@ -1303,7 +1354,7 @@ function renderList() {
         if (noteSession && noteSession.all) openAllNotes();
       });
     };
-    const numEl = el("span", "num", isNote(it) ? (onScreen(it) ? ++num : "▢") : it.study ? "—" : ++num);
+    const numEl = el("span", "num", isNote(it) ? (onScreen(it) ? ++num : "—") : it.study ? "—" : ++num);
     if (isNote(it)) {
       numEl.classList.add("num-toggle", "note-toggle");
       numEl.title = onScreen(it) ? "Shown on the screen as text. Tap to keep it as a note only"
@@ -1313,7 +1364,7 @@ function renderList() {
         if (!it.screen && !noteText(it.text)) return toast("Write the note first: then it can be shown on the screen.");
         if (it.screen) delete it.screen; else { it.screen = true; it.tid = it.tid || newTid(); }
         saveLists(); renderList();
-        toast(it.screen ? "This note is shown on the screen as text (tap its number to change)" : "This note is a note only again: not on the screen");
+        toast(it.screen ? "This note is shown on the screen as text (tap its number to change)" : "This note is a note only again: not on the screen (tap — to change)");
       };
     } else {
       numEl.classList.add("num-toggle");
@@ -1336,7 +1387,7 @@ function renderList() {
 // ---------------------------------------------------------------- formatting the text on the screen
 /* Bold, italic, underline and colours for the text of one list item, as it will be shown on the
    laptop's screen (screen_format.py there). it.fmt = {src: Bible id or sermon language,
-   units: {"3:16" or "14": html}}; the html only has <b> <i> <u> <span class="s-yellow"> <br>.
+   units: {"3:16" or "14": html}}; the html only has <b> <i> <u> <span class="s-yellow"> <mark class="m-yellow"> <br>.
    Only the formatting changes, never the words, so the laptop shows it only on that same text. */
 const SCREEN_COLORS = { yellow: "#FFD60A", orange: "#FF9F0A", red: "#FF453A", green: "#30D158", blue: "#64D2FF", purple: "#BF5AF2" };
 // the same colours, darker, for the editor in light mode (bright yellow cannot be read on white)
@@ -1349,7 +1400,7 @@ function formatButton(it, onClick) {
   b.onclick = onClick;
   return b;
 }
-/** Segments [text, bold, italic, underline, colour] of html: the stored form, or what the editor made. */
+/** Segments [text, bold, italic, underline, colour, marker] of html: the stored form, or what the editor made. */
 function fmtSegments(html) {
   const t = document.createElement("template");
   t.innerHTML = html;
@@ -1357,8 +1408,8 @@ function fmtSegments(html) {
   const add = (text, f) => {
     if (!text) return;
     const last = segs[segs.length - 1];
-    if (last && last[1] === !!f.b && last[2] === !!f.i && last[3] === !!f.u && last[4] === (f.c || null)) last[0] += text;
-    else segs.push([text, !!f.b, !!f.i, !!f.u, f.c || null]);
+    if (last && last[1] === !!f.b && last[2] === !!f.i && last[3] === !!f.u && last[4] === (f.c || null) && last[5] === (f.m || null)) last[0] += text;
+    else segs.push([text, !!f.b, !!f.i, !!f.u, f.c || null, f.m || null]);
   };
   const walk = (n, f, top) => {
     n.childNodes.forEach((c, idx) => {
@@ -1373,6 +1424,10 @@ function fmtSegments(html) {
       if (cls && SCREEN_COLORS[cls]) g.c = cls;
       const col = c.style && c.style.color ? screenColorName(c.style.color) : undefined;
       if (col !== undefined) g.c = col;
+      const mk = (c.className || "").match && (c.className.match(/\bm-(\w+)/) || [])[1];
+      if (mk && MARKERS[mk]) g.m = mk;
+      else if (c.tagName === "MARK") g.m = "yellow";
+      if (c.style && c.style.backgroundColor) g.m = markerName(c.style.backgroundColor);  // made in the editor (null: none)
       if (top && idx > 0 && /^(DIV|P)$/.test(c.tagName)) add("\n", f);  // a new line made by the editor
       walk(c, g, false);
     });
@@ -1388,17 +1443,18 @@ function screenColorName(css) {
   return Object.keys(SCREEN_COLORS).find((k) => SCREEN_COLORS[k] === hex || SCREEN_COLORS_LIGHT[k] === hex) || null;
 }
 function fmtHtml(segs, forEditor) {
-  return segs.map(([text, b, i, u, c]) => {
+  return segs.map(([text, b, i, u, c, m]) => {
     let t = esc(text).replace(/\n/g, "<br>");
     if (u) t = `<u>${t}</u>`;
     if (i) t = `<i>${t}</i>`;
     if (b) t = `<b>${t}</b>`;
     if (c) t = forEditor ? `<span style="color:${editorColor(c)}">${t}</span>` : `<span class="s-${c}">${t}</span>`;
+    if (m) t = forEditor ? `<span style="background-color:${markerCss(m)}">${t}</span>` : `<mark class="m-${m}">${t}</mark>`;
     return t;
   }).join("");
 }
 const fmtPlain = (segs) => segs.map((s) => s[0]).join("");
-const fmtFormatted = (segs) => segs.some((s) => s[1] || s[2] || s[3] || s[4]);
+const fmtFormatted = (segs) => segs.some((s) => s[1] || s[2] || s[3] || s[4] || s[5]);
 const normWs = (t) => String(t).split(/\s+/).filter(Boolean).join(" ");
 /** {src, title, hint, units: [[key, label, text]]} of an item: what is formatted (this device's Bible / the sermon language). */
 function fmtSource(it) {
@@ -1514,10 +1570,10 @@ function clearSelected(sel) {
   const from = offset(r.startContainer, r.startOffset), to = offset(r.endContainer, r.endOffset);
   const segs = fmtSegments(ed.innerHTML), out = [];
   let pos = 0;
-  for (const [text, b, i, u, c] of segs) {  // the selected stretch of each segment becomes plain
+  for (const [text, b, i, u, c, m] of segs) {  // the selected stretch of each segment becomes plain
     const a = pos, z = pos + text.length;
     const cut = [[a, Math.max(a, Math.min(z, from)), true], [Math.max(a, from), Math.min(z, to), false], [Math.max(a, Math.min(z, to)), z, true]];
-    for (const [s, e, keep] of cut) if (e > s) out.push([text.slice(s - a, e - a), keep && b, keep && i, keep && u, keep ? c : null]);
+    for (const [s, e, keep] of cut) if (e > s) out.push([text.slice(s - a, e - a), keep && b, keep && i, keep && u, keep ? c : null, keep ? m : null]);
     pos = z;
   }
   ed.innerHTML = fmtHtml(out, true);
@@ -1555,12 +1611,17 @@ function initFormatPane() {
   for (const b of $("fmt-tools").querySelectorAll("button")) {
     b.addEventListener("pointerdown", (e) => e.preventDefault());  // keep the selection
     b.onclick = () => {
-      if (b.dataset.cmd === "colors") { $("fmt-colors").classList.toggle("hidden"); return; }
+      if (b.dataset.cmd === "colors") { $("fmt-colors").classList.toggle("hidden"); $("fmt-markers").classList.add("hidden"); return; }
+      if (b.dataset.cmd === "markers") { $("fmt-markers").classList.toggle("hidden"); $("fmt-colors").classList.add("hidden"); return; }
       const sel = getSelection();
       if (!sel.rangeCount || sel.isCollapsed || !body.contains(sel.anchorNode)) return toast("First tap a word (or select words).");
       if (b.dataset.cmd === "clear") clearSelected(sel);
       else if (b.dataset.cmd) document.execCommand(b.dataset.cmd);
-      else {
+      else if ("mark" in b.dataset) {  // the marker: a background behind the words (none: taken off)
+        document.execCommand("styleWithCSS", false, true);
+        document.execCommand("hiliteColor", false, b.dataset.mark ? markerCss(b.dataset.mark) : "transparent");
+        document.execCommand("styleWithCSS", false, false);
+      } else {
         document.execCommand("styleWithCSS", false, true);
         // the normal colour: any colour that is not a screen colour counts as "no colour" when saved
         document.execCommand("foreColor", false, b.dataset.color ? editorColor(b.dataset.color) : getComputedStyle(body).color);
@@ -1755,7 +1816,7 @@ function openNoteEditor(s) {
         }
         body.append(h);
       }
-      if (ed && !n.heading) ed.classList.add("free");  // a note of its own, not under a passage
+      if (ed && !n.heading) { ed.classList.add("free"); ed._key = n.itemId || n.target; }  // a note of its own, not under a passage
       if (ed) body.append(ed);
     }
   } else body.append(makeEditor(s));
@@ -1770,10 +1831,12 @@ function openNoteEditor(s) {
   paintNotesButtons();
   renderList();       // marks the note that is open
 }
-/** All notes: scroll to a passage's heading (key: the list item, or the laptop's item id). */
+/** All notes is open: go to this item there (true), instead of opening its note on its own. */
+const inAllNotes = (key) => !!(noteSession && noteSession.all && scrollNotesTo(key));
+/** All notes: scroll to a passage's heading or a note of its own (key: the list item, or the laptop's item id). */
 let notesScrolled = null;  // {key, at}: the last passage scrolled to (asked again right after: not scrolled twice)
 function scrollNotesTo(key, smooth = true) {
-  const h = [...$("note-body").querySelectorAll(".all-ref")].find((x) => x._key === key || (x._key && key && x._key === key.id));
+  const h = [...$("note-body").querySelectorAll(".all-ref, .note-editor.free")].find((x) => x._key === key || (x._key && key && x._key === key.id));
   if (!h) return false;
   if (smooth && notesScrolled && notesScrolled.key === h._key && Date.now() - notesScrolled.at < 1500) return true;
   notesScrolled = { key: h._key, at: Date.now() };
@@ -2961,18 +3024,19 @@ const HELP = [
     <li><b>Study only</b>: tap a passage's <b>number</b> to keep it in the list and your notes, but not on the laptop's screen (it shows —).
         It does not go to the laptop's service list (nor in the file or text for the laptop), and comes back with your list. Tap — to show it on the screen again.</li>
     <li><b>A note on the screen</b>: a note between the passages (＋ Note) can be shown on the laptop's screen as text, e.g. a welcome or the
-        songs. Tap the <b>▢</b> in front of it: it gets a number and goes to the laptop like a passage (“Text · …”). A long note is shown in parts, like a long paragraph.
+        songs. A note shows <b>—</b> in front of it, like a study-only passage; tap it and the note gets a number and goes to the laptop like a passage (“Text · …”).
+        Its bold, italic, underline, text colours and marker go along (headings show as normal text). A long note is shown in parts, like a long paragraph.
         Tap the number to make it only a note again.</li>
     <li><b>The dividers</b> between the parts (e.g. between the sermons and their paragraphs, and before the list) can be dragged
         to make a part wider. Double-tap a divider to put it back. On a phone the divider between sermons and paragraphs moves up and down.</li></ul>
     <img class="help-anim" data-src="help/add-passage.webp" alt="Selecting John 3:16 to 18 and adding it to the list">
     <img class="help-anim" data-src="help/reorder.webp" alt="Dragging Psalm 23:4 higher up in the list">`],
   ["Formatting the text on the screen", `
-    <p>Make words of a verse or sermon quote <b>bold</b>, <i>italic</i>, <u>underlined</u> or coloured on the laptop's screen,
+    <p>Make words of a verse or sermon quote <b>bold</b>, <i>italic</i>, <u>underlined</u>, coloured or <mark class="m-yellow">marked</mark> on the laptop's screen,
        only for that item in the list.</p>
     <ul><li>Tap <b>Aa</b> on the item. Its text opens on the left, each verse (or paragraph) in its own box.</li>
-    <li><b>Tap a word</b> to select it; drag the blue handles to select more. Then tap <b>B</b>, <b>I</b>, <b>U</b> or <b>Colour</b>
-        (tap B, I or U again to undo it). <b>Clear selected</b> removes the formatting of the selected words,
+    <li><b>Tap a word</b> to select it; drag the blue handles to select more. Then tap <b>B</b>, <b>I</b>, <b>U</b>, <b>Colour</b> or
+        <b>Marker</b> (a coloured band behind the words, like a highlighter; ✕ there takes it off). Tap B, I or U again to undo it. <b>Clear selected</b> removes the formatting of the selected words,
         <b>Clear</b> under a verse number that of the whole verse (or paragraph), and <b>Clear all</b> that of the whole item.</li>
     <li>Only the formatting can be changed, not the words.</li>
     <li>It goes along to the laptop with the list. The laptop shows it when that item is presented from the service list,
@@ -2995,7 +3059,8 @@ const HELP = [
         <b>Word</b> and <b>PDF</b> at the top make a document of it (the references and your notes; for the full texts too, use Outline).
         Tap <b>Hide all notes</b> (the same button) to see the Bible or sermon again.</li>
     <li>In All notes, tap a passage's <b>reference</b> (dotted underline): All notes closes and that passage opens on the left,
-        selected (a sermon at its paragraph). <b>All notes</b> opens again at that passage. Tapping an item in the list goes to it in All notes.</li>
+        selected (a sermon at its paragraph). <b>All notes</b> opens again at that passage. While All notes is open, tapping an item in the list
+        (a passage, a note, or the note under a passage) goes to it in All notes, with a short glow.</li>
     <li><b>A− / A+</b> at the top make the text of the notes smaller or larger (this device).</li>
     <li>The toolbar: Title, Heading, Subheading and Body; <b>B</b> <i>I</i> <u>U</u> <s>S</s>; the marker (tap <b>A</b>, then a colour; ✕ removes it);
         <b>Aa</b> for the colour of the text and the font (Serif, Rounded, Typewriter, Handwriting); bullets, numbers and a checklist (tap the circle to tick it off).
@@ -3056,8 +3121,9 @@ const HELP = [
         With All notes open, tapping an item to present it (or Next into the next item) goes to that passage in All notes,
         and so does tapping a study-only item.</li>
     <li>During presenting you can still change what goes on the screen: tap an item's <b>number</b> to take it off the laptop's list
-        (it stays in your notes as study only, —); tap <b>—</b> to put it back in its place, or <b>▢</b> to show a note as text.
-        <b>✎</b> at a note on the screen changes its text; the laptop shows the change straight away.</li>
+        (it stays in your notes as study only, —); tap <b>—</b> to put it back in its place, or to show a note as text.
+        <b>✎</b> at a note on the screen changes its text; the laptop shows the change straight away.
+        Every row can be dragged by <b>⠿</b>, the notes and study-only passages too.</li>
     <li><b>Back to note mode</b> brings the list back, with the changes and your notes.</li>
     <li>Without Wi-Fi: <b>Send as file</b> (AirDrop, mail) and open it on the laptop with Service list ⋯ → Open list, or <b>Share as text</b> and Paste list.</li></ul>`],
   ["Keeping your notes safe", `
@@ -4545,7 +4611,7 @@ const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const b64enc = (obj) => btoa(unescape(encodeURIComponent(JSON.stringify(obj)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const b64dec = (s) => JSON.parse(decodeURIComponent(escape(atob(s.replace(/-/g, "+").replace(/_/g, "/")))));
 const withFmt = (d, fmt) => (fmt ? { ...d, fmt } : d);  // the formatting for the screen travels along
-const toService = (it) => (isNote(it) ? { kind: "text", text: noteToScreen(it.text), tid: it.tid }
+const toService = (it) => (isNote(it) ? withFmt({ kind: "text", text: noteToScreen(it.text), tid: it.tid }, noteScreen(it.text).fmt)
   : withFmt(it.kind === "sermon" ? { kind: "sermon", code: it.code, v1: it.v1, v2: it.v2 }
                                  : { kind: "bible", b: it.b, c: it.c, v1: it.v1, v2: it.v2 }, it.fmt));
 const fromService = (d) => (d.kind === "text" ? { kind: "note", text: textToNoteHtml(d.text), screen: true, tid: d.tid || newTid() }
@@ -4935,12 +5001,12 @@ function renderRemote() {
       li.classList.toggle("editing", !!noteSession && noteSession.target === w.note);
       const body = el("div", "body");
       body.append(el("div", "label", itemLabel(w.note)), el("div", "snip", "Study only: not on the screen"));
-      if (w.note.note) body.append(noteLine(w.note.note, () => editConsoleNote(w)));
+      if (w.note.note) body.append(noteLine(w.note.note, () => inAllNotes(w.note) || editConsoleNote(w)));
       body.onclick = () => showItem(w.note);  // on the left (or there in All notes)
       const n = el("span", "num num-toggle", "—");
       n.title = "Study only: not on the laptop's screen. Tap to add it to the laptop's list here";
       n.onclick = (e) => { e.stopPropagation(); consoleOnScreen(w); };
-      li.append(el("span", "grip ghost-grip", "⠿"), n, body);
+      li.append(consoleGrip(li, ul), n, body);
       ul.appendChild(li);
       continue;
     }
@@ -4949,15 +5015,15 @@ function renderRemote() {
       li.classList.toggle("editing", !!noteSession && noteSession.target === w.note);
       const body = el("div", "body");
       body.append(el("div", "note-text", w.orphan ? `${w.orphan}: ${noteText(w.note.note)}` : noteText(w.note.text) || "Empty note"));
-      body.onclick = () => editConsoleNote(w);
+      body.onclick = () => inAllNotes(w.note) || editConsoleNote(w);
       const n = el("span", "num", "");
       if (!w.orphan) {
-        n.textContent = "▢";
+        n.textContent = "—";
         n.classList.add("num-toggle", "note-toggle");
         n.title = "Tap to show this note on the laptop's screen, as text";
         n.onclick = (e) => { e.stopPropagation(); consoleOnScreen(w); };
       }
-      li.append(el("span", "grip ghost-grip", "⠿"), n, body);
+      li.append(consoleGrip(li, ul), n, body);
       ul.appendChild(li);
       continue;
     }
@@ -4968,17 +5034,10 @@ function renderRemote() {
     li.classList.toggle("editing", !!noteSession && !!w.planned && noteSession.target === w.planned);
     li.classList.toggle("live", !!(r.live.on_air && r.live.item === it.id));
     li.classList.toggle("done", !!it.done);
-    const grip = el("span", "grip", "⠿");
-    grip.addEventListener("pointerdown", (e) => startDrag(e, li, grip, (from, to) => {
-      const rows = [...ul.children];  // notes are rows too: take the new order of the passages
-      rows.splice(to, 0, rows.splice(from, 1)[0]);
-      const order = rows.filter((x) => x.dataset.id).map((x) => x.dataset.id);
-      r.service.sort((a, b) => order.indexOf(String(a.id)) - order.indexOf(String(b.id)));  // show it at once, then tell the laptop
-      cmd("reorder", { ids: r.service.map((x) => x.id) });
-    }));
+    const grip = consoleGrip(li, ul);
     const body = el("div", "body");
     body.append(el("div", "label", it.label), el("div", "snip", it.snippet || ""));
-    if (w.planned && w.planned.note) body.append(noteLine(w.planned.note, () => editConsoleNote(w)));
+    if (w.planned && w.planned.note) body.append(noteLine(w.planned.note, () => inAllNotes(it.id) || editConsoleNote(w)));
     body.title = "Tap to put this on the screen";
     body.onclick = () => {
       followNext(it.id);
@@ -5032,6 +5091,30 @@ function renderRemote() {
   }
 }
 
+/** The grip of a row in the console: every row can be dragged, also the notes and study-only passages
+    (they move in your notes; the laptop's list gets the new order of its items). */
+function consoleGrip(li, ul) {
+  const grip = el("span", "grip", "⠿");
+  grip.title = "Drag to change the order";
+  grip.addEventListener("pointerdown", (e) => startDrag(e, li, grip, (from, to) => consoleMove(from, to)));
+  return grip;
+}
+function consoleMove(from, to) {
+  const r = conn.remote;
+  if (!r || from === to) return;
+  if (!conn.retList) conn.retList = { id: newList().id, name: "", plan: [] };
+  const woven = weave(r.service, consolePlan()), items = wovenItems(r.service, consolePlan());
+  if (from >= woven.length || to >= woven.length) return;
+  woven.splice(to, 0, woven.splice(from, 1)[0]);
+  items.splice(to, 0, items.splice(from, 1)[0]);
+  keepPlan(items);
+  const ids = woven.filter((x) => x.item).map((x) => x.item.id);
+  if (ids.join("|") !== r.service.map((x) => x.id).join("|")) {
+    r.service.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));  // shown at once, then the laptop
+    cmd("reorder", { ids });
+  }
+  refreshConsoleNotes();
+}
 /** Remember where the screen is now; the left side follows when it changes (or within 2 s).
     item: the list item tapped (All notes went there already). */
 function followNext(item) {
@@ -5101,7 +5184,7 @@ let textTimer = 0;
 /** A note shown as text, changed in the console: the laptop gets the new text (after a short pause in typing). */
 function sendTextSoon(id, html) {
   clearTimeout(textTimer);
-  textTimer = setTimeout(() => { const t = noteToScreen(html); if (t) cmd("edit_text", { id, text: t }); }, 900);
+  textTimer = setTimeout(() => { const s = noteScreen(html); if (s.text) cmd("edit_text", { id, text: s.text, fmt: s.fmt }); }, 900);
 }
 
 /** The coral frame on the verse / paragraph that is on the laptop's screen. */

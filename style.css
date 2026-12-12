@@ -207,6 +207,12 @@ body.connected #sermon-dl { display: none; }  /* the console uses the laptop's s
                         -webkit-box-orient: vertical; overflow: hidden; }
 #sermon-list li.active .snippet { color: #EAF6FD; }
 mark { background: transparent; color: var(--coral); font-weight: 700; }
+/* the marker of a formatted verse / paragraph / note on the screen (Aa), wherever it is shown */
+body mark.m-yellow, body mark.m-green, body mark.m-blue, body mark.m-pink, body mark.m-orange { color: inherit; font-weight: inherit; border-radius: 2px; }
+body mark.m-yellow { background: rgba(255, 204, 0, .45); } body mark.m-green { background: rgba(52, 199, 89, .38); }
+body mark.m-blue { background: rgba(10, 132, 255, .32); } body mark.m-pink { background: rgba(255, 45, 145, .3); }
+body mark.m-orange { background: rgba(255, 149, 0, .42); }
+.fmt-mark-icon { background: rgba(255, 204, 0, .55); border-radius: 3px; padding: 0 3px; }
 #sermon-list li.active mark { color: #fff; text-decoration: underline; }
 #sermon-list li.more, #sermon-list li.info { text-align: center; color: var(--blue); font-weight: 600; }
 #sermon-list li.info { color: var(--muted); font-weight: 400; cursor: default; }
@@ -308,7 +314,7 @@ html.kb-edit .note-pane:not(.hidden) { position: fixed; top: 0; bottom: auto; le
 .note-pane .all-ref .sub, .note-pane .all-ref .passage-full summary { font-size: calc(13px * var(--nz, 1)); }
 .note-pane .note-passage-text { font-size: calc(15px * var(--nz, 1)); }
 .all-ref .ref-link { cursor: pointer; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; }
-.all-ref.flash { animation: notes-flash 1.6s ease-out; }
+.all-ref.flash, .note-editor.free.flash { animation: notes-flash 1.6s ease-out; }
 @keyframes notes-flash { 0%, 40% { background: var(--sel); } 100% { background: transparent; } }
 button.on#list-all-notes, button.on#remote-notes { color: var(--blue); border-color: var(--blue); }
 .note-editor { outline: none; font-size: calc(17px * var(--nz, 1)); line-height: 1.5; padding: 6px 4px; position: relative;
@@ -434,7 +440,7 @@ button.on#list-all-notes, button.on#remote-notes { color: var(--blue); border-co
 
 #toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%);
          background: var(--navy); color: #fff; padding: 10px 16px; border-radius: 10px; font-weight: 600;
-         opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; text-align: center; }
+         opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; text-align: center; z-index: 150; }
 #toast.show { opacity: 1; }
 #toast.show.undo { pointer-events: auto; }
 .update-bar { position: fixed; left: 50%; transform: translateX(-50%); top: calc(env(safe-area-inset-top) + 10px); z-index: 200;
