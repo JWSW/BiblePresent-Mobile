@@ -3260,13 +3260,16 @@ const HELP = [
     <ol><li>Type a question (Dutch, English or French) and tap <b>↑</b>, or tap one of the example questions. The first time: the access
         code of the Ask server, once on this device.</li>
     <li>The AI picks search words, the app searches the sermons at Message Hub (in this device's sermon languages), and the AI
-        answers only from the paragraphs found. The small numbers in the answer are its sources: tap one to read that paragraph,
+        answers only from the best 12 paragraphs found. With a language's sermons on this device (Download all), every paragraph
+        of them is searched and ranked here, which finds better paragraphs than the search at Message Hub.
+        The sermon titles in the answer (like <i>The Seventh Seal ¶20</i>) are its sources: tap one to read that paragraph,
         then <b>Open paragraph</b> (it opens in the Sermons tab; tap <b>Ask</b> to go back) or <b>＋ Add to list</b>.
         A reference crossed out was not among the paragraphs found: do not trust it.</li>
-    <li><b>Sources</b> under an answer lists all the paragraphs it was made from, numbered the same way.</li>
+    <li><b>Sources</b> under an answer lists all the paragraphs it was made from.</li>
     <li>Ask on in the same chat (“what does he mean by that?”), or tap a suggested follow-up question. <b>＋ New chat</b> starts over.</li>
     <li><b>＋ Add as note</b> puts the question and the answer in the list as a note; <b>Copy</b> copies them.</li>
-    <li><b>Chats</b>: the earlier chats on this device (the last 15) open again with a tap, without asking again; ✕ forgets one.</li></ol>
+    <li>The earlier chats on this device (the last 15): on the left when there is room, else under <b>Chats</b>. A tap opens one
+        again, without asking again; ✕ forgets one.</li></ol>
     <ul><li>Check what it says: an AI can be wrong. Read the paragraphs themselves before you use a quote.</li>
     <li>Sent to the AI: your question, the earlier questions and answers of the same chat, and the paragraphs found; nothing of your notes or lists.</li>
     <li><b>NotebookLM ↗</b> at the bottom opens the shared NotebookLM notebook (Google account) in a new tab.</li></ul>`],
@@ -3356,41 +3359,119 @@ const ASK_STOP = new Set((
   "dat dit deze die er hun haar hij zij wij jij ik mij mijn ons onze jouw niet geen als door dan ook alle meer zeer zegt zei betekent " +
   "bedoelt wordt worden broeder vertel leg uit " +
   "le la les un une des et ou du au aux pour est sont était que qui quoi quel quelle pourquoi comment quand où fait peut sur avec dans " +
-  "ce cette ces il elle ils nous vous je mon ma mes pas ne plus très dit frère").split(" "));
+  "ce cette ces il elle ils nous vous je mon ma mes pas ne plus très dit frère").split(" ").map(fold));
 /** Search words from the question itself (when the AI gave none): its longest words, at most 4. */
 function askOwnWords(q) {
   const words = (q.toLowerCase().match(/[\p{L}\p{N}'’-]+/gu) || []).map((w) => w.replace(/^['’-]+|['’-]+$/g, ""))
     .filter((w) => w.length > 2 && !ASK_STOP.has(w));
   return [...new Set(words)].sort((a, b) => b.length - a.length).slice(0, 4);
 }
-/** The paragraphs for a question: every search word in its language at Message Hub (exact, else all the words);
-    a paragraph found by more words ranks higher; at most 3 per sermon, 12 in all. */
-async function askSources(terms, langs) {
-  const found = new Map();  // code/number -> {code, n, score, byLang: {lang: hit}}
-  const jobs = [];
-  for (const l of langs) {
-    for (const term of terms[l] || []) {
-      jobs.push((async () => {
-        let r = await mhSearch(l, term, 1, 1).catch(() => null);
-        if (r && !(r.quotes || []).length && term.includes(" ")) r = await mhSearch(l, term, 0, 1).catch(() => null);
-        for (const q of (r && r.quotes) || []) {
-          const key = `${q.dateCode.toUpperCase()}/${q.blockNumber}`;
-          const f = found.get(key) || { code: q.dateCode.toUpperCase(), n: q.blockNumber, score: 0, byLang: {} };
-          f.score += 1;
-          f.byLang[l] = f.byLang[l] || q;
-          found.set(key, f);
-        }
-      })());
+/* Choosing the paragraphs for a question. A language whose sermons are all on this device (Download all): every
+   paragraph is scored here, as search engines do (BM25): a rare word counts more than a common one, a paragraph with
+   more of the words, or with a whole phrase, scores higher, and a long paragraph does not win just by being long.
+   Otherwise Message Hub's results for each search word (its first pages) are scored the same way. The best 12 go to the
+   AI, at most 2 per sermon; a paragraph found in more languages ranks higher; its text in the question's language. */
+const ASK_MAX = 12, ASK_PARAS = 180000;  // about the number of paragraphs in a language (to weigh Message Hub's counts)
+const askIdf = (df, n) => Math.log(1 + (n - df + 0.5) / (df + 0.5));
+const askKeyWords = (t) => searchWords(t).filter((w) => w.length > 2 && !ASK_STOP.has(w));
+async function askLocal(ix, terms) {
+  const T = ix.text, P = ix.starts.length, avg = T.length / P, k1 = 1.2, b = 0.75;
+  const len = (k) => (k + 1 < P ? ix.starts[k + 1] : T.length) - ix.starts[k];
+  const words = [...new Set(terms.flatMap(askKeyWords))], phrases = terms.map(searchWords).filter((x) => x.length > 1);
+  const score = new Map(), found = new Map();
+  for (const w of words) {
+    const df = ix.df.get(w);
+    if (!df || (P > 1000 && df > P * 0.2)) continue;  // not there, or in a fifth of all paragraphs: it says little
+    const idf = askIdf(df, P), tf = new Map(), needle = ` ${w} `;
+    for (let at = T.indexOf(needle); at >= 0; at = T.indexOf(needle, at + 1)) { const k = paraAt(ix, at + 1); tf.set(k, (tf.get(k) || 0) + 1); }
+    for (const [k, f] of tf) {
+      score.set(k, (score.get(k) || 0) + idf * f * (k1 + 1) / (f + k1 * (1 - b + b * len(k) / avg)));
+      found.set(k, (found.get(k) || 0) + 1);
+    }
+    await new Promise((r) => setTimeout(r));  // keep the app responsive
+  }
+  for (const ph of phrases) {  // the whole phrase: the weight of its words once more
+    const bonus = ph.reduce((t, w) => t + (ix.df.get(w) ? askIdf(ix.df.get(w), P) : 0), 0), needle = ` ${ph.join(" ")} `;
+    let last = -1;
+    for (let at = T.indexOf(needle); at >= 0; at = T.indexOf(needle, at + 1)) {
+      const k = paraAt(ix, at + 1);
+      if (k !== last && score.has(k)) score.set(k, score.get(k) + bonus);
+      last = k;
     }
   }
-  await Promise.all(jobs);
+  const nw = words.length || 1;
+  return [...score].filter(([k]) => len(k) >= 80)  // not the one-line ones ("Amen.")
+    .map(([k, sc]) => ({ code: ix.codes[ix.sermon[k]], n: ix.nums[k], score: sc * (0.5 + 0.5 * found.get(k) / nw) }))
+    .sort((x, y) => y.score - x.score).slice(0, 60);
+}
+async function askOnline(lang, terms, pages) {
+  const pool = new Map(), weights = [];
+  await Promise.all(terms.map(async (t) => {
+    let match = searchWords(t).length > 1 ? 1 : 0;
+    let r = await mhSearch(lang, t, match, 1).catch(() => null);
+    if (match && r && !(r.quotes || []).length) { match = 0; r = await mhSearch(lang, t, 0, 1).catch(() => null); }
+    if (!r || !(r.quotes || []).length) return;
+    const hits = (r.pageInfo && r.pageInfo.totalHits) || r.quotes.length;
+    weights.push({ t, w: askIdf(Math.min(hits, ASK_PARAS - 1), ASK_PARAS) });
+    const rs = [r];
+    for (let pg = 2; pg <= Math.min(pages, (r.pageInfo && r.pageInfo.pageCount) || 1); pg++) rs.push(await mhSearch(lang, t, match, pg).catch(() => null));
+    for (const x of rs) for (const q of (x && x.quotes) || []) {
+      const code = q.dateCode.toUpperCase(), key = `${code}/${q.blockNumber}`;
+      if (!pool.has(key)) pool.set(key, { code, n: q.blockNumber, title: q.title, text: hitText(q.blockText) });
+    }
+  }));
+  const out = [];
+  for (const x of pool.values()) {  // scored by all the search words (Message Hub's counts as their weights)
+    if (x.text.length < 80) continue;
+    const plain = ` ${plainWords(x.text)} `;
+    let sc = 0, f = 0;
+    for (const { t, w } of weights) {
+      const ws = askKeyWords(t), all = searchWords(t);
+      if (all.length > 1 && plain.includes(` ${all.join(" ")} `)) { sc += 2 * w; f++; continue; }
+      if (!ws.length) continue;
+      const share = ws.filter((y) => plain.includes(` ${y} `)).length / ws.length;
+      sc += share * w; f += share;
+    }
+    if (sc) out.push({ ...x, score: sc * 2.2 / (1 + 1.2 * x.text.length / 700) * (0.5 + 0.5 * f / weights.length) });
+  }
+  return out.sort((x, y) => y.score - x.score).slice(0, 60);
+}
+async function askSources(terms, langs) {
+  const per = await Promise.all(langs.map(async (l, i) => {
+    const ts = terms[l] || [];
+    if (!ts.length) return [];
+    if (isComplete(l) || (!navigator.onLine && onDeviceCount(l))) {
+      try { return await askLocal(await localIndex(l), ts); } catch { /* then at Message Hub */ }
+    }
+    return askOnline(l, ts, i === 0 ? 2 : 1);
+  }));
+  const all = new Map();  // each language's scores from 0 to 1 (its best: 1), added up
+  per.forEach((list, i) => {
+    const top = list.length ? list[0].score : 1;
+    for (const x of list) {
+      const key = `${x.code}/${x.n}`, a = all.get(key) || { code: x.code, n: x.n, score: 0, byLang: {} };
+      a.score += x.score / top;
+      a.byLang[langs[i]] = x;
+      all.set(key, a);
+    }
+  });
+  const ranked = [...all.values()].sort((a, b) => b.score - a.score), best = ranked.length ? ranked[0].score : 0;
   const perSermon = new Map(), out = [];
-  for (const f of [...found.values()].sort((a, b) => b.score - a.score)) {
-    if ((perSermon.get(f.code) || 0) >= 3) continue;
+  for (const f of ranked) {
+    if (out.length >= ASK_MAX || f.score < best * 0.15) break;
+    if ((perSermon.get(f.code) || 0) >= 2) continue;
+    let lang = null, text = "", title = "";  // the text in the first language (the question's) that has it
+    for (const l of langs) {
+      const x = f.byLang[l];
+      if (x && x.text) { lang = l; text = x.text; title = x.title; break; }
+      if (onDevice && !conn.info && onDevice.has(`${l}/${f.code}`)) {
+        const p = (await cachedParas(l, f.code).catch(() => [])).find(([n]) => n === f.n);
+        if (p) { lang = l; text = p[1]; break; }
+      }
+    }
+    if (!text) continue;
     perSermon.set(f.code, (perSermon.get(f.code) || 0) + 1);
-    const lang = langs.find((l) => f.byLang[l]), q = f.byLang[lang];
-    out.push({ ref: `${f.code} ¶${f.n}`, code: f.code, n: f.n, lang, title: q.title, text: hitText(q.blockText).slice(0, 2500) });
-    if (out.length >= 12) break;
+    out.push({ ref: `${f.code} ¶${f.n}`, code: f.code, n: f.n, lang, title: title || sermonTitle(f.code, lang) || "", text: text.slice(0, 2500) });
   }
   return out;
 }
@@ -3405,7 +3486,7 @@ function askHtml(answer, sources) {
       return refs.map(([m, code, n]) => {
         const i = idx.get(`${code.toUpperCase()}/${n}`);
         return i == null ? `<span class="ask-bad" title="Not one of the paragraphs found: check it">${m}</span>`
-                         : `<button class="cite" data-i="${i}" title="${sources[i].ref}">${i + 1}</button>`;
+                         : `<button class="cite" data-i="${i}" title="${sources[i].ref}">${esc(sources[i].title || sources[i].code)} ¶${sources[i].n}</button>`;
       }).join("");
     })}</p>`).join("");
 }
@@ -3439,8 +3520,8 @@ function askCite(btn, s, i) {
   if (had) return;  // a second tap closes it
   const pop = el("div", "ask-pop");
   pop.dataset.for = `${s.code}/${s.n}`;
-  pop.innerHTML = `<div class="ask-pop-head"><span class="num">${i + 1}</span><b>${s.ref}</b>
-    <span class="name">${esc(s.title || "")}</span><span class="tag">${langTag(s.lang)}</span></div>
+  pop.innerHTML = `<div class="ask-pop-head"><b>${esc(s.title || s.code)} ¶${s.n}</b>
+    <span class="name">${s.code}</span><span class="tag">${langTag(s.lang)}</span></div>
     <div class="ask-pop-text">${esc(s.text || "")}${(s.text || "").length >= 500 ? "…" : ""}</div>`;
   const bar = el("div", "ask-bar"), open = el("button", "primary small", "Open paragraph"), add = el("button", "ghost small", "＋ Add to list");
   open.onclick = () => askOpen(s);
@@ -3473,8 +3554,8 @@ function askTurnEl(x, last) {
   src.append(el("summary", "", `Sources · ${x.sources.length}`));
   x.sources.forEach((s, i) => {
     const row = el("div", "ask-src-row");
-    row.innerHTML = `<span class="num">${i + 1}</span><a class="ask-ref">${s.ref}</a>
-      <span class="name">${esc(s.title || "")}</span><span class="tag">${langTag(s.lang)}</span>`;
+    row.innerHTML = `<a class="ask-ref name">${esc(s.title || s.code)} ¶${s.n}</a>
+      <span class="code">${s.code}</span><span class="tag">${langTag(s.lang)}</span>`;
     row.querySelector(".ask-ref").onclick = () => askOpen(s);
     const plus = el("button", "ghost small ask-add", "＋");
     plus.title = "Add this paragraph to the list";
@@ -3497,6 +3578,7 @@ function renderAsk() {
   $("ask-code-box").classList.toggle("hidden", ready);
   $("ask-form").classList.toggle("hidden", !ready);
   $("ask-new").disabled = !(askChat && askChat.turns.length) && !askPending;
+  renderAskChats($("ask-side-list"));
   const out = $("ask-out");
   out.innerHTML = "";
   const turns = askChat ? askChat.turns : [];
@@ -3550,14 +3632,14 @@ async function askQuestion(qIn) {
     const got = await askPost({ op: "terms", question, langs, history });
     const terms = got.terms || {};
     if (langs.includes(got.lang)) langs.sort((x, y) => (y === got.lang) - (x === got.lang));  // the question's language first
-    let words = langs.flatMap((l) => terms[l] || []);
-    if (!words.length) {  // the AI gave no search words: the question's own words, in every language
+    const own = askOwnWords(question);
+    if (!langs.some((l) => (terms[l] || []).length)) {  // the AI gave no search words: the question's own words, in every language
       if (got.raw) console.warn("Ask: no search words from the AI:", got.raw);
-      words = askOwnWords(question);
-      for (const l of langs) terms[l] = words;
-    }
-    const shown = [...new Set(words)];
-    step(`Searching the sermons: ${shown.join(", ")}…`);
+      for (const l of langs) terms[l] = own;
+    } else terms[langs[0]] = [...new Set([...(terms[langs[0]] || []), ...own])];  // and its own words, in its language
+    const shown = [...new Set(langs.flatMap((l) => terms[l] || []))];
+    const here = langs.filter((l) => isComplete(l));
+    step(`Searching the sermons${here.length ? ` (${here.map(langTag).join(", ")}: every paragraph, on this device)` : ""}: ${shown.join(", ")}…`);
     const sources = await askSources(terms, langs);
     if (!sources.length) throw new Error(`Nothing was found in the sermons for: ${shown.map((w) => `“${w}”`).join(", ") || "(no search words)"}. Try other words.`);
     step(`Reading ${sources.length} paragraphs and writing the answer…`);
@@ -3574,22 +3656,24 @@ async function askQuestion(qIn) {
   askScroll();
 }
 function askGrow() { const t = $("ask-q"); t.style.height = "auto"; t.style.height = `${Math.min(t.scrollHeight + 2, 140)}px`; }
-function renderAskChats() {
-  const box = $("ask-chats");
+function renderAskChats(box = $("ask-chats")) {
   box.innerHTML = "";
   const list = askChats();
   if (!list.length) box.append(el("p", "hint", "No earlier chats on this device yet."));
   for (const c of list) {
     const row = el("div", "ask-chat-row");
+    if (askChat && askChat.id === c.id) row.classList.add("active");
     const q = el("a", "ask-chat-q", c.turns[0].question);
-    q.onclick = () => { askChat = JSON.parse(JSON.stringify(c)); askPending = null; box.classList.add("hidden"); renderAsk(); askScroll(); };
+    q.title = c.turns[0].question;
+    q.onclick = () => { askChat = JSON.parse(JSON.stringify(c)); askPending = null; $("ask-chats").classList.add("hidden"); renderAsk(); askScroll(); };
     const n = c.turns.length > 1 ? ` · ${c.turns.length} questions` : "";
     const del = el("button", "ghost small", "✕");
     del.title = "Forget this chat";
     del.onclick = () => {
       store.set("askChats", askChats().filter((y) => y.id !== c.id));
-      if (askChat && askChat.id === c.id) { askChat = null; renderAsk(); }
-      renderAskChats();
+      if (askChat && askChat.id === c.id) askChat = null;
+      renderAsk();
+      if (box.id === "ask-chats") renderAskChats();
     };
     row.append(q, el("span", "when", new Date(c.t).toLocaleDateString() + n), del);
     box.append(row);

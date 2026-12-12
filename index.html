@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=1.46">
+<link rel="stylesheet" href="style.css?v=1.47">
 <title>Bible Present Mobile</title>
 </head>
 <body>
@@ -102,6 +102,9 @@
 
     <!-- Ask (beta): a chat about the sermons, answered from paragraphs found at Message Hub -->
     <div id="ask-pane" class="tabpane hidden">
+     <div class="ask-wrap">
+      <aside class="ask-side"><div class="col-title">CHATS</div><div id="ask-side-list" class="ask-side-list"></div></aside>
+      <div class="ask-main">
       <div class="ask-top">
         <span class="col-title">ASK <span class="beta">beta</span></span>
         <button id="ask-chats-btn" class="ghost small" title="Earlier chats on this device">Chats</button>
@@ -119,6 +122,8 @@
       </div>
       <p class="hint ask-foot">An AI can be wrong: check the sources. Sent: your question, the earlier ones of this chat and the paragraphs found.
         <a href="#" id="ask-recode">Access code…</a> · <a id="ask-nb" target="_blank" rel="noopener">NotebookLM ↗</a></p>
+      </div>
+     </div>
     </div>
 
     <!-- a note, opened from the list: over the Bible / Sermons side -->
@@ -295,6 +300,6 @@
 
 <div id="overlay" class="overlay hidden"><div class="dialog" id="dialog"></div></div>
 <div id="toast" role="status"></div>
-<script src="app.js?v=1.46"></script>
+<script src="app.js?v=1.47"></script>
 </body>
 </html>

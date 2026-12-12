@@ -765,8 +765,9 @@ html.kb-edit .note-body, html.kb-edit .note-passage-text { overscroll-behavior: 
   border-radius: 14px 14px 4px 14px; white-space: pre-wrap; }
 .ask-card { background: var(--surface); border: 1px solid var(--border); border-radius: 4px 14px 14px 14px; padding: 4px 14px 8px; }
 .ask-a p { margin: 8px 0; line-height: 1.55; }
-.cite { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; min-height: 0; padding: 0 5px; margin: 0 1px;
-  border-radius: 999px; border: none; background: var(--hover); color: var(--blue); font-size: 12px; font-weight: 800; vertical-align: 1px; cursor: pointer; }
+.cite { display: inline; min-height: 0; padding: 1px 7px; margin: 0 2px; border-radius: 6px; border: none; background: var(--hover);
+  color: var(--blue); font: inherit; font-size: 12.5px; font-weight: 700; line-height: 1.7; cursor: pointer; text-align: left;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .cite:hover { background: var(--blue); color: #fff; }
 .ask-bad { color: var(--coral); text-decoration: line-through; }
 .ask-bar { display: flex; gap: 6px; margin: 6px 0; flex-wrap: wrap; }
@@ -776,9 +777,10 @@ html.kb-edit .note-body, html.kb-edit .note-passage-text { overscroll-behavior: 
 .ask-src-row .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ask-src .num, .ask-pop .num { min-width: 20px; height: 20px; border-radius: 999px; background: var(--hover); color: var(--blue); font-size: 12px;
   font-weight: 800; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.ask-src-row .code { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .ask-src-row .tag, .ask-pop .tag { font-size: 11px; color: var(--muted); }
 .ask-src-row .ask-add { min-height: 30px; padding: 2px 10px; }
-.ask-ref { color: var(--blue); cursor: pointer; white-space: nowrap; }
+.ask-ref { color: var(--blue); cursor: pointer; }
 .ask-wait { padding: 10px 0; color: var(--muted); }
 .ask-wait::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 8px; vertical-align: -1px; border-radius: 50%;
   border: 2px solid var(--border); border-top-color: var(--blue); animation: ask-spin 0.8s linear infinite; }
@@ -798,3 +800,21 @@ html.kb-edit .note-body, html.kb-edit .note-passage-text { overscroll-behavior: 
 #ask-go { min-height: 36px; min-width: 36px; padding: 0; border-radius: 999px; font-size: 18px; font-weight: 800; }
 .ask-foot { margin: 6px 2px 0; font-size: 12px; }
 body.tab-ask #addbar { display: none; }
+/* Ask: the chats in a column on the left when there is room */
+#ask-pane { container-type: inline-size; }
+.ask-wrap { flex: 1; display: flex; gap: 12px; min-height: 0; }
+.ask-main { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.ask-side { display: none; width: 200px; flex: none; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); padding-right: 10px; }
+.ask-side .col-title { margin: 8px 2px 6px; }
+.ask-side-list { flex: 1; overflow-y: auto; }
+.ask-side-list .ask-chat-row { border-radius: 8px; padding: 4px 6px; }
+.ask-side-list .ask-chat-row.active { background: var(--sel); }
+.ask-side-list .ask-chat-row .when { display: none; }
+.ask-side-list .ask-chat-q { color: var(--text); white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 14px; }
+.ask-side-list .ask-chat-row button { visibility: hidden; }
+.ask-side-list .ask-chat-row:hover button, .ask-side-list .ask-chat-row.active button { visibility: visible; }
+.ask-chat-row.active .ask-chat-q { font-weight: 700; }
+@container (min-width: 640px) {
+  .ask-side { display: flex; }
+  #ask-chats-btn, #ask-chats { display: none !important; }
+}
