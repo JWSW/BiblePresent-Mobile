@@ -1547,8 +1547,12 @@ function closeFormat(switching) {
   if (!switching) { setMode(s.backMode || "browse"); renderList(); }
 }
 /** No formatting on the selected words: rebuilt from the segments, so it works the same everywhere. */
-function clearSelected(sel) {
-  const ed = sel.anchorNode.parentElement && sel.anchorNode.parentElement.closest(".fmt-text");
+const clearSelected = (sel) => restyleSelected(sel, () => [false, false, false, null, null]);
+/** A marker (name, or null: none) on the selected words, the same way. */
+const markSelected = (sel, name) => restyleSelected(sel, (b, i, u, c) => [b, i, u, c, name]);
+/** The selected stretch of a verse / paragraph gets new formatting: change(b, i, u, c, m) → [b, i, u, c, m]. */
+function restyleSelected(sel, change) {
+  const a = sel.anchorNode, ed = a && (a.nodeType === 1 ? a : a.parentElement).closest(".fmt-text");
   if (!ed || !ed.contains(sel.focusNode)) return toast("Select words within one verse or paragraph.");
   const r = sel.getRangeAt(0);
   // a position in the text as fmtSegments counts it (a line break is one character)
@@ -1570,13 +1574,26 @@ function clearSelected(sel) {
   const from = offset(r.startContainer, r.startOffset), to = offset(r.endContainer, r.endOffset);
   const segs = fmtSegments(ed.innerHTML), out = [];
   let pos = 0;
-  for (const [text, b, i, u, c, m] of segs) {  // the selected stretch of each segment becomes plain
+  for (const [text, b, i, u, c, m] of segs) {  // the selected stretch of each segment changes, the rest stays
     const a = pos, z = pos + text.length;
     const cut = [[a, Math.max(a, Math.min(z, from)), true], [Math.max(a, from), Math.min(z, to), false], [Math.max(a, Math.min(z, to)), z, true]];
-    for (const [s, e, keep] of cut) if (e > s) out.push([text.slice(s - a, e - a), keep && b, keep && i, keep && u, keep ? c : null, keep ? m : null]);
+    for (const [s, e, keep] of cut) if (e > s) out.push([text.slice(s - a, e - a), ...(keep ? [b, i, u, c, m] : change(b, i, u, c, m))]);
     pos = z;
   }
   ed.innerHTML = fmtHtml(out, true);
+  // the same words selected again (to add bold, another colour…)
+  const at = (n) => {
+    const w = document.createTreeWalker(ed, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    let count = 0, node;
+    while ((node = w.nextNode())) {
+      if (node.nodeType === 3) { if (count + node.data.length >= n) return [node, n - count]; count += node.data.length; }
+      else if (node.tagName === "BR") count += 1;
+    }
+    return [ed, ed.childNodes.length];
+  };
+  const [sn, so] = at(from), [en, eo] = at(to), nr = document.createRange();
+  nr.setStart(sn, so); nr.setEnd(en, eo);
+  sel.removeAllRanges(); sel.addRange(nr);
 }
 function initFormatPane() {
   const body = $("fmt-body");
@@ -1617,11 +1634,8 @@ function initFormatPane() {
       if (!sel.rangeCount || sel.isCollapsed || !body.contains(sel.anchorNode)) return toast("First tap a word (or select words).");
       if (b.dataset.cmd === "clear") clearSelected(sel);
       else if (b.dataset.cmd) document.execCommand(b.dataset.cmd);
-      else if ("mark" in b.dataset) {  // the marker: a background behind the words (none: taken off)
-        document.execCommand("styleWithCSS", false, true);
-        document.execCommand("hiliteColor", false, b.dataset.mark ? markerCss(b.dataset.mark) : "transparent");
-        document.execCommand("styleWithCSS", false, false);
-      } else {
+      else if ("mark" in b.dataset) markSelected(sel, b.dataset.mark || null);  // the marker (none: taken off)
+      else {
         document.execCommand("styleWithCSS", false, true);
         // the normal colour: any colour that is not a screen colour counts as "no colour" when saved
         document.execCommand("foreColor", false, b.dataset.color ? editorColor(b.dataset.color) : getComputedStyle(body).color);
@@ -1651,8 +1665,8 @@ function noteLine(html, onEdit) {
 const NOTE_TAGS = new Set(["DIV", "P", "BR", "B", "STRONG", "I", "EM", "U", "S", "STRIKE", "MARK", "UL", "OL", "LI", "H1", "H2", "H3"]);
 /* The marker, in colours as in Apple Notes: in the editor a coloured background (so Safari can switch
    it off again), saved as <mark> (yellow) or <mark class="m-green"> etc. */
-const MARKERS = { yellow: [255, 204, 0, 0.45], green: [52, 199, 89, 0.38], blue: [10, 132, 255, 0.32],
-                  pink: [255, 45, 145, 0.3], orange: [255, 149, 0, 0.42] };
+const MARKERS = { yellow: [255, 204, 0, 0.45], green: [52, 199, 89, 0.4], blue: [10, 132, 255, 0.4],
+                  pink: [255, 45, 145, 0.38], orange: [255, 149, 0, 0.42] };
 const markerCss = (name, alpha) => { const [r, g, b, a] = MARKERS[name]; return `rgba(${r}, ${g}, ${b}, ${alpha ?? a})`; };
 function markerName(color) {
   const m = /(\d+),\s*(\d+),\s*(\d+)/.exec(color || "");
@@ -1802,11 +1816,16 @@ function openNoteEditor(s) {
   body.innerHTML = "";
   body.classList.toggle("all", !!s.all);
   if (s.all) {
+    const lang = notesLang();
     for (const n of s.sessions) {
       const ed = n.save ? makeEditor(n) : null;
       if (n.heading) {
-        const h = el("div", "all-ref"), ref = el("span", "ref", n.heading);
-        h.append(ref, n.passage ? passageFold(n.passage, n.sub) : el("span", "sub", n.sub || ""));
+        // in another language: the reference and the first words in that language (the rest of the heading stays)
+        const lp = lang && n.passage ? itemIn(n.passage, lang) : null;
+        const heading = lp ? lp.label + (/ · study only$/.test(n.heading) ? " · study only" : "") : n.heading;
+        const sub = lp && lp.paras && lp.paras.length ? lp.paras[0][1] : n.sub;
+        const h = el("div", "all-ref"), ref = el("span", "ref", heading);
+        h.append(ref, n.passage ? passageFold(n.passage, sub) : el("span", "sub", n.sub || ""));
         h._key = n.itemId || n.target;  // to find it again (the item tapped in the list, the one on the screen)
         if (ed) h.onclick = () => placeCaretAtEnd(ed);
         if (n.passage) {  // the reference, tapped: that passage on the left (Bible / Sermons), selected
@@ -1820,6 +1839,15 @@ function openNoteEditor(s) {
       if (ed) body.append(ed);
     }
   } else body.append(makeEditor(s));
+  $("note-lang").classList.toggle("hidden", !(s.all && s.sessions.some((n) => n.passage)));
+  $("note-lang").value = notesLang();
+  if (s.all && notesLang()) {  // the texts of that language not here yet: load them, then show All notes again
+    // the Bible first (quick), the sermons from Message Hub after: each shown as soon as it is here
+    const again = () => { if (noteSession && noteSession.all && !$("note-body").contains(document.activeElement)) reopenAllNotes(); };
+    const { bibles, sermons } = notesLangNeeds(s, notesLang());
+    if (bibles.length) Promise.all(bibles).then(again);
+    if (sermons.length) Promise.all(sermons).then(again);
+  }
   s.numStart = s.all || !s.before ? { h2: 0, h3: 0 } : headingCounts(s.before());
   renumberHeadings();
   showNotePassage(s.all ? {} : s);
@@ -1893,6 +1921,33 @@ async function showPassageFromNotes(it, h) {
   paintSelection();
 }
 let notesReturn = null;  // where All notes opens again after a reference in it was tapped
+/** All notes once more (e.g. in another language), at the passage that was at the top. */
+function reopenAllNotes() {
+  if (!noteSession || !noteSession.all) return;
+  const body = $("note-body"), top = body.getBoundingClientRect().top;
+  const first = [...body.querySelectorAll(".all-ref")].find((h) => h.getBoundingClientRect().bottom > top);
+  notesReturn = first ? first._key : null;
+  if (conn.remote) openAllConsoleNotes(); else openAllNotes();
+}
+const langTried = new Set();  // once per session: a sermon Message Hub does not have in that language is not asked again
+/** What is still to be loaded for All notes in this language: the Bible, the verse tables, the sermons' texts. */
+function notesLangNeeds(s, lang) {
+  const bibles = [], sermons = [];
+  const once = (key, job, into = bibles) => { if (!langTried.has(key)) { langTried.add(key); into.push(job()); } };
+  if (!verseTables) once("tables", loadVerseTables);
+  for (const n of s.sessions) {
+    const it = n.passage;
+    if (!it) continue;
+    if (it.kind === "sermon") {
+      const sl = mhLang(lang);
+      if (sermonLang(it) !== sl && !paraCache[`${sl}/${it.code}`]) once(`${sl}/${it.code}`, () => loadSermonParas(it, sl), sermons);
+    } else {
+      const b = bibleForItem(it, lang);
+      if (b && !bibleCache[b.id]) once(`bible/${b.id}`, () => loadBibleData(b.id).catch(() => null));
+    }
+  }
+  return { bibles, sermons };
+}
 /** Done (or another note opened): empty notes are removed. */
 function closeNoteEditor(switching) {
   const s = noteSession;
@@ -2058,10 +2113,86 @@ function currentMarker() {
   catch { return null; }
 }
 function applyMarker(name) {
+  const css = name === "none" ? "transparent" : markerCss(name), want = name === "none" ? null : name;
   document.execCommand("styleWithCSS", false, true);
-  document.execCommand("hiliteColor", false, name === "none" ? "transparent" : markerCss(name));
+  document.execCommand("hiliteColor", false, css);
   document.execCommand("styleWithCSS", false, false);
+  // The browser's own command (Undo can take it back) does not do it everywhere the same: Safari may leave
+  // words out or colour the paragraph. Then the words get the marker here.
+  const { ed } = editorBlock(), sel = getSelection();
+  if (ed && sel.rangeCount && !sel.isCollapsed && !markedAs(ed, sel.getRangeAt(0), want)) markRange(ed, sel, want);
   if (name !== "none") { store.set("marker", name); paintMarkerButton(); }
+}
+/** The marker of a text node in the editor: of the nearest span / mark around it that has one. */
+function markerOf(t, ed) {
+  for (let n = t.parentElement; n && n !== ed; n = n.parentElement) {
+    if (/^(SPAN|MARK|FONT)$/.test(n.tagName)) { const m = inlineStyle(n).marker; if (m) return m; }
+  }
+  return null;
+}
+/** The text nodes of the editor in a range (whitespace between list items and the like left out). */
+function textsIn(ed, r) {
+  const out = [], w = document.createTreeWalker(ed, NodeFilter.SHOW_TEXT);
+  for (let t; (t = w.nextNode());) {
+    if (!t.data.length || !r.intersectsNode(t)) continue;
+    if (t === r.endContainer && r.endOffset === 0) continue;
+    if (t === r.startContainer && r.startOffset >= t.data.length) continue;
+    if (/^\s*$/.test(t.data) && /^(UL|OL)$/.test(t.parentElement.tagName)) continue;
+    out.push(t);
+  }
+  return out;
+}
+const markedAs = (ed, r, want) => textsIn(ed, r).every((t) => markerOf(t, ed) === want);
+/** The marker `want` (null: none) on the selected words, without the editing commands. */
+function markRange(ed, sel, want) {
+  const r = sel.getRangeAt(0);
+  let { startContainer: sc, startOffset: so, endContainer: ec, endOffset: eo } = r;
+  // whole text nodes: the selected part of the first and last one split off
+  if (ec.nodeType === 3 && eo > 0 && eo < ec.data.length) ec.splitText(eo);
+  if (sc.nodeType === 3 && so > 0 && so < sc.data.length) { const rest = sc.splitText(so); if (ec === sc) { ec = rest; eo -= so; } sc = rest; so = 0; }
+  const nr = document.createRange();
+  nr.setStart(sc, so);
+  nr.setEnd(ec, ec.nodeType === 3 ? Math.min(eo, ec.data.length) : eo);
+  const texts = textsIn(ed, nr);
+  for (const t of texts) {
+    // out of any marker around it: that span is split, the parts before and after keep their marker
+    for (let n = t.parentElement; n && n !== ed && !/^(DIV|P|LI|H1|H2|H3|UL|OL)$/.test(n.tagName); n = n.parentElement) {
+      if (!/^(SPAN|MARK|FONT)$/.test(n.tagName) || !inlineStyle(n).marker) continue;
+      isolate(n, t);
+      n.style.backgroundColor = "";
+      if (n.tagName === "MARK") {
+        const s = document.createElement("span");
+        s.style.cssText = n.style.cssText;
+        for (const c of n.classList) if (!c.startsWith("m-")) s.classList.add(c);
+        s.append(...n.childNodes);
+        n.replaceWith(s);
+        n = s;
+      } else n.classList.remove(...[...n.classList].filter((c) => c.startsWith("m-")));
+    }
+    if (want) {
+      const s = document.createElement("span");
+      s.style.backgroundColor = markerCss(want);
+      t.replaceWith(s);
+      s.append(t);
+    }
+  }
+  for (const b of ed.querySelectorAll("div, p, li, h1, h2, h3")) b.style.backgroundColor = "";  // never a whole paragraph
+  if (texts.length) {  // the same words selected again
+    const last = texts[texts.length - 1], back = document.createRange();
+    back.setStart(texts[0], 0); back.setEnd(last, last.data.length);
+    sel.removeAllRanges(); sel.addRange(back);
+  }
+}
+/** Splits element `outer` so that it holds only (the inline elements around) node `t`: what comes before
+    and after goes into copies of the elements, put before and after them. */
+function isolate(outer, t) {
+  let x = t;
+  while (x !== outer) {
+    const p = x.parentNode;
+    if (x.previousSibling) { const c = p.cloneNode(false); while (p.firstChild !== x) c.append(p.firstChild); p.before(c); }
+    if (x.nextSibling) { const c = p.cloneNode(false); while (x.nextSibling) c.append(x.nextSibling); p.after(c); }
+    x = p;
+  }
 }
 function currentColor() {
   try { return colorName(document.queryCommandValue("foreColor")); } catch { return null; }
@@ -2113,7 +2244,7 @@ function initNoteEditor() {
       }
       let { ed } = editorBlock();
       if (!ed) { ed = (lastEditor && body.contains(lastEditor)) ? lastEditor : body.querySelector(".note-editor"); placeCaretAtEnd(ed); }
-      if (b.dataset.marker) { applyMarker(b.dataset.marker); $("marker-colors").classList.add("hidden"); }
+      if (b.dataset.marker) applyMarker(b.dataset.marker);  // the colours stay open (A closes them)
       else if (b.dataset.color !== undefined) applyTextStyle("color", b.dataset.color, ed);
       else if (b.dataset.font !== undefined) applyTextStyle("font", b.dataset.font, ed);
       else if (b.dataset.cmd) document.execCommand(b.dataset.cmd);
@@ -2203,8 +2334,10 @@ function exportAllNotes(kind) {
   if (!noteSession || !noteSession.exportList) return;
   const list = noteSession.exportList();
   textsOverride = false;
-  const file = kind === "pdf" ? outlinePdf(list) : outlineDocx(list);
-  textsOverride = null;
+  exportLangOverride = notesLang();  // the references as All notes shows them
+  let file;
+  try { file = kind === "pdf" ? outlinePdf(list) : outlineDocx(list); }
+  finally { textsOverride = null; exportLangOverride = null; }
   sendFile(file, list.name || "Notes");
 }
 function addFreeNote() {
@@ -3058,11 +3191,15 @@ const HELP = [
         <b>▾ All texts</b> at the top unfolds every passage at once (<b>▴ Fold all</b> folds them all); All notes opens that way again next time. Write anywhere: under a passage that has no note yet too (“Add a note…”).
         <b>Word</b> and <b>PDF</b> at the top make a document of it (the references and your notes; for the full texts too, use Outline).
         Tap <b>Hide all notes</b> (the same button) to see the Bible or sermon again.</li>
+    <li>The language box at the top of All notes (<b>As added</b>, <b>NL</b>, <b>EN</b>, <b>FR</b>) shows the passages in another language:
+        the reference, the first words and the unfolded text. Dutch uses the Dutch Bible the passage was formatted in, else an added one (e.g. the HSV) before the SV;
+        English the KJV, French the Louis Segond. A sermon shows in that language when Message Hub has it, otherwise as added.
+        Your notes stay as they are; Word and PDF of All notes use the same language.</li>
     <li>In All notes, tap a passage's <b>reference</b> (dotted underline): All notes closes and that passage opens on the left,
         selected (a sermon at its paragraph). <b>All notes</b> opens again at that passage. While All notes is open, tapping an item in the list
         (a passage, a note, or the note under a passage) goes to it in All notes, with a short glow.</li>
     <li><b>A− / A+</b> at the top make the text of the notes smaller or larger (this device).</li>
-    <li>The toolbar: Title, Heading, Subheading and Body; <b>B</b> <i>I</i> <u>U</u> <s>S</s>; the marker (tap <b>A</b>, then a colour; ✕ removes it);
+    <li>The toolbar: Title, Heading, Subheading and Body; <b>B</b> <i>I</i> <u>U</u> <s>S</s>; the marker (tap <b>A</b>: the colours stay open, so you can select other words and tap a colour again; ✕ removes it; <b>A</b> closes them);
         <b>Aa</b> for the colour of the text and the font (Serif, Rounded, Typewriter, Handwriting); bullets, numbers and a checklist (tap the circle to tick it off).
         Select text first, or choose before you type.
         <b>1.1</b> numbers the headings (Heading 1., 2. …, Subheading 1.1, 1.2 …) through all notes of the list in its order, so a single note,
@@ -3097,6 +3234,11 @@ const HELP = [
     <p>Tap next to the window to close it. Sources: KJV with Strong's numbers (CrossWire / eBible.org), Strong's dictionaries
        (Open Scriptures), the lexicons from Tyndale House / STEPBible.org.</p>
     <img class="help-anim" data-src="help/strongs.webp" alt="The Greek word behind “loved” in John 3:16, with a meaning added to the note">`],
+  ["Ask (AI)", `
+    <p><b>Ask</b> at the top opens a shared <b>NotebookLM</b> notebook (Google, free, with a Google account) in a new tab. It answers questions
+       from the sermons and texts put in it and shows where it took each answer from.</p>
+    <ul><li>Check what it says: an AI can be wrong. Tap its references in the notebook and read the quote itself before you use it.</li>
+    <li>Nothing from Bible Present is sent to it: copy what you want into a note yourself.</li></ul>`],
   ["Outline, Word and PDF", `
     <p><b>Outline</b> (under the list) shows the whole list as you will go through it: your notes, the references and the full texts.
        Choose what goes in: <i>Bible and sermon texts</i>, <i>Their formatting</i> (bold, colours as made with <b>Aa</b>) and
@@ -3157,6 +3299,19 @@ const HELP = [
     <li>It also works as a backup: a new or reset iPad gets everything back by joining with the code (write it down somewhere safe).</li>
     <li>On a laptop, Chrome and Edge can install it as an app (the install icon in the address bar): its own window, and it works offline.</li></ul>`, "sync"],
 ];
+const ASK_URL = "https://notebook.google.com/notebook/c48021a1-6900-486f-8b4c-58461d5091f2";
+function showAsk() {
+  showDialog(`<h2>Ask</h2>
+    <p>A shared <b>NotebookLM</b> notebook (Google) answers questions from the sermons and texts put in it, with the places it took them from.</p>
+    <p class="note-box"><b>Check what it says.</b> An AI can be wrong or put things together that do not belong together.
+      Look up the quotes it gives (tap them in the notebook) before you use them.</p>
+    <p class="hint">It opens in a new tab and needs a Google account. Nothing from Bible Present is sent to it.</p>
+    <div class="buttons"><button id="ask-close" class="ghost">Close</button>
+      <a class="button primary" id="ask-open" href="${ASK_URL}" target="_blank" rel="noopener">Open the notebook</a></div>`, (d) => {
+    d.querySelector("#ask-close").onclick = closeDialog;
+    d.querySelector("#ask-open").onclick = () => setTimeout(closeDialog, 300);
+  });
+}
 function showHelp() {
   showDialog(`<h2>Help</h2><div class="help" id="help"></div>
     <div class="buttons"><button id="h-close" class="primary">Close</button></div>`, (d) => {
@@ -3388,7 +3543,10 @@ async function loadSermonParas(it, lang = sermonLang(it)) {
    that language. Bibles number some verses differently (SV Psalm 51:3 = KJV Psalm 51:1: the Dutch
    count a psalm's heading as verse 1), so the passage is converted with the standard tables. */
 const EXPORT_LANGS = { "": "As on the iPad", nl: "Nederlands", en: "English", fr: "Français" };
-const exportLang = () => store.get("outlineLang", "");
+let exportLangOverride = null;  // All notes' own language, while its Word / PDF is made
+const exportLang = () => exportLangOverride ?? store.get("outlineLang", "");
+/** All notes: the language of its passages ("" as added). */
+const notesLang = () => store.get("notesLang", "");
 let verseTables = null;
 async function loadVerseTables() {
   if (verseTables) return;
@@ -3406,7 +3564,12 @@ async function loadVerseTables() {
   } catch { verseTables = { eng: [], org: [], engToOrg: new Map(), orgToEng: new Map() }; }  // then: the same numbers
 }
 /** The Bible to export in a language: the one in use when it is in that language (e.g. the HSV), else the first. */
-const bibleFor = (lang) => (bibleLang() === lang && BIBLES.find((b) => b.id === state.bibleId)) || BIBLES.find((b) => b.lang === lang);
+/** The Bible for a language: the one in use if it is that language, else one added to this device (e.g. the HSV), else the built-in one. */
+const BUILT_IN = new Set(["SV", "KJV", "LSG"]);
+const bibleFor = (lang) => (bibleLang() === lang && BIBLES.find((b) => b.id === state.bibleId))
+  || BIBLES.find((b) => b.lang === lang && !BUILT_IN.has(b.id)) || BIBLES.find((b) => b.lang === lang);
+/** For a passage: the Bible its screen formatting was made in, if that is this language (the one it was added in). */
+const bibleForItem = (it, lang) => (it.fmt && BIBLES.find((b) => b.id === it.fmt.src && b.lang === lang)) || bibleFor(lang);
 async function loadBibleData(id) {
   if (!bibleCache[id]) {
     const own = !conn.info && ownBibles().some((b) => b.id === id);
@@ -3559,8 +3722,8 @@ function convertVerses(from, to, b, c, v1, v2) {
     src: the Bible id or sermon language of the text; key: the verse ("3:16") or paragraph ("12"), for its formatting.
     While the other language's Bible is still loading, everything stays in this device's language (never
     the new book names over the old text). */
-function exportItem(it) {
-  const lang = exportLang();
+const exportItem = (it) => itemIn(it, exportLang());
+function itemIn(it, lang) {
   const here = () => {
     const paras = passageParas(it);
     return { label: itemLabel(it), src: it.kind === "sermon" ? sermonLang(it) : state.bibleId,
@@ -3573,8 +3736,9 @@ function exportItem(it) {
     return { label: `${it.code} ¶${range(it.v1, it.v2)}  ${sermonTitle(it.code, sl)}`, src: sl,
              paras: own.filter(([n]) => n >= it.v1 && n <= (it.v2 || it.v1)).map(([n, t]) => [n, t, String(n)]) };
   }
-  const target = bibleFor(lang), to = target && bibleCache[target.id];
+  const target = bibleForItem(it, lang), to = target && bibleCache[target.id];
   if (!to || !verseTables) return here();
+  if (target.id === state.bibleId) return here();
   const refs = convertVerses(state.bible, to, it.b, it.c, it.v1, it.v2);
   if (!refs.length) return { label: `${bookName(it.b, lang)} ${it.c}:${range(it.v1, it.v2)}`, src: target.id, paras: [] };
   const [c1, v1] = refs[0], [c2, v2] = refs[refs.length - 1];
@@ -3606,7 +3770,8 @@ function passageFold(it, sub) {
   d.append(sum, box);
   d.addEventListener("click", (e) => e.stopPropagation());  // not: put the cursor in the note below
   const fill = () => {
-    const paras = passageParas(it);
+    const lp = notesLang() ? itemIn(it, notesLang()) : null;  // All notes in another language
+    const paras = lp ? lp.paras : passageParas(it);
     box.innerHTML = "";
     if (it.kind !== "sermon") {
       box.append(strongsToggle());
@@ -3619,6 +3784,7 @@ function passageFold(it, sub) {
       }
     }
     if (!paras) { box.textContent = "Loading…"; return false; }
+    if (lp) { for (const [n, t, key] of paras) box.append(passageP("", it, lp.src, n, t, key, true)); return true; }
     const src = it.kind === "sermon" ? sermonLang(it) : state.bibleId;
     for (const [n, t] of paras) box.append(passageP("", it, src, n, t, it.kind === "sermon" ? String(n) : `${it.c}:${n}`, true));
     return true;
@@ -5516,6 +5682,11 @@ async function init() {
   $("list-outline").onclick = () => showOutline();
   $("note-word").onclick = () => exportAllNotes("word");
   $("note-pdf").onclick = () => exportAllNotes("pdf");
+  $("note-lang").onchange = () => {  // All notes' passages in another language (or as added)
+    store.set("notesLang", $("note-lang").value);
+    reopenAllNotes();
+  };
+  $("ask-btn").onclick = showAsk;
   $("note-fold").onclick = () => {  // all passages' whole texts open, or all shut again
     const all = [...$("note-body").querySelectorAll("details.passage-full")];
     const open = !all.every((d) => d.open);

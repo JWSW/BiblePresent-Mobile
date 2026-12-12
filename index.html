@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=1.41">
+<link rel="stylesheet" href="style.css?v=1.42">
 <title>Bible Present Mobile</title>
 </head>
 <body>
@@ -28,6 +28,7 @@
     <button data-mode="browse" class="active">Browse</button>
     <button data-mode="list">List <span id="mode-count" class="count"></span></button>
   </nav>
+  <button id="ask-btn" class="ask-btn" title="Ask an AI about the sermons (NotebookLM)">Ask</button>
   <button id="help-btn" class="help-btn" aria-label="Help">?</button>
 </header>
 
@@ -106,6 +107,9 @@
         <span class="zoom-btns"><button id="note-smaller" class="ghost small" aria-label="Smaller text" title="Smaller text">A−</button><button
           id="note-bigger" class="ghost small" aria-label="Larger text" title="Larger text">A+</button></span>
         <button id="note-delete" class="ghost small">Delete</button>
+        <select id="note-lang" class="small hidden" title="The passages in All notes in another language" aria-label="Language of the passages">
+          <option value="">As added</option><option value="nl">NL</option><option value="en">EN</option><option value="fr">FR</option>
+        </select>
         <button id="note-fold" class="ghost small hidden" title="Show or hide the whole text of every passage">▾ All texts</button>
         <button id="note-word" class="ghost small hidden">Word</button>
         <button id="note-pdf" class="ghost small hidden">PDF</button>
@@ -270,6 +274,6 @@
 
 <div id="overlay" class="overlay hidden"><div class="dialog" id="dialog"></div></div>
 <div id="toast" role="status"></div>
-<script src="app.js?v=1.41"></script>
+<script src="app.js?v=1.42"></script>
 </body>
 </html>

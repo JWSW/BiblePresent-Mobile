@@ -72,6 +72,11 @@ button {
 button:active { background: var(--hover); }
 button.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
 button.primary:active { background: #0d86c6; }
+a.button { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: 10px;
+           padding: 9px 14px; min-height: 42px; font-weight: 600; text-decoration: none; color: var(--text); box-sizing: border-box; }
+a.button.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+.ask-btn { min-height: 34px; padding: 4px 12px; border-radius: 999px; font-size: 14px; flex: none; margin-left: auto; margin-right: -4px; }
+select.small { min-height: 34px; padding: 4px 8px; font-size: 13px; font-weight: 600; }
 button.ghost { background: transparent; }
 button.small { min-height: 36px; padding: 6px 12px; }
 .row { display: flex; gap: 8px; margin-bottom: 8px; }
@@ -209,8 +214,8 @@ body.connected #sermon-dl { display: none; }  /* the console uses the laptop's s
 mark { background: transparent; color: var(--coral); font-weight: 700; }
 /* the marker of a formatted verse / paragraph / note on the screen (Aa), wherever it is shown */
 body mark.m-yellow, body mark.m-green, body mark.m-blue, body mark.m-pink, body mark.m-orange { color: inherit; font-weight: inherit; border-radius: 2px; }
-body mark.m-yellow { background: rgba(255, 204, 0, .45); } body mark.m-green { background: rgba(52, 199, 89, .38); }
-body mark.m-blue { background: rgba(10, 132, 255, .32); } body mark.m-pink { background: rgba(255, 45, 145, .3); }
+body mark.m-yellow { background: rgba(255, 204, 0, .45); } body mark.m-green { background: rgba(52, 199, 89, .4); }
+body mark.m-blue { background: rgba(10, 132, 255, .4); } body mark.m-pink { background: rgba(255, 45, 145, .38); }
 body mark.m-orange { background: rgba(255, 149, 0, .42); }
 .fmt-mark-icon { background: rgba(255, 204, 0, .55); border-radius: 3px; padding: 0 3px; }
 #sermon-list li.active mark { color: #fff; text-decoration: underline; }
@@ -243,7 +248,7 @@ body mark.m-orange { background: rgba(255, 149, 0, .42); }
 .list-head #list-menu { flex: 0 0 44px; display: inline-flex; align-items: center; justify-content: center; padding: 6px 14px; }
 .dots { width: 18px; height: 4px; display: block; fill: currentColor; }
 .list-name { margin-bottom: 8px; font-weight: 700; }
-#list-items { padding: 4px; }
+#list-items { padding: 4px 14px 4px 4px; }  /* room for the scroll bar (on the iPad it lies over the list) */
 #list-items li { display: flex; gap: 8px; align-items: center; padding: 8px; border-radius: 8px;
                  background: var(--surface); margin-bottom: 4px; }
 #list-items .num { color: var(--coral); font-weight: 800; min-width: 18px; }
@@ -254,7 +259,8 @@ body mark.m-orange { background: rgba(255, 149, 0, .42); }
 #list-items .grip { touch-action: none; cursor: grab; color: var(--muted); font-size: 20px;
                     padding: 6px 4px; user-select: none; -webkit-user-select: none; }
 /* dragging: the picked-up item lifts and follows the finger; the others glide aside */
-#list-items li { position: relative; will-change: transform; }
+#list-items li { position: relative; }
+#list-items.sorting li { will-change: transform; }  /* only while dragging: on the iPad it would draw the rows over the scroll bar */
 #list-items li.dragging { box-shadow: 0 10px 28px rgba(0, 0, 0, .28); outline: 2px solid var(--blue);
                           z-index: 5; transition: box-shadow .15s ease; }
 #list-items.sorting li:not(.dragging) { transition: transform .2s ease; }
@@ -295,7 +301,7 @@ body mark.m-orange { background: rgba(255, 149, 0, .42); }
 .note-passage-text .n { color: var(--coral); font-weight: 700; }
 .note-tools { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; flex: none; }
 .note-tools button { min-height: 36px; padding: 4px 10px; font-weight: 600; }
-.note-tools button.active { background: var(--blue); border-color: var(--blue); color: #fff; }
+.note-tools button.active:not(.swatch) { background: var(--blue); border-color: var(--blue); color: #fff; }  /* a colour keeps its colour: a ring shows it is chosen */
 .note-tools .sep { width: 1px; align-self: stretch; background: var(--border); margin: 0 4px; }
 .note-body { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-bottom: 40vh; }
 /* the iPad's keyboard is open (fitToKeyboard): little room, so the extras get smaller */
@@ -341,7 +347,7 @@ button.on#list-all-notes, button.on#remote-notes { color: var(--blue); border-co
 .swatch.m-yellow { background: rgba(255, 204, 0, .8); } .swatch.m-green { background: rgba(52, 199, 89, .75); }
 .swatch.m-blue { background: rgba(10, 132, 255, .7); } .swatch.m-pink { background: rgba(255, 45, 145, .65); }
 .swatch.m-orange { background: rgba(255, 149, 0, .8); } .swatch.m-none { color: var(--muted); font-weight: 800; }
-.marker-colors .swatch.active { outline: 3px solid var(--blue); outline-offset: 2px; }
+.marker-colors .swatch.active, .note-tools .swatch.active { outline: 3px solid var(--blue); outline-offset: 2px; }
 /* the text of a list item as it will be on the screen (Aa in the list) */
 #list-items .fmt-btn { font-weight: 800; font-size: 15px; min-width: 40px; color: var(--muted); }
 #list-items .fmt-btn.on { color: var(--blue); }
@@ -394,8 +400,8 @@ button.on#list-all-notes, button.on#remote-notes { color: var(--blue); border-co
                                              color: #fff; font-weight: 800; }
 .note-doc ul.checklist > li.checked { color: var(--muted); }
 :where(.note-doc) mark { background: rgba(255, 204, 0, .45); color: inherit; font-weight: inherit; border-radius: 2px; }
-.note-doc mark.m-green { background: rgba(52, 199, 89, .38); } .note-doc mark.m-blue { background: rgba(10, 132, 255, .32); }
-.note-doc mark.m-pink { background: rgba(255, 45, 145, .3); } .note-doc mark.m-orange { background: rgba(255, 149, 0, .42); }
+.note-doc mark.m-green { background: rgba(52, 199, 89, .4); } .note-doc mark.m-blue { background: rgba(10, 132, 255, .4); }
+.note-doc mark.m-pink { background: rgba(255, 45, 145, .38); } .note-doc mark.m-orange { background: rgba(255, 149, 0, .42); }
 .marker-icon { background: rgba(255, 204, 0, .7); color: #1F2B3B; padding: 0 4px; border-radius: 3px; font-weight: 800; }
 #list-items .note-btn { font-size: 24px; min-width: 44px; color: var(--blue); }
 
@@ -733,3 +739,6 @@ html.kb-edit .note-body, html.kb-edit .note-passage-text { overscroll-behavior: 
 .lex-credit a { color: inherit; }.lx-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
 .lx-views { display: flex; flex-wrap: wrap; gap: 4px; }
 .lx-views .fmt-opt { padding: 2px 9px; font-size: 12px; }
+/* the + of the Strong's window: a square button with the + in its middle */
+.rel-tick { padding: 0; min-height: 0; display: inline-flex; align-items: center; justify-content: center; }
+.lex-dialog .lex-left { padding-right: 12px; }
