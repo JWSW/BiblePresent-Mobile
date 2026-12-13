@@ -802,6 +802,8 @@ html.kb-edit .note-body, html.kb-edit .note-passage-text { overscroll-behavior: 
   min-height: 24px; max-height: 140px; }
 #ask-go { min-height: 36px; min-width: 36px; padding: 0; border-radius: 999px; font-size: 18px; font-weight: 800; }
 .ask-foot { margin: 6px 2px 0; font-size: 12px; }
+.ask-usage { display: block; margin-top: 2px; }
+.ask-usage:empty { display: none; }
 body.tab-ask #addbar { display: none; }
 /* Ask: the chats in a column on the left when there is room */
 #ask-pane { container-type: inline-size; }

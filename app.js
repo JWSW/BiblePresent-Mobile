@@ -3347,7 +3347,36 @@ async function askPost(body) {
   const data = await res.json().catch(() => ({}));
   if (res.status === 403) { store.set("askCode", ""); throw new Error("The access code is not right. Enter it again."); }
   if (!res.ok) throw new Error(data.error || `The Ask server answered ${res.status}.`);
+  if (data.usage) askUsageAdd(data.usage, body.op);
   return data;
+}
+/** The free plan's tokens used today (Groq counts per day, UTC): counted on this device, or for all devices
+    when the server keeps count. A question takes two calls: search words (terms), then the answer. */
+const askDay = () => new Date().toISOString().slice(0, 10);
+function askUsageAdd(u, op) {
+  let s = store.get("askUsage", null);
+  if (!s || s.day !== askDay()) s = { day: askDay(), tokens: 0, cur: 0 };
+  const t = +u.tokens || 0;
+  s.tokens += t;
+  if (op === "terms") s.cur = 0;
+  s.cur = (s.cur || 0) + t;
+  if (op === "answer") s.last = s.cur;
+  s.perDay = +u.tokensPerDay || s.perDay || null;
+  s.all = Number.isFinite(+u.tokensToday) && u.tokensToday != null ? +u.tokensToday : null;
+  store.set("askUsage", s);
+  renderAskUsage();
+}
+function renderAskUsage() {
+  const box = $("ask-usage");
+  if (!box) return;
+  const s = store.get("askUsage", null);
+  if (!s || s.day !== askDay() || !s.perDay) { box.textContent = ""; return; }
+  const n = (x) => Math.round(x).toLocaleString();
+  const used = s.all != null ? s.all : s.tokens, left = Math.max(0, s.perDay - used);
+  const per = s.last || 7000;
+  box.textContent = `Free plan today${s.all != null ? "" : " (this device)"}: ${n(used)} of ${n(s.perDay)} tokens used`
+    + ` · about ${n(Math.floor(left / per))} questions left` + (s.last ? ` · the last one took ${n(s.last)}` : "")
+    + ". It starts again at midnight UTC (01:00 in winter, 02:00 in summer here).";
 }
 /** A search result's paragraph as plain text (Message Hub's marks and line codes out). */
 const hitText = (t) => String(t || "").replace(/[\u0002\u0003]/g, "").replace(/[\u001f\r]+/g, " ").replace(/@@|%[#%]/g, " ")
@@ -3734,6 +3763,7 @@ function initAsk() {
   $("ask-out").addEventListener("scroll", askPopClose, { passive: true });
   $("ask-nb").href = NOTEBOOK_URL;
   renderAsk();
+  renderAskUsage();
 }
 function showHelp() {
   showDialog(`<h2>Help</h2><div class="help" id="help"></div>
