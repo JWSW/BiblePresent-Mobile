@@ -486,6 +486,9 @@ body.connected .prep-only { display: none !important; }
 .seg button.active { background: var(--blue); border-color: var(--blue); color: #fff; }
 button.live { background: var(--coral); border-color: var(--coral); color: #fff; }
 #list-items li.live { outline: 3px solid var(--coral); outline-offset: -3px; }
+/* tapped, the laptop has not shown it yet */
+#list-items li.pending { outline: 2px dashed var(--coral); outline-offset: -2px; animation: pending 1s ease-in-out infinite alternate; }
+@keyframes pending { from { outline-color: var(--coral); } to { outline-color: transparent; } }
 #list-items li.done .label, #list-items li.done .snip { color: var(--muted); }
 #list-items li.done .num { color: var(--muted); }
 

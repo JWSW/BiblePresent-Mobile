@@ -1303,6 +1303,7 @@ function showMyLists() {
 }
 function renderList() {
   if (conn.info) return renderRemote();
+  if (dragging) return;  // redrawn when the drag ends
   const list = currentList(), ul = $("list-items");
   ul.innerHTML = "";
   let num = 0;
@@ -3763,11 +3764,13 @@ function appVersion() {
 /** Drag an item by its grip. The item lifts and follows the finger (it is only moved visually,
     so iPadOS keeps tracking the finger); the other items glide out of the way; on release it
     settles into its new place. Near the top/bottom edge the list scrolls along. */
-let dragging = false;
+let dragging = false, dragEnd = null;
 function startDrag(e, li, grip, onDrop) {
+  if (dragging && dragEnd) dragEnd();  // a drag whose finger was lost: ended now, not stuck for ever
   if (dragging) return;
   e.preventDefault();
   dragging = true;
+  try { grip.setPointerCapture(e.pointerId); } catch { /* the drag works without it */ }
   const ul = $("list-items");
   const items = [...ul.children];
   const from = items.indexOf(li);
@@ -3795,18 +3798,41 @@ function startDrag(e, li, grip, onDrop) {
     });
   };
   const schedule = () => { if (!frame) frame = requestAnimationFrame(render); };
-  const scroller = setInterval(() => {
-    const r = ul.getBoundingClientRect();
-    const s = lastY < r.top + 50 ? -12 : lastY > r.bottom - 50 ? 12 : 0;
-    if (s) { ul.scrollTop += s; schedule(); }
-  }, 16);
+  // near the top or bottom the list scrolls along: slowly at the start of the edge zone, faster deeper in
+  let scroller = 0, lastT = 0, carry = 0;
+  const autoScroll = (t) => {
+    const dt = lastT ? Math.min(50, t - lastT) : 16;
+    lastT = t;
+    const r = ul.getBoundingClientRect(), zone = Math.min(90, r.height / 4);
+    const depth = lastY < r.top + zone ? lastY - (r.top + zone) : lastY > r.bottom - zone ? lastY - (r.bottom - zone) : 0;
+    if (depth) {
+      const speed = Math.min(1.6, 0.12 + (Math.abs(depth) / zone) * 0.9);  // px per ms
+      carry += Math.sign(depth) * speed * dt;
+      const whole = Math.trunc(carry);
+      if (whole) {
+        carry -= whole;
+        const before = ul.scrollTop;
+        ul.scrollTop = before + whole;
+        if (ul.scrollTop !== before) schedule();
+      }
+    } else carry = 0;
+    scroller = requestAnimationFrame(autoScroll);
+  };
+  scroller = requestAnimationFrame(autoScroll);
   const move = (ev) => { if (ev.pointerId === e.pointerId) { lastY = ev.clientY; schedule(); } };
+  const hidden = () => { if (document.visibilityState === "hidden") end(); };
+  let ended = false;
   const end = (ev) => {
     if (ev && ev.pointerId !== undefined && ev.pointerId !== e.pointerId) return;
+    if (ended) return;
+    ended = true;
+    dragEnd = null;
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", end);
     window.removeEventListener("pointercancel", end);
-    clearInterval(scroller);
+    grip.removeEventListener("lostpointercapture", end);
+    document.removeEventListener("visibilitychange", hidden);
+    cancelAnimationFrame(scroller);
     cancelAnimationFrame(frame);
     render();
     // settle: glide into the new slot, then rebuild the list in the new order
@@ -3825,6 +3851,9 @@ function startDrag(e, li, grip, onDrop) {
   window.addEventListener("pointermove", move, { passive: true });
   window.addEventListener("pointerup", end);
   window.addEventListener("pointercancel", end);
+  grip.addEventListener("lostpointercapture", end);
+  document.addEventListener("visibilitychange", hidden);
+  dragEnd = end;
   schedule();
 }
 function showItem(it) {
@@ -3846,9 +3875,10 @@ function listAsText(list) {
 }
 /** The same file format as the Windows app's Save list / Open list. */
 function listAsFile(list) {
-  const service = screenItems(list.items).map((it) => isNote(it) ? { ref: "Text", ...toService(it) } : it.kind === "sermon"
+  // with the bold, colours and marker of each item (the laptop's Open list takes them)
+  const service = screenItems(list.items).map((it) => isNote(it) ? { ref: "Text", ...toService(it) } : withFmt(it.kind === "sermon"
     ? { ref: itemLabel(it), kind: "sermon", code: it.code, v1: it.v1, v2: it.v2 }
-    : { ref: `${BOOKS_NL[it.b]} ${it.c}:${range(it.v1, it.v2)}`, b: it.b, c: it.c, v1: it.v1, v2: it.v2 });
+    : { ref: `${BOOKS_NL[it.b]} ${it.c}:${range(it.v1, it.v2)}`, b: it.b, c: it.c, v1: it.v1, v2: it.v2 }, it.fmt));
   const name = (list.name || "Bible Present list").replace(/[\\/:*?"<>|]+/g, "-").trim();
   return new File([JSON.stringify({ name: list.name, service }, null, 2)], `${name}.json`, { type: "application/json" });
 }
@@ -5467,22 +5497,33 @@ async function showLaptopBackups() {
     and checks the result straight away instead of relying on the live stream alone. */
 let cmdSeq = 0;
 async function cmd(action, extra = {}) {
-  // numbered (rising also across reloads), so the laptop can ignore a tap that arrives after a newer one
+  // numbered (rising also across reloads), so the laptop can ignore a tap that arrives after a newer one.
+  // Resolves to true when the laptop got it.
   cmdSeq = Math.max(cmdSeq + 1, Date.now());
-  extra = { sid: deviceId(), seq: cmdSeq, ...extra };
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 5000);
-  try {
-    const res = await fetch("api/cmd", { method: "POST", signal: ctl.signal, cache: "no-store",
-      headers: { "Content-Type": "application/json", "X-BP-Token": conn.token || "" },
-      body: JSON.stringify({ action, ...extra }) });
-    if (res.status === 401) askCode("", "Enter the code shown on the laptop.");
-    else if (!res.ok) toast("The laptop did not accept that.");
-    else setTimeout(refreshState, 150);
-  } catch {
-    toast("The laptop does not answer. Same Wi-Fi?");
-    openStream();
-  } finally { clearTimeout(timer); }
+  const body = JSON.stringify({ action, sid: deviceId(), seq: cmdSeq, ...extra });
+  const t0 = Date.now();
+  for (let attempt = 0; ; attempt++) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 5000);
+    try {
+      const res = await fetch("api/cmd", { method: "POST", signal: ctl.signal, cache: "no-store",
+        headers: { "Content-Type": "application/json", "X-BP-Token": conn.token || "" }, body });
+      if (res.status === 401) { askCode("", "Enter the code shown on the laptop."); return false; }
+      if (!res.ok) { toast("The laptop did not accept that."); return false; }
+      setTimeout(refreshState, 150);
+      return true;
+    } catch (err) {
+      // no network at once (the iPad just woke up, its Wi-Fi is coming back): once more, a moment later.
+      // Same number: if the first one did arrive after all, the laptop sees nothing new.
+      if (attempt === 0 && !(err && err.name === "AbortError") && Date.now() - t0 < 3000) {
+        await new Promise((ok) => setTimeout(ok, 1200));
+        continue;
+      }
+      toast("The laptop does not answer. Same Wi-Fi?");
+      openStream();
+      return false;
+    } finally { clearTimeout(timer); }
+  }
 }
 
 function offerHandoff() {
@@ -5587,6 +5628,7 @@ function renderRemote() {
     if (noteSession && noteSession.all && r.live.item && r.live.item !== f.item && !$("note-body").contains(document.activeElement)) scrollNotesTo(r.live.item);
   }
   if (dragging) return;  // the list is redrawn when the drag ends
+  if (conn.pending && r.live.on_air && r.live.item === conn.pending.id) conn.pending = null;  // it is there
   ul.innerHTML = "";
   let i = 0;
   for (const w of weave(r.service, consolePlan())) {
@@ -5633,9 +5675,16 @@ function renderRemote() {
     body.append(el("div", "label", it.label), el("div", "snip", it.snippet || ""));
     if (w.planned && w.planned.note) body.append(noteLine(w.planned.note, () => inAllNotes(it.id) || editConsoleNote(w)));
     body.title = "Tap to put this on the screen";
+    li.classList.toggle("pending", pendingItem() === it.id && !li.classList.contains("live"));
     body.onclick = () => {
       followNext(it.id);
-      cmd("present_item", { id: it.id, label: it.label });
+      conn.pending = { id: it.id, at: Date.now() };
+      li.classList.add("pending");
+      setTimeout(renderRemote, PENDING_MS + 100);
+      cmd("present_item", { id: it.id, label: it.label }).then((ok) => {
+        followAnswered(ok);
+        if (!ok && conn.pending && conn.pending.id === it.id) { conn.pending = null; renderRemote(); }
+      });
       if (noteSession && noteSession.all) scrollNotesTo(it.id);  // All notes open: go to this passage there too
     };
     if (it.kind === "text") li.classList.add("note", "screen");
@@ -5713,8 +5762,19 @@ function consoleMove(from, to) {
     item: the list item tapped (All notes went there already). */
 function followNext(item) {
   const pos = conn.remote && conn.remote.live.pos;
-  conn.follow = { before: JSON.stringify(pos || null), until: Date.now() + 2000,
+  // no time limit until the laptop has the command: news from before it must not take the left side back
+  conn.follow = { before: JSON.stringify(pos || null), until: Infinity,
                   item: item !== undefined ? item : conn.remote && conn.remote.live.item };
+}
+/** The laptop got the command (ok) or not: follow within 2 s (also when the screen did not change), or not at all. */
+function followAnswered(ok) {
+  if (!conn.follow) return;
+  if (ok) conn.follow.until = Date.now() + 2000; else conn.follow = null;
+}
+/** The list item tapped last, while the laptop has not shown it yet (for a few seconds at most). */
+const PENDING_MS = 8000;
+function pendingItem() {
+  return conn.pending && Date.now() - conn.pending.at < PENDING_MS ? conn.pending.id : null;
 }
 /** The console's list as list items, and where entry w is in it (the plan is made to match it first). */
 function consoleItems(w) {
@@ -5739,7 +5799,7 @@ function consoleOffScreen(w) {
   if (isNote(it)) delete it.screen; else it.study = true;
   const plan = keepPlan(items), kept = plan[at];
   conn.remote.service = conn.remote.service.filter((x) => x.id !== w.item.id);  // at once; then the laptop
-  cmd("remove", { id: w.item.id });
+  cmd("remove", { id: w.item.id, label: w.item.label });
   refreshConsoleNotes();
   toastUndo(isNote(it) ? "Off the screen: kept as a note" : `Study only: ${itemLabel(it)} is off the laptop's list, kept in your notes`, () => {
     const back = weave(conn.remote.service, consolePlan()).find((x) => x.note === kept);
@@ -6129,8 +6189,8 @@ async function init() {
   $("connect-btn").onclick = () => connectDialog(false);  // not the click event: that would mean "restore"
   $("back-btn").onclick = backToLists;
   $("addbar-live").onclick = presentSelection;
-  $("ctl-next").onclick = () => { followNext(); cmd("next"); };
-  $("ctl-prev").onclick = () => { followNext(); cmd("prev"); };
+  $("ctl-next").onclick = () => { followNext(); cmd("next").then(followAnswered); };
+  $("ctl-prev").onclick = () => { followNext(); cmd("prev").then(followAnswered); };
   $("ctl-blank").onclick = () => cmd("blank");
 
   await loadBible(state.bibleId);
