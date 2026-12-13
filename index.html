@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=1.53">
+<link rel="stylesheet" href="style.css?v=1.54">
 <title>Bible Present Mobile</title>
 </head>
 <body>
@@ -107,6 +107,8 @@
       <div class="ask-main">
       <div class="ask-top">
         <span class="col-title">ASK <span class="beta">beta</span></span>
+        <button id="ask-meter" class="ask-meter hidden" type="button" aria-label="The AI's free allowance left today">
+          <span class="ask-meter-bar"><span id="ask-meter-fill"></span></span><span id="ask-meter-text"></span></button>
         <button id="ask-chats-btn" class="ghost small" title="Earlier chats on this device">Chats</button>
         <button id="ask-new" class="ghost small">＋ New chat</button>
       </div>
@@ -301,6 +303,6 @@
 
 <div id="overlay" class="overlay hidden"><div class="dialog" id="dialog"></div></div>
 <div id="toast" role="status"></div>
-<script src="app.js?v=1.53"></script>
+<script src="app.js?v=1.54"></script>
 </body>
 </html>

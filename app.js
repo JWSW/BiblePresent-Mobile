@@ -3355,11 +3355,11 @@ async function askPost(body) {
 const askDay = () => new Date().toISOString().slice(0, 10);
 function askUsageAdd(u, op) {
   let s = store.get("askUsage", null);
-  if (!s || s.day !== askDay()) s = { day: askDay(), tokens: 0, cur: 0 };
+  if (!s || s.day !== askDay()) s = { day: askDay(), tokens: 0, cur: 0, last: s && s.last };  // a new day: the size of a question stays
   const t = +u.tokens || 0;
   s.tokens += t;
   if (op === "terms") s.cur = 0;
-  s.cur = (s.cur || 0) + t;
+  if (op !== "usage") s.cur = (s.cur || 0) + t;
   if (op === "answer") s.last = s.cur;
   s.perDay = +u.tokensPerDay || s.perDay || null;
   s.all = Number.isFinite(+u.tokensToday) && u.tokensToday != null ? +u.tokensToday : null;
@@ -3367,16 +3367,31 @@ function askUsageAdd(u, op) {
   renderAskUsage();
 }
 function renderAskUsage() {
-  const box = $("ask-usage");
+  const box = $("ask-usage"), meter = $("ask-meter");
   if (!box) return;
   const s = store.get("askUsage", null);
-  if (!s || s.day !== askDay() || !s.perDay) { box.textContent = ""; return; }
+  if (!s || s.day !== askDay() || !s.perDay) { box.textContent = ""; meter.classList.add("hidden"); return; }
   const n = (x) => Math.round(x).toLocaleString();
   const used = s.all != null ? s.all : s.tokens, left = Math.max(0, s.perDay - used);
-  const per = s.last || 7000;
-  box.textContent = `Free plan today${s.all != null ? "" : " (this device)"}: ${n(used)} of ${n(s.perDay)} tokens used`
-    + ` · about ${n(Math.floor(left / per))} questions left` + (s.last ? ` · the last one took ${n(s.last)}` : "")
+  const per = s.last || 7000, questions = Math.floor(left / per), part = left / s.perDay;
+  const detail = `Free plan today${s.all != null ? "" : " (this device)"}: ${n(used)} of ${n(s.perDay)} tokens used`
+    + ` · about ${n(questions)} questions left` + (s.last ? ` · the last one took ${n(s.last)}` : "")
     + ". It starts again at midnight UTC (01:00 in winter, 02:00 in summer here).";
+  box.textContent = detail;
+  // the bar: what is left today, like a battery
+  meter.classList.remove("hidden");
+  meter.title = detail;
+  meter.classList.toggle("low", part < 0.4);
+  meter.classList.toggle("empty", part < 0.15);
+  $("ask-meter-fill").style.width = `${Math.round(part * 100)}%`;
+  $("ask-meter-text").textContent = questions ? `${n(questions)} question${questions === 1 ? "" : "s"} left today` : "Used up for today";
+}
+/** The day's count from the server (all devices, with its KV), when the Ask tab is opened: at most every 20 s. */
+let askUsageAt = 0;
+async function askUsageRefresh() {
+  if (!store.get("askCode", "") || !navigator.onLine || Date.now() - askUsageAt < 20000) return;
+  askUsageAt = Date.now();
+  try { await askPost({ op: "usage", question: "-" }); } catch { /* an older server: the bar comes after a question */ }
 }
 /** A search result's paragraph as plain text (Message Hub's marks and line codes out). */
 const hitText = (t) => String(t || "").replace(/[\u0002\u0003]/g, "").replace(/[\u001f\r]+/g, " ").replace(/@@|%[#%]/g, " ")
@@ -3764,6 +3779,7 @@ function initAsk() {
   $("ask-nb").href = NOTEBOOK_URL;
   renderAsk();
   renderAskUsage();
+  $("ask-meter").onclick = () => { askUsageAt = 0; askUsageRefresh(); toast($("ask-usage").textContent); };
 }
 function showHelp() {
   showDialog(`<h2>Help</h2><div class="help" id="help"></div>
@@ -5997,6 +6013,7 @@ function setTab(tab) {
   $("sermons-pane").classList.toggle("hidden", tab !== "sermons");
   $("ask-pane").classList.toggle("hidden", tab !== "ask");
   document.body.classList.toggle("tab-ask", tab === "ask");  // the bar of a selected passage: not over Ask
+  if (tab === "ask") askUsageRefresh();
   paintSelection();
 }
 function setMode(mode) {
