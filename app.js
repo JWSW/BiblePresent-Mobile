@@ -3477,12 +3477,14 @@ async function askSources(terms, langs) {
   return out;
 }
 /** The answer as html: paragraphs, **bold**, and [47-0412 ¶14] as numbered citations (the number of the source). */
+/** References as [47-0412 ¶14]: some models write them as 【47-0412 ¶14】 (and other brackets). */
+const askBrackets = (text) => String(text || "").replace(/[【〔［]([^】〕］\n]*¶[^】〕］\n]*)[】〕］]/g, "[$1]");
 function askHtml(answer, sources) {
-  const idx = new Map(sources.map((s, i) => [`${s.code}/${s.n}`, i]));
-  return esc(answer).split(/\n{2,}/).map((p) => `<p>${p.replace(/\n/g, "<br>")
+  const idx = new Map(sources.map((s, i) => [`${String(s.code).toUpperCase()}/${s.n}`, i]));
+  return esc(askBrackets(answer)).split(/\n{2,}/).map((p) => `<p>${p.replace(/\n/g, "<br>")
     .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
-    .replace(/\[([^\]]*\d{2}-\d{4}[^\]]*)\]/g, (all, inner) => {
-      const refs = [...inner.matchAll(/(\d{2}-\d{4}[A-Za-z]?)\s*¶\s*(\d+)/g)];
+    .replace(/\[([^\]]*(?:\d{2}-\d{4}|CAB-\d+)[^\]]*)\]/gi, (all, inner) => {
+      const refs = [...inner.matchAll(/(\d{2}-\d{4}[A-Za-z]?|CAB-\d+)\s*¶\s*(\d+)/gi)];
       if (!refs.length) return all;
       return refs.map(([m, code, n]) => {
         const i = idx.get(`${code.toUpperCase()}/${n}`);
@@ -3673,7 +3675,7 @@ async function askQuestion(qIn) {
     step(`Reading ${sources.length} paragraphs and writing the answer…`);
     const { answer, used, followups } = await askPost({ op: "answer", question, history, lang: got.lang,
       sources: sources.map(({ ref, title, text }) => ({ ref, title, text })) });
-    askChat.turns.push({ question, text: answer, sources: sources.slice(0, used || sources.length),  // the server may use only the best ones
+    askChat.turns.push({ question, text: askBrackets(answer), sources: sources.slice(0, used || sources.length),  // the server may use only the best ones
                          followups: Array.isArray(followups) ? followups.filter((f) => typeof f === "string").slice(0, 3) : [] });
     askPending = null;
     askSaveChat();
