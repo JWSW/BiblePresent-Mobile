@@ -3671,7 +3671,7 @@ async function askQuestion(qIn) {
     const sources = await askSources(terms, langs);
     if (!sources.length) throw new Error(`Nothing was found in the sermons for: ${shown.map((w) => `“${w}”`).join(", ") || "(no search words)"}. Try other words.`);
     step(`Reading ${sources.length} paragraphs and writing the answer…`);
-    const { answer, used, followups } = await askPost({ op: "answer", question, history,
+    const { answer, used, followups } = await askPost({ op: "answer", question, history, lang: got.lang,
       sources: sources.map(({ ref, title, text }) => ({ ref, title, text })) });
     askChat.turns.push({ question, text: answer, sources: sources.slice(0, used || sources.length),  // the server may use only the best ones
                          followups: Array.isArray(followups) ? followups.filter((f) => typeof f === "string").slice(0, 3) : [] });
