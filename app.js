@@ -5365,7 +5365,8 @@ function askCode(prefill, error) {
     background, Wi-Fi power saving), so the laptop sends a heartbeat every few seconds and a
     watchdog reconnects as soon as it stays away. */
 function applyState(s) {
-  if (!s || (conn.remote && s.version < conn.remote.version)) return;  // never go back to older news
+  // never go back to older news (of the same run of the laptop's server: after a restart its news is new)
+  if (!s || (conn.remote && s.boot === conn.remote.boot && s.version < conn.remote.version)) return;
   conn.remote = s;
   conn.lastNews = Date.now();
   $("conn").classList.remove("lost");
@@ -5464,7 +5465,11 @@ async function showLaptopBackups() {
 
 /** A command for the laptop. Never waits long (a slow request must not hold up the next one),
     and checks the result straight away instead of relying on the live stream alone. */
+let cmdSeq = 0;
 async function cmd(action, extra = {}) {
+  // numbered (rising also across reloads), so the laptop can ignore a tap that arrives after a newer one
+  cmdSeq = Math.max(cmdSeq + 1, Date.now());
+  extra = { sid: deviceId(), seq: cmdSeq, ...extra };
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 5000);
   try {
@@ -5630,16 +5635,16 @@ function renderRemote() {
     body.title = "Tap to put this on the screen";
     body.onclick = () => {
       followNext(it.id);
-      cmd("present_item", { id: it.id });
+      cmd("present_item", { id: it.id, label: it.label });
       if (noteSession && noteSession.all) scrollNotesTo(it.id);  // All notes open: go to this passage there too
     };
     if (it.kind === "text") li.classList.add("note", "screen");
     const del = el("button", "del", "✕");
     del.title = "Remove from the service list";
-    del.onclick = () => cmd("remove", { id: it.id });
+    del.onclick = () => cmd("remove", { id: it.id, label: it.label });
     const fmtBtn = formatButton(it, () => openFormat({ item: fromService(it), label: it.label, save: (fmt) => {
       it.fmt = fmt;  // shown at once; the laptop keeps it
-      cmd("format", { id: it.id, fmt });
+      cmd("format", { id: it.id, label: it.label, fmt });
     } }));
     const numEl = el("span", "num num-toggle", it.done && !li.classList.contains("live") ? "✓" : i);
     numEl.title = it.kind === "text" ? "Tap to take this note off the screen (it stays a note)"
