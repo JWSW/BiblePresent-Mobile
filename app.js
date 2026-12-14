@@ -3503,7 +3503,7 @@ async function askOnline(lang, terms, pages) {
   }
   return out.sort((x, y) => y.score - x.score).slice(0, 60);
 }
-async function askSources(terms, langs) {
+async function askSources(terms, langs, byMeaning = []) {
   const per = await Promise.all(langs.map(async (l, i) => {
     const ts = terms[l] || [];
     if (!ts.length) return [];
@@ -3512,35 +3512,187 @@ async function askSources(terms, langs) {
     }
     return askOnline(l, ts, i === 0 ? 2 : 1);
   }));
-  const all = new Map();  // each language's scores from 0 to 1 (its best: 1), added up
+  // each language's word search scored from 0 to 1 (its best: 1), their average; plus meaning search (0 to 1)
+  const all = new Map(), lists = per.filter((list) => list.length).length || 1;
+  const entry = (x) => { const key = `${x.code}/${x.n}`; if (!all.has(key)) all.set(key, { code: x.code, n: x.n, score: 0, byLang: {} }); return all.get(key); };
   per.forEach((list, i) => {
     const top = list.length ? list[0].score : 1;
     for (const x of list) {
-      const key = `${x.code}/${x.n}`, a = all.get(key) || { code: x.code, n: x.n, score: 0, byLang: {} };
-      a.score += x.score / top;
+      const a = entry(x);
+      a.score += x.score / top / lists;
       a.byLang[langs[i]] = x;
-      all.set(key, a);
     }
   });
+  for (const x of byMeaning) entry(x).score += x.score;
   const ranked = [...all.values()].sort((a, b) => b.score - a.score), best = ranked.length ? ranked[0].score : 0;
-  const perSermon = new Map(), out = [];
+  const perSermon = new Map(), picked = [];  // at most 2 per sermon; a few more than needed (a text may be missing)
   for (const f of ranked) {
-    if (out.length >= ASK_MAX || f.score < best * 0.15) break;
+    if (picked.length >= ASK_MAX + 6 || f.score < best * 0.15) break;
     if ((perSermon.get(f.code) || 0) >= 2) continue;
-    let lang = null, text = "", title = "";  // the text in the first language (the question's) that has it
-    for (const l of langs) {
-      const x = f.byLang[l];
-      if (x && x.text) { lang = l; text = x.text; title = x.title; break; }
-      if (onDevice && !conn.info && onDevice.has(`${l}/${f.code}`)) {
-        const p = (await cachedParas(l, f.code).catch(() => [])).find(([n]) => n === f.n);
-        if (p) { lang = l; text = p[1]; break; }
-      }
-    }
-    if (!text) continue;
     perSermon.set(f.code, (perSermon.get(f.code) || 0) + 1);
-    out.push({ ref: `${f.code} ¶${f.n}`, code: f.code, n: f.n, lang, title: title || sermonTitle(f.code, lang) || "", text: text.slice(0, 2500) });
+    picked.push(f);
   }
+  const texts = await Promise.all(picked.map(async (f) => {
+    for (const l of langs) {  // the text in the first language (the question's) that has it
+      const x = f.byLang[l];
+      if (x && x.text) return { lang: l, text: x.text, title: x.title };
+    }
+    // found by meaning only: from this device, else from Message Hub (the question's language first, else English)
+    for (const l of [...langs, "en"].filter((y, i, a) => a.indexOf(y) === i)) {
+      if (!(state.sermonIndex[f.code] || {})[l] && l !== "en") continue;
+      const text = await askParaText(l, f.code, f.n).catch(() => "");
+      if (text) return { lang: l, text, title: "" };
+    }
+    return null;
+  }));
+  const out = [];
+  picked.forEach((f, i) => {
+    const t = texts[i];
+    if (!t || out.length >= ASK_MAX) return;
+    out.push({ ref: `${f.code} ¶${f.n}`, code: f.code, n: f.n, lang: t.lang, title: t.title || sermonTitle(f.code, t.lang) || "",
+               text: t.text.slice(0, 2500) });
+  });
   return out;
+}
+/** One paragraph's text: from this device, else from Message Hub (the sermon is then kept, as when it is opened). */
+async function askParaText(lang, code, n) {
+  const key = `${lang}/${code}`;
+  let paras = onDevice && !conn.info && onDevice.has(key) ? await cachedParas(lang, code).catch(() => []) : [];
+  if (!paras.length && navigator.onLine) {
+    if (!(paraCache[key] || []).length) {
+      const res = await fetch(blocksUrl(lang, code));
+      if (!res.ok) return "";
+      paraCache[key] = ((await res.json()).blocks || []).map((b) => [b.blockNumber, cleanText(b.blockText)]);
+    }
+    paras = paraCache[key];
+  }
+  const p = paras.find(([m]) => m === n);
+  return p && p[1].length >= 80 ? p[1] : "";
+}
+
+/* Meaning search: a "meaning fingerprint" of every English paragraph (tools/build_meaning.py), made smaller (384 numbers
+   of 1 byte), downloaded once (about 38 MB) and kept on the device. The question's fingerprint comes from the Ask server
+   (the same model, bge-m3; it is multilingual, so a Dutch question finds English paragraphs about the same).
+   Paragraphs that mean the same are found too when they use other words than the question. */
+const MEANING_FILE = "data/meaning-en-1.bin", MEANING_CACHE = "bp-meaning";
+const meaningUrl = () => new URL(MEANING_FILE, conn.info ? "https://jwsw.github.io/BiblePresent-Mobile/" : location.href).href;
+let meaning = null, meaningJob = null;
+const meaningDl = { got: 0, total: 0, error: "" };
+function meaningParse(buf) {
+  const dv = new DataView(buf);
+  if (new TextDecoder().decode(new Uint8Array(buf, 0, 4)) !== "BPM1") throw new Error("not a meaning file");
+  const hl = dv.getUint32(4, true), h = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, hl)));
+  const k = h.k, n = h.n;
+  let at = 8 + hl;
+  const P = new Float32Array(buf, at, 1024 * k); at += 4096 * k;
+  const scale = new Float32Array(buf, at, k); at += 4 * k;
+  const sermon = new Uint16Array(buf, at, n); at += 2 * n;
+  const num = new Uint16Array(buf, at, n); at += 2 * n;
+  return { ...h, P, scale, sermon, num, x: new Int8Array(buf, at, n * k) };
+}
+function meaningShow() {
+  const el = $("ask-meaning");
+  if (!el) return;
+  el.textContent = meaning ? "" : meaningDl.error ? `Searching by meaning is not available yet (${meaningDl.error}).`
+    : meaningDl.total ? `Downloading the meaning search: ${Math.round(meaningDl.got / 1e6)} of ${Math.round(meaningDl.total / 1e6)} MB…` : "";
+}
+/** The meaning file: from the device, else downloaded (once). */
+function meaningLoad() {
+  if (meaning) return Promise.resolve(meaning);
+  if (!meaningJob) meaningJob = (async () => {
+    const url = meaningUrl(), cache = await caches.open(MEANING_CACHE);
+    let res = await cache.match(url), blob;
+    if (res) blob = await res.blob();
+    else {
+      meaningDl.error = "";
+      res = await fetch(url, { cache: "no-store" });
+      if (!res.ok) throw new Error(`the file: ${res.status}`);
+      meaningDl.total = +res.headers.get("Content-Length") || 38e6;
+      meaningDl.got = 0;
+      const parts = [], rd = res.body.getReader();
+      for (;;) {
+        const { done, value } = await rd.read();
+        if (done) break;
+        parts.push(value);
+        meaningDl.got += value.length;
+        meaningShow();
+      }
+      blob = new Blob(parts);
+      await cache.put(url, new Response(blob));
+      for (const r of await cache.keys()) if (r.url !== url) await cache.delete(r);  // an older version
+    }
+    meaning = meaningParse(await blob.arrayBuffer());
+    meaningShow();
+    return meaning;
+  })().catch((e) => { meaningJob = null; meaningDl.error = e.message || String(e); meaningShow(); throw e; });
+  return meaningJob;
+}
+const meaningOnDevice = async () => !!meaning || !!(await (await caches.open(MEANING_CACHE)).match(meaningUrl()));
+/** The paragraphs closest in meaning to q (the question's fingerprint): the best `top`, scored 0 (the last) to 1 (the best). */
+function meaningSearch(m, q, top = 60) {
+  const k = m.k, w = new Float32Array(k);
+  for (let i = 0; i < 1024; i++) {  // the question in the same main directions
+    const qi = q[i], row = i * k;
+    for (let j = 0; j < k; j++) w[j] += qi * m.P[row + j];
+  }
+  for (let j = 0; j < k; j++) w[j] *= m.scale[j];
+  const n = m.n, x = m.x, s = new Float32Array(n);
+  for (let i = 0, o = 0; i < n; i++, o += k) {
+    let t = 0;
+    for (let j = 0; j < k; j++) t += x[o + j] * w[j];
+    s[i] = t;
+  }
+  const best = [];  // the best `top`, kept sorted (fast: most paragraphs are below the last one)
+  for (let i = 0; i < n; i++) {
+    if (best.length === top && s[i] <= s[best[top - 1]]) continue;
+    let at = best.length < top ? best.length : top - 1;
+    while (at > 0 && s[best[at - 1]] < s[i]) at--;
+    best.splice(at, 0, i);
+    if (best.length > top) best.pop();
+  }
+  const hi = s[best[0]], lo = s[best[best.length - 1]], span = hi - lo || 1;
+  return best.map((i) => ({ code: m.codes[m.sermon[i]], n: m.num[i], score: (s[i] - lo) / span }));
+}
+/** Meaning search for a question: [] while the file is not on the device yet (it is then downloaded meanwhile).
+    The precise step (on unless switched off): the best 200 checked against their full fingerprints at the Ask server;
+    when that does not answer within 4 seconds, the device's own order. */
+const askPreciseOn = () => store.get("askPrecise", true);
+let askMeaningLast = null;  // how the last meaning search went (shown under Ask)
+async function askMeaning(text) {
+  if (!("caches" in window)) return [];
+  if (!(await meaningOnDevice())) { meaningLoad().catch(() => {}); return []; }
+  const t0 = performance.now();
+  const [m, emb] = await Promise.all([meaningLoad(), askPost({ op: "embed", texts: [text] })]);
+  const q = emb.vectors && emb.vectors[0];
+  if (!q || q.length !== 1024) return [];
+  const own = meaningSearch(m, q, 200);
+  askMeaningLast = { precise: false, ms: 0, changed: 0 };
+  if (!askPreciseOn()) return own.slice(0, 60);
+  const t1 = performance.now();
+  try {
+    const r = await Promise.race([
+      askPost({ op: "rerank", vector: q.map((x) => Math.round(x * 1e5) / 1e5), ids: own.map((x) => `${x.code}/${x.n}`) }),
+      new Promise((_, no) => setTimeout(() => no(new Error("no answer within 4 s")), 4000))]);
+    const ranked = (r.ranked || []).slice(0, 60);
+    if (ranked.length < 16) throw new Error("the full fingerprints are not (all) at the server");
+    const hi = ranked[0].score, lo = ranked[ranked.length - 1].score, span = hi - lo || 1;
+    const out = ranked.map((x) => { const [code, n] = x.id.split("/"); return { code, n: +n, score: (x.score - lo) / span }; });
+    const before = new Set(own.slice(0, 16).map((x) => `${x.code}/${x.n}`));
+    askMeaningLast = { precise: true, ms: Math.round(performance.now() - t1), total: Math.round(performance.now() - t0),
+                       changed: out.slice(0, 16).filter((x) => !before.has(`${x.code}/${x.n}`)).length };
+    return out;
+  } catch (e) {
+    askMeaningLast = { precise: false, error: e.message || String(e) };
+    return own.slice(0, 60);
+  }
+}
+function askPreciseShow() {
+  const a = $("ask-precise");
+  if (!a) return;
+  const L = askMeaningLast;
+  a.textContent = `Precise meaning search: ${askPreciseOn() ? "on" : "off"}`;
+  a.title = !L ? "" : L.precise ? `The last question: the precise step took ${L.ms} ms and changed ${L.changed} of the best 16 paragraphs.`
+    : L.error ? `The last question: the precise step did not work (${L.error}).` : "The last question: without the precise step.";
 }
 /** The answer as html: paragraphs, **bold**, and [47-0412 ¶14] as numbered citations (the number of the source). */
 /** References as [47-0412 ¶14]: some models write them as 【47-0412 ¶14】 (and other brackets). */
@@ -3725,6 +3877,9 @@ async function askQuestion(qIn) {
   const history = askChat.turns.slice(-2).map((t) => ({ q: t.question, a: t.text.replace(/\s*\[[^\]]*¶[^\]]*\]/g, "").slice(0, 1200) }));
   try {
     const langs = SERMON_LANGS.slice(0, 3);  // the languages searched (this device's sermon languages)
+    // meaning search alongside (a follow-up question with the one before it: "what does he mean by that?")
+    const byMeaning = askMeaning(history.length ? `${history[history.length - 1].q}\n${question}` : question)
+      .catch((e) => { console.warn("Ask: meaning search:", e); return []; });
     const got = await askPost({ op: "terms", question, langs, history });
     const terms = got.terms || {};
     if (langs.includes(got.lang)) langs.sort((x, y) => (y === got.lang) - (x === got.lang));  // the question's language first
@@ -3736,7 +3891,8 @@ async function askQuestion(qIn) {
     const shown = [...new Set(langs.flatMap((l) => terms[l] || []))];
     const here = langs.filter((l) => isComplete(l));
     step(`Searching the sermons${here.length ? ` (${here.map(langTag).join(", ")}: every paragraph, on this device)` : ""}: ${shown.join(", ")}…`);
-    const sources = await askSources(terms, langs);
+    const sources = await askSources(terms, langs, await byMeaning);
+    askPreciseShow();
     if (!sources.length) throw new Error(`Nothing was found in the sermons for: ${shown.map((w) => `“${w}”`).join(", ") || "(no search words)"}. Try other words.`);
     step(`Reading ${sources.length} paragraphs and writing the answer…`);
     const { answer, used, followups } = await askPost({ op: "answer", question, history, lang: got.lang,
@@ -3795,6 +3951,13 @@ function initAsk() {
     $("ask-q").focus();
   };
   $("ask-recode").onclick = (e) => { e.preventDefault(); $("ask-code-box").classList.toggle("hidden"); };
+  $("ask-precise").onclick = (e) => {  // to compare: the same question with and without the precise step
+    e.preventDefault();
+    store.set("askPrecise", !askPreciseOn());
+    askPreciseShow();
+    toast(askPreciseOn() ? "Precise meaning search on: the best 200 are checked at the Ask server (about a second)."
+      : "Precise meaning search off: the device's own order (a little faster, slightly less precise).");
+  };
   $("ask-new").onclick = () => { askChat = null; askPending = null; $("ask-chats").classList.add("hidden"); renderAsk(); $("ask-q").focus(); };
   $("ask-chats-btn").onclick = () => { const b = $("ask-chats"); b.classList.toggle("hidden"); if (!b.classList.contains("hidden")) renderAskChats(); };
   $("ask-out").addEventListener("scroll", askPopClose, { passive: true });
@@ -6035,7 +6198,12 @@ function setTab(tab) {
   $("sermons-pane").classList.toggle("hidden", tab !== "sermons");
   $("ask-pane").classList.toggle("hidden", tab !== "ask");
   document.body.classList.toggle("tab-ask", tab === "ask");  // the bar of a selected passage: not over Ask
-  if (tab === "ask") askUsageRefresh();
+  if (tab === "ask") {
+    askUsageRefresh();
+    if (store.get("askCode", "") && navigator.onLine && "caches" in window) meaningLoad().catch(() => {});  // downloaded once, in the background
+    meaningShow();
+    askPreciseShow();
+  }
   paintSelection();
 }
 function setMode(mode) {
