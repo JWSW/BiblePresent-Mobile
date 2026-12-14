@@ -757,6 +757,7 @@ html.kb-edit .note-body, html.kb-edit .note-passage-text { overscroll-behavior: 
 #ask-meter-fill { display: block; height: 100%; width: 0; background: #3fae6a; border-radius: 5px; transition: width .4s ease; }
 .ask-meter.low #ask-meter-fill { background: #e0a030; }
 .ask-meter.empty #ask-meter-fill { background: var(--coral); }
+.ask-meter.paid .ask-meter-bar { display: none; }  /* paid per use: no allowance to fill */
 #ask-meter-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ask-top .beta { font-size: 10px; color: var(--blue); margin-left: 4px; }
 .ask-chats { background: var(--field); border: 1px solid var(--border); border-radius: 10px; padding: 6px 10px; margin-bottom: 6px; max-height: 40%; overflow-y: auto; }

@@ -3361,8 +3361,17 @@ function askUsageAdd(u, op) {
   if (op === "terms") s.cur = 0;
   if (op !== "usage") s.cur = (s.cur || 0) + t;
   if (op === "answer") s.last = s.cur;
-  s.perDay = +u.tokensPerDay || s.perDay || null;
+  s.perDay = +u.tokensPerDay || null;
   s.all = Number.isFinite(+u.tokensToday) && u.tokensToday != null ? +u.tokensToday : null;
+  if (u.cost != null) {  // a paid model (Claude): dollars instead of a free allowance
+    s.paid = true;
+    s.cost = (s.cost || 0) + (+u.cost || 0);
+    s.costToday = u.costToday != null ? +u.costToday : null;
+    s.costMonth = u.costMonth != null ? +u.costMonth : null;
+    if (op === "terms") s.curCost = 0;
+    if (op !== "usage") s.curCost = (s.curCost || 0) + (+u.cost || 0);
+    if (op === "answer") s.lastCost = s.curCost;
+  } else if (op !== "usage" || s.perDay) s.paid = false;
   store.set("askUsage", s);
   renderAskUsage();
 }
@@ -3370,6 +3379,19 @@ function renderAskUsage() {
   const box = $("ask-usage"), meter = $("ask-meter");
   if (!box) return;
   const s = store.get("askUsage", null);
+  if (s && s.day === askDay() && s.paid) {  // Claude: what it cost, no allowance
+    const usd = (x) => `$${x < 1 ? x.toFixed(3) : x.toFixed(2)}`;
+    const today = s.costToday != null ? s.costToday : s.cost || 0;
+    const detail = `Claude (paid per use), estimated: ${usd(today)} today${s.costToday != null ? "" : " (this device)"}`
+      + (s.costMonth != null ? ` · ${usd(s.costMonth)} this month` : "") + (s.lastCost ? ` · the last question ${usd(s.lastCost)}` : "") + ".";
+    box.textContent = detail;
+    meter.classList.remove("hidden", "low", "empty");
+    meter.classList.add("paid");
+    meter.title = detail;
+    $("ask-meter-text").textContent = `${usd(today)} today` + (s.costMonth != null ? ` · ${usd(s.costMonth)} this month` : "");
+    return;
+  }
+  meter.classList.remove("paid");
   if (!s || s.day !== askDay() || !s.perDay) { box.textContent = ""; meter.classList.add("hidden"); return; }
   const n = (x) => Math.round(x).toLocaleString();
   const used = s.all != null ? s.all : s.tokens, left = Math.max(0, s.perDay - used);
@@ -3416,7 +3438,7 @@ function askOwnWords(q) {
    more of the words, or with a whole phrase, scores higher, and a long paragraph does not win just by being long.
    Otherwise Message Hub's results for each search word (its first pages) are scored the same way. The best 12 go to the
    AI, at most 2 per sermon; a paragraph found in more languages ranks higher; its text in the question's language. */
-const ASK_MAX = 12, ASK_PARAS = 180000;  // about the number of paragraphs in a language (to weigh Message Hub's counts)
+const ASK_MAX = 16, ASK_PARAS = 180000;  // the server may use fewer (Groq's free plan: 8)  // about the number of paragraphs in a language (to weigh Message Hub's counts)
 const askIdf = (df, n) => Math.log(1 + (n - df + 0.5) / (df + 0.5));
 const askKeyWords = (t) => searchWords(t).filter((w) => w.length > 2 && !ASK_STOP.has(w));
 async function askLocal(ix, terms) {
