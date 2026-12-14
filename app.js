@@ -3438,7 +3438,7 @@ function askOwnWords(q) {
    more of the words, or with a whole phrase, scores higher, and a long paragraph does not win just by being long.
    Otherwise Message Hub's results for each search word (its first pages) are scored the same way. The best 12 go to the
    AI, at most 2 per sermon; a paragraph found in more languages ranks higher; its text in the question's language. */
-const ASK_MAX = 16, ASK_PARAS = 180000;  // the server may use fewer (Groq's free plan: 8)  // about the number of paragraphs in a language (to weigh Message Hub's counts)
+const ASK_MAX = 16, ASK_WIDE = 40, ASK_PARAS = 180000;  // the server may use fewer (Groq's free plan: 8)  // about the number of paragraphs in a language (to weigh Message Hub's counts)
 const askIdf = (df, n) => Math.log(1 + (n - df + 0.5) / (df + 0.5));
 const askKeyWords = (t) => searchWords(t).filter((w) => w.length > 2 && !ASK_STOP.has(w));
 async function askLocal(ix, terms) {
@@ -3503,7 +3503,7 @@ async function askOnline(lang, terms, pages) {
   }
   return out.sort((x, y) => y.score - x.score).slice(0, 60);
 }
-async function askSources(terms, langs, byMeaning = []) {
+async function askSources(terms, langs, byMeaning = [], max = ASK_MAX) {
   const per = await Promise.all(langs.map(async (l, i) => {
     const ts = terms[l] || [];
     if (!ts.length) return [];
@@ -3527,8 +3527,8 @@ async function askSources(terms, langs, byMeaning = []) {
   const ranked = [...all.values()].sort((a, b) => b.score - a.score), best = ranked.length ? ranked[0].score : 0;
   const perSermon = new Map(), picked = [];  // at most 2 per sermon; a few more than needed (a text may be missing)
   for (const f of ranked) {
-    if (picked.length >= ASK_MAX + 6 || f.score < best * 0.15) break;
-    if ((perSermon.get(f.code) || 0) >= 2) continue;
+    if (picked.length >= max + 6 || f.score < best * (max > ASK_MAX ? 0.08 : 0.15)) break;
+    if ((perSermon.get(f.code) || 0) >= (max > ASK_MAX ? 3 : 2)) continue;
     perSermon.set(f.code, (perSermon.get(f.code) || 0) + 1);
     picked.push(f);
   }
@@ -3548,11 +3548,20 @@ async function askSources(terms, langs, byMeaning = []) {
   const out = [];
   picked.forEach((f, i) => {
     const t = texts[i];
-    if (!t || out.length >= ASK_MAX) return;
+    if (!t || out.length >= max) return;
     out.push({ ref: `${f.code} ¶${f.n}`, code: f.code, n: f.n, lang: t.lang, title: t.title || sermonTitle(f.code, t.lang) || "",
                text: t.text.slice(0, 2500) });
   });
   return out;
+}
+const askFetching = new Map();  // sermons being fetched (one fetch per sermon)
+let askSlots = 0;
+const askWaiting = [];
+/** At most 6 sermons fetched at a time. */
+async function askSlot(job) {
+  if (askSlots >= 6) await new Promise((r) => askWaiting.push(r));
+  askSlots++;
+  try { return await job(); } finally { askSlots--; const next = askWaiting.shift(); if (next) next(); }
 }
 /** One paragraph's text: from this device, else from Message Hub (the sermon is then kept, as when it is opened). */
 async function askParaText(lang, code, n) {
@@ -3560,11 +3569,13 @@ async function askParaText(lang, code, n) {
   let paras = onDevice && !conn.info && onDevice.has(key) ? await cachedParas(lang, code).catch(() => []) : [];
   if (!paras.length && navigator.onLine) {
     if (!(paraCache[key] || []).length) {
-      const res = await fetch(blocksUrl(lang, code));
-      if (!res.ok) return "";
-      paraCache[key] = ((await res.json()).blocks || []).map((b) => [b.blockNumber, cleanText(b.blockText)]);
+      if (!askFetching.has(key)) askFetching.set(key, askSlot(async () => {
+        const res = await fetch(blocksUrl(lang, code));
+        if (res.ok) paraCache[key] = ((await res.json()).blocks || []).map((b) => [b.blockNumber, cleanText(b.blockText)]);
+      }).finally(() => askFetching.delete(key)));
+      await askFetching.get(key);
     }
-    paras = paraCache[key];
+    paras = paraCache[key] || [];
   }
   const p = paras.find(([m]) => m === n);
   return p && p[1].length >= 80 ? p[1] : "";
@@ -3891,11 +3902,14 @@ async function askQuestion(qIn) {
     const shown = [...new Set(langs.flatMap((l) => terms[l] || []))];
     const here = langs.filter((l) => isComplete(l));
     step(`Searching the sermons${here.length ? ` (${here.map(langTag).join(", ")}: every paragraph, on this device)` : ""}: ${shown.join(", ")}…`);
-    const sources = await askSources(terms, langs, await byMeaning);
+    // a list, quotes or an overview: more paragraphs (the server may use fewer: Groq's free plan 8)
+    const wide = ["list", "quotes", "overview"].includes(got.kind);
+    const most = +got.maxSources || (wide ? ASK_WIDE : ASK_MAX);  // what the server reads (a few more: some may lack a text)
+    const sources = await askSources(terms, langs, await byMeaning, Math.min(wide ? ASK_WIDE : ASK_MAX, Math.max(most, 8)));
     askPreciseShow();
     if (!sources.length) throw new Error(`Nothing was found in the sermons for: ${shown.map((w) => `“${w}”`).join(", ") || "(no search words)"}. Try other words.`);
     step(`Reading ${sources.length} paragraphs and writing the answer…`);
-    const { answer, used, followups } = await askPost({ op: "answer", question, history, lang: got.lang,
+    const { answer, used, followups } = await askPost({ op: "answer", question, history, lang: got.lang, wide,
       sources: sources.map(({ ref, title, text }) => ({ ref, title, text })) });
     askChat.turns.push({ question, text: askBrackets(answer), sources: sources.slice(0, used || sources.length),  // the server may use only the best ones
                          followups: Array.isArray(followups) ? followups.filter((f) => typeof f === "string").slice(0, 3) : [] });
