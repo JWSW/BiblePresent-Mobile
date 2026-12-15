@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=1.57">
+<link rel="stylesheet" href="style.css?v=1.58">
 <title>Bible Present Mobile</title>
 </head>
 <body>
@@ -122,9 +122,13 @@
         <textarea id="ask-q" rows="1" placeholder="Ask about the sermons…" enterkeyhint="send"></textarea>
         <button id="ask-go" class="primary" title="Ask" aria-label="Ask">↑</button>
       </div>
+      <div class="ask-opts">
+        <label class="switch" title="On: the best 200 paragraphs of meaning search are checked once more at the Ask server, with the full fingerprints (about 0.3 s). Off: the device's own order."><input type="checkbox" id="ask-precise" role="switch" checked><span class="switch-ui"></span>Precise meaning search</label>
+        <span id="ask-precise-info" class="ask-opt-info"></span>
+        <label id="ask-model-box" class="ask-model hidden">Model <select id="ask-model" class="small"></select></label>
+      </div>
       <p class="hint ask-foot">An AI can be wrong: check the sources. Sent: your question, the earlier ones of this chat and the paragraphs found.
         <a href="#" id="ask-recode">Access code…</a> · <a id="ask-nb" target="_blank" rel="noopener">NotebookLM ↗</a>
-        · <a href="#" id="ask-precise">Precise meaning search: on</a>
         <span id="ask-usage" class="ask-usage"></span> <span id="ask-meaning" class="ask-usage"></span></p>
       </div>
      </div>
@@ -304,6 +308,6 @@
 
 <div id="overlay" class="overlay hidden"><div class="dialog" id="dialog"></div></div>
 <div id="toast" role="status"></div>
-<script src="app.js?v=1.57"></script>
+<script src="app.js?v=1.58"></script>
 </body>
 </html>

@@ -3342,13 +3342,33 @@ const HELP = [
 const NOTEBOOK_URL = "https://notebook.google.com/notebook/c48021a1-6900-486f-8b4c-58461d5091f2";
 const askUrl = () => store.get("askUrl", "") || SYNC_URL.replace("//bp-sync.", "//bp-ask.");
 async function askPost(body) {
+  const model = store.get("askModel", "");  // chosen in the picker (otherwise the server's default)
   const res = await fetch(`${askUrl()}/ask`, { method: "POST", headers: { "Content-Type": "application/json" },
-                                             body: JSON.stringify({ code: store.get("askCode", ""), ...body }) });
+                                             body: JSON.stringify({ code: store.get("askCode", ""), ...(model ? { model } : {}), ...body }) });
   const data = await res.json().catch(() => ({}));
   if (res.status === 403) { store.set("askCode", ""); throw new Error("The access code is not right. Enter it again."); }
   if (!res.ok) throw new Error(data.error || `The Ask server answered ${res.status}.`);
+  if (data.models && Array.isArray(data.models.list)) { store.set("askModels", data.models); renderAskModels(); }
   if (data.usage) askUsageAdd(data.usage, body.op);
   return data;
+}
+/** The model picker: the models the Ask server has a key for (its "usage" answer; kept for when offline).
+    Claude's models need a Claude key at the server (ask-server/SETUP.md); a newer one: its CLAUDE_MODELS setting. */
+const askModels = () => { const m = store.get("askModels", null); return m && Array.isArray(m.list) ? m : { list: [], default: "" }; };
+function askModelNow() {
+  const m = askModels(), c = store.get("askModel", "");
+  return m.list.some((x) => x.id === c) ? c : m.default;
+}
+function renderAskModels() {
+  const sel = $("ask-model");
+  if (!sel) return;
+  const { list } = askModels();
+  $("ask-model-box").classList.toggle("hidden", !list.length);
+  sel.innerHTML = list.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}${x.paid ? ", paid" : ""}</option>`).join("");
+  sel.value = askModelNow();
+  sel.disabled = list.length < 2;
+  $("ask-model-box").title = list.length < 2 ? "The Ask server has one model set up. With a Claude key there (ask-server/SETUP.md), Claude's models can be chosen here."
+    : "Which AI answers. Claude's models are paid per question: Haiku about $0.002, Sonnet about $0.03, Opus about $0.06.";
 }
 /** The free plan's tokens used today (Groq counts per day, UTC): counted on this device, or for all devices
     when the server keeps count. A question takes two calls: search words (terms), then the answer. */
@@ -3698,12 +3718,13 @@ async function askMeaning(text) {
   }
 }
 function askPreciseShow() {
-  const a = $("ask-precise");
-  if (!a) return;
+  const box = $("ask-precise");
+  if (!box) return;
   const L = askMeaningLast;
-  a.textContent = `Precise meaning search: ${askPreciseOn() ? "on" : "off"}`;
-  a.title = !L ? "" : L.precise ? `The last question: the precise step took ${L.ms} ms and changed ${L.changed} of the best 16 paragraphs.`
-    : L.error ? `The last question: the precise step did not work (${L.error}).` : "The last question: without the precise step.";
+  box.checked = askPreciseOn();
+  $("ask-precise-info").textContent = !L ? "" : L.precise ? `last question: ${(L.ms / 1000).toFixed(1)} s, ${L.changed} of the best 16 changed`
+    : L.error ? "last question: it did not work, the device's own order was used" : "";
+  $("ask-precise-info").title = L && L.error ? L.error : "";
 }
 /** The answer as html: paragraphs, **bold**, and [47-0412 ¶14] as numbered citations (the number of the source). */
 /** References as [47-0412 ¶14]: some models write them as 【47-0412 ¶14】 (and other brackets). */
@@ -3730,12 +3751,12 @@ async function askOpen(s) {
   await openSermon(s.code, s.n, s.lang);
 }
 /* The chat shown, and earlier chats (this device, the last 15; the paragraphs' texts shortened). */
-let askChat = null;      // {id, turns: [{question, text, sources, followups}]}
+let askChat = null;      // {id, turns: [{question, text, sources, followups, model}]}
 let askPending = null;   // {question, status, error}: the question being answered
 const askChats = () => store.get("askChats", []);
 function askSaveChat() {
   if (!askChat || !askChat.turns.length) return;
-  const slim = { id: askChat.id, t: Date.now(), turns: askChat.turns.map((x) => ({ question: x.question, text: x.text, followups: x.followups || [],
+  const slim = { id: askChat.id, t: Date.now(), turns: askChat.turns.map((x) => ({ question: x.question, text: x.text, followups: x.followups || [], model: x.model || "",
     sources: x.sources.map(({ ref, code, n, lang, title, text }) => ({ ref, code, n, lang, title, text: String(text || "").slice(0, 500) })) })) };
   store.set("askChats", [slim, ...askChats().filter((c) => c.id !== slim.id)].slice(0, 15));
 }
@@ -3809,7 +3830,7 @@ function askTurnEl(x, last) {
   add.onclick = () => addItem({ kind: "note", text: askNoteHtml(x) });
   bar.append(copy, add);
   const src = el("details", "ask-src");
-  src.append(el("summary", "", `Sources · ${x.sources.length}`));
+  src.append(el("summary", "", `Sources · ${x.sources.length}${x.model ? ` · answered by ${x.model}` : ""}`));
   x.sources.forEach((s, i) => {
     const row = el("div", "ask-src-row");
     row.innerHTML = `<a class="ask-ref name">${esc(s.title || s.code)} ¶${s.n}</a>
@@ -3909,10 +3930,11 @@ async function askQuestion(qIn) {
     askPreciseShow();
     if (!sources.length) throw new Error(`Nothing was found in the sermons for: ${shown.map((w) => `“${w}”`).join(", ") || "(no search words)"}. Try other words.`);
     step(`Reading ${sources.length} paragraphs and writing the answer…`);
-    const { answer, used, followups } = await askPost({ op: "answer", question, history, lang: got.lang, wide,
+    const { answer, used, followups, model } = await askPost({ op: "answer", question, history, lang: got.lang, wide,
       sources: sources.map(({ ref, title, text }) => ({ ref, title, text })) });
     askChat.turns.push({ question, text: askBrackets(answer), sources: sources.slice(0, used || sources.length),  // the server may use only the best ones
-                         followups: Array.isArray(followups) ? followups.filter((f) => typeof f === "string").slice(0, 3) : [] });
+                         followups: Array.isArray(followups) ? followups.filter((f) => typeof f === "string").slice(0, 3) : [],
+                         model: typeof model === "string" ? model.slice(0, 80) : "" });
     askPending = null;
     askSaveChat();
   } catch (e) {
@@ -3965,13 +3987,21 @@ function initAsk() {
     $("ask-q").focus();
   };
   $("ask-recode").onclick = (e) => { e.preventDefault(); $("ask-code-box").classList.toggle("hidden"); };
-  $("ask-precise").onclick = (e) => {  // to compare: the same question with and without the precise step
-    e.preventDefault();
-    store.set("askPrecise", !askPreciseOn());
+  $("ask-precise").onchange = () => {  // to compare: the same question with and without the precise step
+    store.set("askPrecise", $("ask-precise").checked);
+    askMeaningLast = null;
     askPreciseShow();
     toast(askPreciseOn() ? "Precise meaning search on: the best 200 are checked at the Ask server (about a second)."
       : "Precise meaning search off: the device's own order (a little faster, slightly less precise).");
   };
+  $("ask-model").onchange = () => {
+    const sel = $("ask-model");
+    store.set("askModel", sel.value);
+    askUsageAt = 0;
+    askUsageRefresh();  // the bar or the costs of this model
+    toast(`Questions now go to ${sel.selectedOptions[0] ? sel.selectedOptions[0].textContent : sel.value}.`);
+  };
+  renderAskModels();
   $("ask-new").onclick = () => { askChat = null; askPending = null; $("ask-chats").classList.add("hidden"); renderAsk(); $("ask-q").focus(); };
   $("ask-chats-btn").onclick = () => { const b = $("ask-chats"); b.classList.toggle("hidden"); if (!b.classList.contains("hidden")) renderAskChats(); };
   $("ask-out").addEventListener("scroll", askPopClose, { passive: true });
