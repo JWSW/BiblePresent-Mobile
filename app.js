@@ -3425,7 +3425,7 @@ function renderAskUsage() {
       meter.classList.toggle("low", part < 0.25);
       meter.classList.toggle("empty", part < 0.1);
       $("ask-meter-fill").style.width = `${Math.round(part * 100)}%`;
-      $("ask-meter-text").textContent = `${usd(left)} of ${usd(s.credit)} left`;
+      $("ask-meter-text").textContent = `${usd(s.creditSpent)} of ${usd(s.credit)} used`;
     } else {
       meter.classList.add("paid");
       $("ask-meter-text").textContent = `${usd(today)} today` + (s.costMonth != null ? ` · ${usd(s.costMonth)} this month` : "");
@@ -3777,9 +3777,13 @@ let askPending = null;   // {question, status, error}: the question being answer
 const askChats = () => store.get("askChats", []);
 function askSaveChat() {
   if (!askChat || !askChat.turns.length) return;
-  const slim = { id: askChat.id, t: Date.now(), turns: askChat.turns.map((x) => ({ question: x.question, text: x.text, followups: x.followups || [], model: x.model || "",
+  const slim = { id: askChat.id, t: Date.now(), turns: askChat.turns.map((x) => ({ question: x.question, text: x.text, followups: x.followups || [], model: x.model || "", took: x.took,
     sources: x.sources.map(({ ref, code, n, lang, title, text }) => ({ ref, code, n, lang, title, text: String(text || "").slice(0, 500) })) })) };
-  store.set("askChats", [slim, ...askChats().filter((c) => c.id !== slim.id)].slice(0, 15));
+  // the last 30 chats; fewer when the device's storage for the app is full (the oldest go first)
+  const all = [slim, ...askChats().filter((c) => c.id !== slim.id)].slice(0, 30);
+  for (let n = all.length; n >= 1; n = n > 5 ? n - 5 : n - 1) {
+    try { localStorage.setItem("bp.askChats", JSON.stringify(all.slice(0, n))); return; } catch { /* full: fewer */ }
+  }
 }
 const askNoteHtml = (x) => [`<div><b>${esc(x.question)}</b></div>`,
   ...x.text.split(/\n{2,}/).map((p) => `<div>${esc(p).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>")}</div>`)].join("");
@@ -3851,7 +3855,9 @@ function askTurnEl(x, last) {
   add.onclick = () => addItem({ kind: "note", text: askNoteHtml(x) });
   bar.append(copy, add);
   const src = el("details", "ask-src");
-  src.append(el("summary", "", `Sources · ${x.sources.length}${x.model ? ` · answered by ${x.model}` : ""}`));
+  const sec = (ms) => `${(ms / 1000).toFixed(1)} s`;
+  const took = x.took && x.took.answer ? ` · ${sec(x.took.terms + x.took.search + x.took.answer)} (search words ${sec(x.took.terms)}, searching ${sec(x.took.search)}, answer ${sec(x.took.answer)})` : "";
+  src.append(el("summary", "", `Sources · ${x.sources.length}${x.model ? ` · answered by ${x.model}` : ""}${took}`));
   x.sources.forEach((s, i) => {
     const row = el("div", "ask-src-row");
     row.innerHTML = `<a class="ask-ref name">${esc(s.title || s.code)} ¶${s.n}</a>
@@ -3926,14 +3932,17 @@ async function askQuestion(qIn) {
   askPending = { question, status: "Choosing what to search for…" };
   const step = (s) => { askPending.status = s; renderAsk(); askScroll(); };
   step(askPending.status);
-  // the last two questions and answers of this chat: for a follow-up question ("what does he mean by that?")
-  const history = askChat.turns.slice(-2).map((t) => ({ q: t.question, a: t.text.replace(/\s*\[[^\]]*¶[^\]]*\]/g, "").slice(0, 1200) }));
+  // the last questions and answers of this chat: for a follow-up question ("what does he mean by that?")
+  // (the server uses the last 4, each answer up to 4,000 characters; with Groq's free plan 2 and 1,200)
+  const history = askChat.turns.slice(-4).map((t) => ({ q: t.question, a: t.text.replace(/\s*\[[^\]]*¶[^\]]*\]/g, "").slice(0, 4000) }));
+  const t0 = performance.now(), took = {};
   try {
     const langs = SERMON_LANGS.slice(0, 3);  // the languages searched (this device's sermon languages)
     // meaning search alongside (a follow-up question with the one before it: "what does he mean by that?")
     const byMeaning = askMeaning(history.length ? `${history[history.length - 1].q}\n${question}` : question)
       .catch((e) => { console.warn("Ask: meaning search:", e); return []; });
     const got = await askPost({ op: "terms", question, langs, history });
+    took.terms = performance.now() - t0;
     const terms = got.terms || {};
     if (langs.includes(got.lang)) langs.sort((x, y) => (y === got.lang) - (x === got.lang));  // the question's language first
     const own = askOwnWords(question);
@@ -3948,6 +3957,7 @@ async function askQuestion(qIn) {
     const wide = ["list", "quotes", "overview"].includes(got.kind);
     const most = +got.maxSources || (wide ? ASK_WIDE : ASK_MAX);  // what the server reads (a few more: some may lack a text)
     const sources = await askSources(terms, langs, await byMeaning, Math.min(wide ? ASK_WIDE : ASK_MAX, Math.max(most, 8)));
+    took.search = performance.now() - t0 - took.terms;
     askPreciseShow();
     if (!sources.length) throw new Error(`Nothing was found in the sermons for: ${shown.map((w) => `“${w}”`).join(", ") || "(no search words)"}. Try other words.`);
     step(`Reading ${sources.length} paragraphs and writing the answer…`);
@@ -3955,7 +3965,8 @@ async function askQuestion(qIn) {
       sources: sources.map(({ ref, title, text }) => ({ ref, title, text })) });
     askChat.turns.push({ question, text: askBrackets(answer), sources: sources.slice(0, used || sources.length),  // the server may use only the best ones
                          followups: Array.isArray(followups) ? followups.filter((f) => typeof f === "string").slice(0, 3) : [],
-                         model: typeof model === "string" ? model.slice(0, 80) : "" });
+                         model: typeof model === "string" ? model.slice(0, 80) : "",
+                         took: { ...took, answer: performance.now() - t0 - took.terms - took.search } });
     askPending = null;
     askSaveChat();
   } catch (e) {
