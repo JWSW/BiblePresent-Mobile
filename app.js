@@ -660,8 +660,12 @@ async function searchSermons(text, more = false) {
       // on this device: a language whose sermons are all here (or any that has some, without internet)
       for (const l of SEARCH_LANGS) {
         if (!isComplete(l) && (navigator.onLine || !onDeviceCount(l))) continue;
-        if (!lidx[l]) ul.innerHTML = `<li class="info">Preparing the search on this device (${esc(langName(l))})… <span class="idx-pct"></span></li>`;
-        try { h.local[l] = await localIndex(l); } catch { /* then online */ }
+        const job = localIndex(l);
+        if (!(lidx[l] && lidx[l].n === onDeviceCount(l))) {
+          ul.innerHTML = `<li class="info">Loading the search on this device (${esc(langName(l))})… <span class="idx-pct"></span></li>`;
+          paintIndexProgress();
+        }
+        try { h.local[l] = await job; } catch { /* then online */ }
       }
       const first = async (l, match) => {
         const ix = h.local[l];
@@ -688,6 +692,9 @@ async function searchSermons(text, more = false) {
       }
       h.match = match;
       h.total = res.reduce((n, x) => n + x.total, 0);
+      // all on this device: also the count of the other way (exact / all words), to see the difference
+      h.other = words.length > 1 && SEARCH_LANGS.every((l) => h.local[l])
+        ? SEARCH_LANGS.reduce((n, l) => n + localFind(h.local[l], words, match !== 1, year).length, 0) : null;
       await Promise.all(SEARCH_LANGS.map(async (l, i) => {
         const x = res[i];
         if (h.local[l]) { h.next[l] = x.next; return; }
@@ -729,6 +736,7 @@ function renderHits() {
     (h.year ? ` in ${h.year === 9999 ? "other" : h.year}` : "") +
     (!n || h.text.trim().split(/\s+/).length < 2 ? "" : h.match === 1 ? " · exact" :
       h.mode === "exact" ? " · not exact: all words" : " · all words") +
+    (n && h.other != null && h.match === 1 ? ` (all words: ${h.other})` : n && h.other != null && h.mode !== "exact" ? ` (exact: ${h.other})` : "") +
     (h.partial ? " · only the sermons on this device" : h.langs.every((l) => h.local[l]) ? " · on this device" : "");
   for (const q of h.items) {
     const li = el("li");
@@ -912,7 +920,7 @@ function paintSuggest() {
           () => searchAgain({ t: typed.trim(), m: words.length > 1 ? "exact" : searchMode() }), "sh-main")
     : el("span");
   if (waiting.length) {
-    const p = row(ul, `Preparing the search on this device (${waiting.map(langName).join(", ")})…`, null, () => {}, "sh-wait");
+    const p = row(ul, `Loading the search on this device (${waiting.map(langName).join(", ")})…`, null, () => {}, "sh-wait");
     p.classList.add("idx-pct");
     paintIndexProgress();
   }
@@ -956,64 +964,90 @@ function isComplete(lang) {
 }
 function paintIndexProgress() {
   const vals = Object.values(lidxProgress);
-  const pct = vals.length ? `${Math.round(100 * Math.min(...vals))}%` : "";
-  for (const x of document.querySelectorAll(".idx-pct")) x.textContent = pct;
+  // building an index (the first time): how far, and that it is once
+  const pct = vals.length ? `preparing it once (later it loads in a moment): ${Math.round(100 * Math.min(...vals))}%` : "";
+  if (pct) for (const x of document.querySelectorAll(".idx-pct")) x.textContent = pct;
 }
-/** The index of a language (loaded, or built when the sermons on this device changed). */
+/** The index of a language: loaded from its cache; when sermons were added since (one opened, or fetched for Ask),
+    only those are added to it; built from all of them the first time (or when sermons were removed). */
+const codesOnDevice = (lang) => sermonsIn(lang).filter((c) => onDevice && onDevice.has(`${lang}/${c}`));
 function localIndex(lang) {
   if (lidx[lang] && lidx[lang].n === onDeviceCount(lang)) return Promise.resolve(lidx[lang]);
   if (!lidxJob[lang]) {
     lidxJob[lang] = (async () => {
       try {
+        await loadOnDevice();  // (also the sermons the service worker kept since: opened, or fetched for Ask)
         const c = await caches.open(IDX_CACHE);
-        const m = await c.match(`idx/${lang}/meta`);
-        if (m) {
-          const meta = await m.json();
-          const t = meta.v === IDX_VERSION && meta.n === onDeviceCount(lang) ? await c.match(`idx/${lang}/text`) : null;
-          if (t) return (lidx[lang] = makeIndex(await t.text(), meta));
+        let text = lidx[lang] && lidx[lang].text, meta = lidx[lang] && lidx[lang].meta;  // in memory already: only the new ones
+        if (!meta) {
+          const m = await c.match(`idx/${lang}/meta`), t = m && await c.match(`idx/${lang}/text`);
+          if (t) { meta = await m.json(); text = await t.text(); }
         }
-        return (lidx[lang] = await buildIndex(lang));
+        if (meta && meta.v === IDX_VERSION && onDevice) {
+          const now = codesOnDevice(lang), had = new Set(meta.codes);
+          const gone = meta.codes.some((x) => !onDevice.has(`${lang}/${x}`)), add = now.filter((x) => !had.has(x));
+          if (!gone && add.length < 300) {
+            if (add.length) {
+              ({ text, meta } = await indexSermons(lang, add, { text, meta }));
+              saveIndex(lang, text, meta);  // (in the background)
+            }
+            return (lidx[lang] = makeIndex(text, meta));
+          }
+        }
+        const built = await indexSermons(lang, codesOnDevice(lang).sort(), null);
+        await saveIndex(lang, built.text, built.meta);
+        return (lidx[lang] = makeIndex(built.text, built.meta));
       } finally { delete lidxJob[lang]; delete lidxProgress[lang]; paintIndexProgress(); }
     })();
   }
   return lidxJob[lang];
 }
-async function buildIndex(lang) {
-  await loadOnDevice();
+/** The index of these sermons (the plain words of their paragraphs), or an index (from) with them added at its end. */
+async function indexSermons(lang, codes, from) {
   const cache = await caches.open(SERMON_STORE);
-  const codes = sermonsIn(lang).filter((c) => onDevice.has(`${lang}/${c}`)).sort();
-  const chunks = [" "], starts = [], sermon = [], nums = [], df = new Map();
-  let pos = 1;
-  lidxProgress[lang] = 0;
+  const m = from ? from.meta : { codes: [], starts: [], sermon: [], nums: [], df: [] };
+  const chunks = [from ? from.text : " "], starts = m.starts.slice(), sermon = m.sermon.slice(), nums = m.nums.slice();
+  const df = new Map(m.df), all = m.codes.slice();
+  let pos = from ? from.text.length : 1;
+  if (!from) lidxProgress[lang] = 0;
   for (let i = 0; i < codes.length; i++) {
     let data = null;
     try { const res = await cache.match(blocksUrl(lang, codes[i])); if (res) data = await res.json(); } catch { /* skip it */ }
+    const s = all.length;
+    all.push(codes[i]);
     for (const b of (data && data.blocks) || []) {
       const w = plainWords(b.blockText || "");
       if (!w) continue;
-      starts.push(pos); sermon.push(i); nums.push(b.blockNumber);
+      starts.push(pos); sermon.push(s); nums.push(b.blockNumber);
       chunks.push(w, " \n ");
       pos += w.length + 3;
       for (const word of new Set(w.split(" "))) df.set(word, (df.get(word) || 0) + 1);
     }
     if (i % 20 === 19) {  // keep the app responsive
-      lidxProgress[lang] = i / codes.length;
-      paintIndexProgress();
+      if (!from) { lidxProgress[lang] = i / codes.length; paintIndexProgress(); }
       await new Promise((r) => setTimeout(r));
     }
   }
-  const text = chunks.join("");
-  const meta = { v: IDX_VERSION, n: codes.length, codes, starts, sermon, nums, df: [...df] };
+  // added at the end: no longer in date order (the results are sorted then)
+  const meta = { v: IDX_VERSION, n: all.length, codes: all, starts, sermon, nums, df: [...df], sorted: !from || (m.sorted !== false && !codes.length) };
+  return { text: chunks.join(""), meta };
+}
+async function saveIndex(lang, text, meta) {
   try {
     const c = await caches.open(IDX_CACHE);
     await c.put(`idx/${lang}/text`, new Response(text, { headers: { "Content-Type": "text/plain" } }));
     await c.put(`idx/${lang}/meta`, new Response(JSON.stringify(meta), { headers: { "Content-Type": "application/json" } }));
   } catch { /* storage full: it is built again next time */ }
-  return makeIndex(text, meta);
 }
 function makeIndex(text, meta) {
-  return { text, n: meta.n, codes: meta.codes, starts: Uint32Array.from(meta.starts), sermon: Uint16Array.from(meta.sermon),
-           nums: Uint16Array.from(meta.nums), df: new Map(meta.df), words: meta.df.map((x) => x[0]).sort() };
+  return { text, meta, n: meta.n, codes: meta.codes, sorted: meta.sorted !== false, starts: Uint32Array.from(meta.starts),
+           sermon: Uint16Array.from(meta.sermon), nums: Uint16Array.from(meta.nums), df: new Map(meta.df),
+           words: meta.df.map((x) => x[0]).sort() };
+}
+/** The search on this device ready before it is needed: after the start, the index of each language whose sermons
+    are all here, one after the other (loaded in a moment; built only the first time). */
+async function preloadIndexes() {
+  for (const l of SERMON_LANGS) if (isComplete(l)) { try { await localIndex(l); } catch { /* when searching */ } }
 }
 /** The paragraph (its index) a position in the text is in. */
 function paraAt(ix, pos) {
@@ -1045,6 +1079,8 @@ function localFind(ix, words, exact, year) {
     }
     hits.push(k);
   }
+  // sermons added later stand at the end of the index: the results in date order again
+  if (!ix.sorted) hits.sort((a, b) => ix.codes[ix.sermon[a]].localeCompare(ix.codes[ix.sermon[b]]) || ix.nums[a] - ix.nums[b]);
   return hits;
 }
 /** [word, paragraphs] that complete the last (unfinished) word of what is typed, most found first. */
@@ -6523,7 +6559,8 @@ async function init() {
   document.addEventListener("visibilitychange", () => runSync());
   addEventListener("online", () => runSync());
   setInterval(() => { if (document.visibilityState === "visible") runSync(); }, 30000);
-  loadOnDevice().then(loadSermonIndex);  // (the list marks the sermons on this device)
+  loadOnDevice().then(loadSermonIndex)  // (the list marks the sermons on this device)
+    .then(() => setTimeout(preloadIndexes, 1500)).catch(() => {});
   $("sermon-dl").onclick = downloadDialog;
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
