@@ -910,14 +910,17 @@ function paintSuggest() {
   const ul = section(local.length ? "Paragraphs on this device" : "Suggestions");
   const phrase = words.join(" ");
   const ending = /\s$/.test(typed);
+  // what is typed, the way the button next to the field says: exact, or all the words anywhere (its count and its search)
+  const exact = words.length < 2 || searchMode() === "exact";
   let localExact = 0;
-  for (const l of local) localExact += localFind(lidx[l], words, true, 0).length;
+  for (const l of local) localExact += localFind(lidx[l], words, exact, 0).length;
   const online = SERMON_LANGS.filter((l) => !local.includes(l) && !waiting.includes(l));
   const comps = !ending && local.length ? completions(local, words).filter(([w]) => w !== words[words.length - 1]).slice(0, 10) : [];
   // what is typed, exactly (not when only a half-typed word was found nowhere, while it can be completed)
   const exactCount = online.length || localExact || !comps.length
-    ? row(ul, words.length > 1 ? `“${phrase}”` : phrase, online.length ? (local.length ? `${localExact} + …` : "…") : localExact,
-          () => searchAgain({ t: typed.trim(), m: words.length > 1 ? "exact" : searchMode() }), "sh-main")
+    ? row(ul, words.length > 1 && exact ? `“${phrase}”` : words.length > 1 ? `${phrase} (all words)` : phrase,
+          online.length ? (local.length ? `${localExact} + …` : "…") : localExact,
+          () => searchAgain({ t: typed.trim(), m: searchMode() }), "sh-main")
     : el("span");
   if (waiting.length) {
     const p = row(ul, `Loading the search on this device (${waiting.map(langName).join(", ")})…`, null, () => {}, "sh-wait");
@@ -926,14 +929,15 @@ function paintSuggest() {
   }
   for (const [w, n] of comps) {  // the last word, completed (with the words before it in the sermons), most found first
     const full = [...words.slice(0, -1), w].join(" ");
-    row(ul, words.length > 1 ? `“${full}”` : full, n, () => searchAgain({ t: full, m: words.length > 1 ? "exact" : searchMode() }));
+    // (the count: these words together; the search: the way the button says)
+    row(ul, words.length > 1 ? `“${full}”` : full, exact ? n : null, () => searchAgain({ t: full, m: searchMode() }));
   }
   // Message Hub's count of the exact phrase, after a short pause in typing (also the first page of the results)
   clearTimeout(onlineTimer);
   if (online.length && navigator.onLine && phrase.length >= 3) {
     onlineTimer = setTimeout(async () => {
       try {
-        const rs = await Promise.all(online.map((l) => mhSearch(l, typed.trim(), 1, 1)));
+        const rs = await Promise.all(online.map((l) => mhSearch(l, typed.trim(), exact ? 1 : 0, 1)));
         if (seq !== suggestSeq) return;
         const n = rs.reduce((s, r) => s + ((r.pageInfo && r.pageInfo.totalHits) || 0), 0);
         exactCount.textContent = String(localExact + n);
