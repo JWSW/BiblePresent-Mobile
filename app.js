@@ -3388,6 +3388,8 @@ function askUsageAdd(u, op) {
     s.cost = (s.cost || 0) + (+u.cost || 0);
     s.costToday = u.costToday != null ? +u.costToday : null;
     s.costMonth = u.costMonth != null ? +u.costMonth : null;
+    s.credit = +u.credit > 0 ? +u.credit : null;  // the server's CLAUDE_CREDIT, and what it counted since
+    s.creditSpent = s.credit ? +u.creditSpent || 0 : null;
     if (op === "terms") s.curCost = 0;
     if (op !== "usage") s.curCost = (s.curCost || 0) + (+u.cost || 0);
     if (op === "answer") s.lastCost = s.curCost;
@@ -3402,13 +3404,27 @@ function renderAskUsage() {
   if (s && s.day === askDay() && s.paid) {  // Claude: what it cost, no allowance
     const usd = (x) => `$${x < 1 ? x.toFixed(3) : x.toFixed(2)}`;
     const today = s.costToday != null ? s.costToday : s.cost || 0;
-    const detail = `Claude (paid per use), estimated: ${usd(today)} today${s.costToday != null ? "" : " (this device)"}`
-      + (s.costMonth != null ? ` · ${usd(s.costMonth)} this month` : "") + (s.lastCost ? ` · the last question ${usd(s.lastCost)}` : "") + ".";
+    const left = s.credit ? Math.max(0, s.credit - s.creditSpent) : null;
+    const detail = `Claude (paid per use), estimated: `
+      + (s.credit ? `${usd(left)} of ${usd(s.credit)} credit left · ` : "")
+      + `${usd(today)} today${s.costToday != null ? "" : " (this device)"}`
+      + (s.costMonth != null ? ` · ${usd(s.costMonth)} this month` : "") + (s.lastCost ? ` · the last question ${usd(s.lastCost)}` : "")
+      + (s.credit && s.lastCost ? ` · about ${Math.floor(left / s.lastCost).toLocaleString()} more like it` : "")
+      + (s.credit ? ". The exact balance: platform.claude.com → Billing." : ".");
     box.textContent = detail;
     meter.classList.remove("hidden", "low", "empty");
-    meter.classList.add("paid");
     meter.title = detail;
-    $("ask-meter-text").textContent = `${usd(today)} today` + (s.costMonth != null ? ` · ${usd(s.costMonth)} this month` : "");
+    if (s.credit) {  // the credit as a bar, like the free plan's
+      const part = left / s.credit;
+      meter.classList.remove("paid");
+      meter.classList.toggle("low", part < 0.25);
+      meter.classList.toggle("empty", part < 0.1);
+      $("ask-meter-fill").style.width = `${Math.round(part * 100)}%`;
+      $("ask-meter-text").textContent = `${usd(left)} of ${usd(s.credit)} left`;
+    } else {
+      meter.classList.add("paid");
+      $("ask-meter-text").textContent = `${usd(today)} today` + (s.costMonth != null ? ` · ${usd(s.costMonth)} this month` : "");
+    }
     return;
   }
   meter.classList.remove("paid");

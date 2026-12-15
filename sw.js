@@ -1,6 +1,6 @@
 /* Offline support: the app and the Bibles are kept on the device; sermons that were opened are
    remembered too. Bump VERSION when publishing a new version of the web app. */
-const VERSION = "bp-mobile-1.58";
+const VERSION = "bp-mobile-1.59";
 const SERMON_CACHE = "bp-lists-sermons";  // kept across versions
 const OWN_BIBLES = "bp-own-bibles";       // Bibles added from a file on this device: kept across versions
 const MEANING = "bp-meaning";             // meaning search (app.js keeps it itself): kept across versions
