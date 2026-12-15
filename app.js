@@ -3349,11 +3349,13 @@ async function askPost(body) {
   if (res.status === 403) { store.set("askCode", ""); throw new Error("The access code is not right. Enter it again."); }
   if (!res.ok) throw new Error(data.error || `The Ask server answered ${res.status}.`);
   if (data.models && Array.isArray(data.models.list)) { store.set("askModels", data.models); renderAskModels(); }
+  if (data.server) askServer = data.server;
   if (data.usage) askUsageAdd(data.usage, body.op);
   return data;
 }
 /** The model picker: the models the Ask server has a key for (its "usage" answer; kept for when offline).
     Claude's models need a Claude key at the server (ask-server/SETUP.md); a newer one: its CLAUDE_MODELS setting. */
+let askServer = null;  // the server's state from its "usage" answer: {version, kv, credit}
 const askModels = () => { const m = store.get("askModels", null); return m && Array.isArray(m.list) ? m : { list: [], default: "" }; };
 function askModelNow() {
   const m = askModels(), c = store.get("askModel", "");
@@ -3411,7 +3413,10 @@ function renderAskUsage() {
       + (s.costMonth != null ? ` · ${usd(s.costMonth)} this month` : "") + (s.lastCost ? ` · the last question ${usd(s.lastCost)}` : "")
       + (s.credit && s.lastCost ? ` · about ${Math.floor(left / s.lastCost).toLocaleString()} more like it` : "")
       + (s.credit ? ". The exact balance: platform.claude.com → Billing." : ".");
-    box.textContent = detail;
+    // why no credit is shown: CLAUDE_CREDIT missing or not readable, no KV, or an older worker.js
+    const why = s.credit ? "" : !askServer ? " (Credit left: the Ask server's worker.js is older than this app.)"
+      : !askServer.kv ? " (Credit left: needs the KV binding.)" : askServer.credit !== "ok" ? ` (Credit left: CLAUDE_CREDIT is ${askServer.credit}.)` : "";
+    box.textContent = detail + why;
     meter.classList.remove("hidden", "low", "empty");
     meter.title = detail;
     if (s.credit) {  // the credit as a bar, like the free plan's

@@ -841,7 +841,9 @@ body.tab-ask #addbar { display: none; }
 .ask-side-list .ask-chat-row .when { display: none; }
 .ask-side-list .ask-chat-q { color: var(--text); white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 14px; }
 .ask-side-list .ask-chat-row button { visibility: hidden; }
-.ask-side-list .ask-chat-row:hover button, .ask-side-list .ask-chat-row.active button { visibility: visible; }
+.ask-side-list .ask-chat-row.active button { visibility: visible; }
+/* with a mouse also on hover; not on a touch screen, where the first tap would only "hover" (and the chat open on the second) */
+@media (hover: hover) { .ask-side-list .ask-chat-row:hover button { visibility: visible; } }
 .ask-chat-row.active .ask-chat-q { font-weight: 700; }
 @container (min-width: 640px) {
   .ask-side { display: flex; }
