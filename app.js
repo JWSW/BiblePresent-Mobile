@@ -132,7 +132,76 @@ function stampChanged() {
 }
 for (const l of state.lists) { ensureUids(l); listMemo.set(l.id, listHash(l)); }
 
+/** Presenter mode keeps a log on this device: connecting, the live updates dropping and coming back, every
+    command with how long the laptop took, and errors. To find out afterwards what happened during a service.
+    Help (?) → Download log / Send log to the laptop. Kept in localStorage: the last LOG_MAX lines. */
+const LOG_MAX = 3000;
+const plog = { lines: null, timer: 0 };
+function blog(text) {
+  if (!conn.info) return;  // only when presenting
+  if (!plog.lines) plog.lines = store.get("log", []);
+  const d = new Date();
+  const p2 = (n) => String(n).padStart(2, "0");
+  plog.lines.push(`${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:` +
+                  `${p2(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, "0")}  ${text}`);
+  if (plog.lines.length > LOG_MAX) plog.lines.splice(0, plog.lines.length - LOG_MAX);
+  if (!plog.timer) plog.timer = setTimeout(saveLog, 2000);  // not a write for every line
+}
+function saveLog() {
+  clearTimeout(plog.timer);
+  plog.timer = 0;
+  if (!plog.lines) return;
+  try { localStorage.setItem("bp.log", JSON.stringify(plog.lines)); }
+  catch { plog.lines.splice(0, plog.lines.length >> 1); store.set("log", plog.lines); }  // full: keep the newer half
+}
+function logText() {
+  saveLog();
+  const lines = plog.lines || store.get("log", []);
+  return `Bible Present Mobile ${appVersion()} · laptop: ${(conn.info && conn.info.name) || "?"} ` +
+    `(Bible Present ${(conn.info && conn.info.version) || "?"}) · device ${deviceId()}\n${navigator.userAgent}\n\n` +
+    lines.join("\n") + "\n";
+}
+function logFileName() {
+  const d = new Date();
+  const p2 = (n) => String(n).padStart(2, "0");
+  return `bible-present-ipad-log ${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}${p2(d.getMinutes())}.txt`;
+}
+/** The log as a file: the share sheet where there is one (Save to Files, AirDrop, Mail), else a download. */
+async function downloadLog() {
+  const name = logFileName();
+  const file = new File([logText()], name, { type: "text/plain" });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: name }); return; }
+    catch (e) { if (e && e.name === "AbortError") return; }
+  }
+  const a = el("a");
+  a.href = URL.createObjectURL(file);
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 5000);
+}
+async function sendLogToLaptop() {
+  try {
+    const res = await fetch("api/log", { method: "POST", cache: "no-store",
+      headers: { "Content-Type": "application/json", "X-BP-Token": conn.token || "" },
+      body: JSON.stringify({ device: deviceId(), name: logFileName(), text: logText() }) });
+    if (res.status === 404) return toast("This laptop needs Bible Present 1.8.4 or later for that. Download the log instead.");
+    toast(res.ok ? "The log is on the laptop: Settings → App → Open the iPad logs." : "The laptop did not accept the log.");
+  } catch { toast("The laptop does not answer."); }
+}
+window.addEventListener("error", (e) => blog(`ERROR ${e.message} (${String(e.filename || "").split("/").pop()}:${e.lineno})`));
+window.addEventListener("unhandledrejection", (e) => blog(`ERROR (promise) ${(e.reason && (e.reason.stack || e.reason.message)) || e.reason}`));
+window.addEventListener("online", () => blog("network: online"));
+window.addEventListener("offline", () => blog("network: OFFLINE"));
+window.addEventListener("pagehide", saveLog);
+document.addEventListener("visibilitychange", () => {
+  blog(`app ${document.visibilityState === "visible" ? "back in front" : "in the background (or screen off)"}`);
+  if (document.visibilityState === "hidden") saveLog();
+});
+
 function toast(text) {
+  blog(`message: ${text}`);
   const t = $("toast");
   t.textContent = text;
   t.classList.remove("undo");
@@ -4102,6 +4171,19 @@ function showHelp() {
     const ver = el("p", "hint app-version", `Bible Present Mobile ${appVersion()}` +
       (conn.info && conn.info.version ? ` · laptop: Bible Present ${conn.info.version}` : ""));
     box.after(ver);
+    const lines = (plog.lines || store.get("log", [])).length;
+    if (conn.info || lines) {  // presenting: the log, for when something went wrong
+      const row = el("p", "hint log-row", `Log of presenting: ${lines} line${lines === 1 ? "" : "s"} `);
+      const dl = el("button", "ghost small", "Download log");
+      dl.onclick = downloadLog;
+      row.append(dl);
+      if (conn.info) {
+        const send = el("button", "ghost small", "Send to laptop");
+        send.onclick = sendLogToLaptop;
+        row.append(" ", send);
+      }
+      ver.after(row);
+    }
     d.querySelector("#h-close").onclick = closeDialog;
   });
 }
@@ -5690,6 +5772,7 @@ async function initConnected(info) {
     }
   }
   conn.info = info;
+  blog(`START presenting · Bible Present Mobile ${appVersion()} · laptop ${info.name || "?"} (Bible Present ${info.version || "?"}) at ${location.host}`);
   document.body.classList.add("connected");
   API = "mh/";
   $("conn-name").textContent = info.name || "Laptop";
@@ -5727,6 +5810,7 @@ function askCode(prefill, error) {
       const pin = input.value.trim();
       const res = await fetch("api/pair", { method: "POST", headers: { "Content-Type": "application/json" },
                                             body: JSON.stringify({ pin }) }).catch(() => null);
+      blog(`pairing with code: ${res ? res.status : "no answer"}`);
       if (res && res.ok) {
         conn.token = (await res.json()).token;
         store.set("token", conn.token);
@@ -5746,6 +5830,11 @@ function askCode(prefill, error) {
 function applyState(s) {
   // never go back to older news (of the same run of the laptop's server: after a restart its news is new)
   if (!s || (conn.remote && s.boot === conn.remote.boot && s.version < conn.remote.version)) return;
+  const was = conn.remote, live = s.live || {};
+  const sum = `live ${live.ref || "-"}${live.blank ? " (blank)" : ""}${live.on_air === false ? " (output off)" : ""} · preview ${s.preview || "-"} · ${(s.service || []).length} items`;
+  if (!was || was.boot !== s.boot) blog(`state: laptop run ${s.boot}, ${sum}`);
+  else if (sum !== conn.logSum) blog(`state v${s.version}: ${sum}`);
+  conn.logSum = sum;
   conn.remote = s;
   conn.lastNews = Date.now();
   $("conn").classList.remove("lost");
@@ -5754,10 +5843,12 @@ function applyState(s) {
 }
 function openStream() {
   if (conn.events) conn.events.close();
+  blog("live updates: (re)connecting");
   conn.events = new EventSource(`api/events?token=${encodeURIComponent(conn.token)}`);
+  conn.events.onopen = () => blog("live updates: open");
   conn.events.onmessage = (e) => applyState(JSON.parse(e.data));
   conn.events.addEventListener("ping", () => { conn.lastNews = Date.now(); $("conn").classList.remove("lost"); });
-  conn.events.onerror = () => { $("conn").classList.add("lost"); refreshState(); };
+  conn.events.onerror = () => { blog("live updates: ERROR (stream dropped)"); $("conn").classList.add("lost"); refreshState(); };
 }
 async function refreshState() {
   try {
@@ -5765,13 +5856,15 @@ async function refreshState() {
     setTimeout(() => ctl.abort(), 4000);
     const res = await fetch("api/state", { headers: { "X-BP-Token": conn.token }, cache: "no-store", signal: ctl.signal });
     if (res.status === 401) {  // the laptop made a new code
+      blog("state: 401, the laptop's code changed");
       if (conn.events) conn.events.close();
       store.set("token", null);
       askCode("", "The code on the laptop was changed. Enter the new code.");
       return;
     }
     if (res.ok) applyState(await res.json());
-  } catch { $("conn").classList.add("lost"); }
+    else blog(`state: HTTP ${res.status}`);
+  } catch (e) { blog(`state: no answer (${(e && e.name) || e})`); $("conn").classList.add("lost"); }
 }
 function startConnected() {
   conn.lastNews = Date.now();
@@ -5780,6 +5873,7 @@ function startConnected() {
   clearInterval(conn.watchdog);
   conn.watchdog = setInterval(() => {  // no news for 9 s: the stream is stale, reconnect
     if (document.visibilityState === "visible" && Date.now() - conn.lastNews > 9000) {
+      blog(`watchdog: no news for ${Math.round((Date.now() - conn.lastNews) / 1000)} s, reconnecting`);
       $("conn").classList.add("lost");
       openStream();
       refreshState();
@@ -5851,17 +5945,20 @@ async function cmd(action, extra = {}) {
   cmdSeq = Math.max(cmdSeq + 1, Date.now());
   const body = JSON.stringify({ action, sid: deviceId(), seq: cmdSeq, ...extra });
   const t0 = Date.now();
+  const what = `${action}${["id", "ref", "mode", "name", "lang"].filter((k) => extra[k] != null).map((k) => ` ${k}=${(typeof extra[k] === "object" ? JSON.stringify(extra[k]) : String(extra[k])).slice(0, 60)}`).join("")}`;
   for (let attempt = 0; ; attempt++) {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 5000);
     try {
       const res = await fetch("api/cmd", { method: "POST", signal: ctl.signal, cache: "no-store",
         headers: { "Content-Type": "application/json", "X-BP-Token": conn.token || "" }, body });
+      blog(`cmd ${what}: HTTP ${res.status} in ${Date.now() - t0} ms${attempt ? " (2nd try)" : ""}`);
       if (res.status === 401) { askCode("", "Enter the code shown on the laptop."); return false; }
       if (!res.ok) { toast("The laptop did not accept that."); return false; }
       setTimeout(refreshState, 150);
       return true;
     } catch (err) {
+      blog(`cmd ${what}: FAILED after ${Date.now() - t0} ms (${(err && err.name) || err})${attempt ? " (2nd try)" : ""}`);
       // no network at once (the iPad just woke up, its Wi-Fi is coming back): once more, a moment later.
       // Same number: if the first one did arrive after all, the laptop sees nothing new.
       if (attempt === 0 && !(err && err.name === "AbortError") && Date.now() - t0 < 3000) {
