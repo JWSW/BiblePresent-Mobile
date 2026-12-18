@@ -5838,8 +5838,26 @@ function applyState(s) {
   conn.remote = s;
   conn.lastNews = Date.now();
   $("conn").classList.remove("lost");
-  try { renderRemote(); }
+  if (s.web && appVersion() && s.web !== appVersion()) reloadWhenQuiet(s.web);
+  try { renderRemote(true); }
   finally { if (conn.handoff) offerHandoff(); }  // the question about the list always comes, once
+}
+/** The laptop serves a newer version of this page than the one running here (the page stayed open on the iPad
+    while the laptop was updated): reload when nothing is going on. Lists, notes and the code are kept. */
+function reloadWhenQuiet(v) {
+  if (conn.reloadFor === v) return;
+  conn.reloadFor = v;
+  const last = store.get("reloadedFor", null);
+  if (last && last.v === v && Date.now() - last.at < 10 * 60 * 1000) return;  // tried just now: no loop
+  blog(`the laptop serves version ${v}, this page is ${appVersion()}: reloading when quiet`);
+  const tryIt = () => {
+    const quiet = !dragging && !noteSession && $("overlay").classList.contains("hidden") && !listBusy() && !pendingItem();
+    if (!quiet) return setTimeout(tryIt, 2000);
+    store.set("reloadedFor", { v, at: Date.now() });
+    toast("Updating to the laptop's newer version…");
+    setTimeout(() => location.reload(), 700);
+  };
+  setTimeout(tryIt, 1500);
 }
 function openStream() {
   if (conn.events) conn.events.close();
@@ -6061,9 +6079,50 @@ function openAllConsoleNotes() {
                                         items: wovenItems(conn.remote.service, consolePlan()).map(fromPlan) }) });
 }
 
-function renderRemote() {
+/* The console's list is touched while the laptop sends news (someone works on the laptop too, the screen
+   moves on): rebuilding it under a finger loses the tap and stops the scrolling. So news only re-marks the rows
+   (live, waiting, presented) unless the list itself changed, and a rebuild waits until the finger is off the
+   list and it stopped scrolling. */
+const listTouch = { down: 0, at: 0 };
+function watchListTouch() {
+  const ul = $("list-items");
+  if (ul.dataset.watched) return;
+  ul.dataset.watched = "1";
+  ul.addEventListener("pointerdown", () => { listTouch.down = Date.now(); }, { passive: true });
+  const up = () => { if (listTouch.down) { listTouch.down = 0; listTouch.at = Date.now(); } };
+  addEventListener("pointerup", up, { passive: true });
+  addEventListener("pointercancel", up, { passive: true });
+  ul.addEventListener("scroll", () => { listTouch.at = Date.now(); }, { passive: true });
+}
+function listBusy() {
+  const now = Date.now();
+  return (listTouch.down && now - listTouch.down < 10000) || now - listTouch.at < 600;
+}
+/** What the list shows, apart from the marks that change as the screen moves on (live, waiting, presented). */
+function consoleListKey(r) {
+  if (noteSession) return null;  // a note is open: its row is marked as being edited, always redraw
+  return JSON.stringify([r.service.map((x) => [x.id, x.label, x.snippet, x.kind, x.fmt]), consolePlan()]);
+}
+/** The marks only: live, waiting for the laptop, presented (✓). */
+function markConsoleRows(r) {
+  for (const li of $("list-items").children) {
+    const id = li.dataset.id;
+    if (!id) continue;
+    const it = r.service.find((x) => String(x.id) === id);
+    if (!it) continue;
+    const live = !!(r.live.on_air && String(r.live.item) === id);
+    li.classList.toggle("live", live);
+    li.classList.toggle("done", !!it.done);
+    li.classList.toggle("pending", String(pendingItem()) === id && !live);
+    const num = li.querySelector(".num");
+    if (num && li.dataset.n) num.textContent = it.done && !live ? "✓" : li.dataset.n;
+  }
+}
+
+function renderRemote(fromLaptop = false) {
   const r = conn.remote, ul = $("list-items");
   if (!r) return;
+  watchListTouch();
   paintLive();
   // The iPad asked for this (item, Next, Previous): show it on the left too, once the laptop has moved
   const f = conn.follow;
@@ -6075,6 +6134,16 @@ function renderRemote() {
   }
   if (dragging) return;  // the list is redrawn when the drag ends
   if (conn.pending && r.live.on_air && r.live.item === conn.pending.id) conn.pending = null;  // it is there
+  paintConsoleBar(r);
+  const key = consoleListKey(r);
+  if (fromLaptop && ul.children.length && (key !== null && key === conn.listKey || listBusy())) {
+    markConsoleRows(r);
+    if (key !== conn.listKey && !conn.listRetry) {  // changed, but a finger is on it: a little later
+      conn.listRetry = setTimeout(() => { conn.listRetry = null; renderRemote(true); }, 400);
+    }
+    return;
+  }
+  conn.listKey = key;
   ul.innerHTML = "";
   let i = 0;
   for (const w of weave(r.service, consolePlan())) {
@@ -6113,6 +6182,7 @@ function renderRemote() {
     i++;
     const li = el("li");
     li.dataset.id = it.id;
+    li.dataset.n = i;
     li.classList.toggle("editing", !!noteSession && !!w.planned && noteSession.target === w.planned);
     li.classList.toggle("live", !!(r.live.on_air && r.live.item === it.id));
     li.classList.toggle("done", !!it.done);
@@ -6126,7 +6196,7 @@ function renderRemote() {
       followNext(it.id);
       conn.pending = { id: it.id, at: Date.now() };
       li.classList.add("pending");
-      setTimeout(renderRemote, PENDING_MS + 100);
+      setTimeout(() => renderRemote(true), PENDING_MS + 100);
       cmd("present_item", { id: it.id, label: it.label }).then((ok) => {
         followAnswered(ok);
         if (!ok && conn.pending && conn.pending.id === it.id) { conn.pending = null; renderRemote(); }
@@ -6155,6 +6225,10 @@ function renderRemote() {
     li.append(grip, numEl, body, ...tools, del);
     ul.appendChild(li);
   }
+}
+
+/** Under the list: the live card, Stop presenting / Present, the languages. */
+function paintConsoleBar(r) {
   $("list-empty").classList.toggle("hidden", r.service.length > 0);
   $("remote-count").textContent = r.service.length || "";
   $("mode-count").textContent = r.service.length || "";
@@ -6171,7 +6245,9 @@ function renderRemote() {
   const blank = $("ctl-blank");
   blank.innerHTML = L.blank ? "▶ Present" : '■ Stop<span class="wide-only"> presenting</span>';
   blank.classList.toggle("on", !!L.blank);
-  const seg = $("ctl-show");
+  const seg = $("ctl-show"), showKey = JSON.stringify([r.show, r.show_labels]);
+  if (seg.dataset.key === showKey && seg.children.length) return;  // the same: no new buttons under a finger
+  seg.dataset.key = showKey;
   seg.innerHTML = "";
   for (const mode of ["both", "top", "bottom"]) {
     const b = el("button", r.show === mode ? "active" : "", (r.show_labels || {})[mode] || mode);
