@@ -135,16 +135,21 @@ for (const l of state.lists) { ensureUids(l); listMemo.set(l.id, listHash(l)); }
 /** Presenter mode keeps a log on this device: connecting, the live updates dropping and coming back, every
     command with how long the laptop took, and errors. To find out afterwards what happened during a service.
     Help (?) → Download log / Send log to the laptop. Kept in localStorage: the last LOG_MAX lines. */
-const LOG_MAX = 3000;
-const plog = { lines: null, timer: 0 };
+const LOG_MAX = 3000, LOG_MAX_DETAIL = 15000;
+const plog = { lines: null, timer: 0, total: 0, sent: 0, name: "" };
+/** The detailed log (Help → Detailed, on at first): every touch in this app and what it hit, scrolling, every piece of
+    news from the laptop. Not what is typed. */
+const logDetail = () => !!store.get("logDetail", true);  // on unless switched off
 function blog(text) {
   if (!conn.info) return;  // only when presenting
   if (!plog.lines) plog.lines = store.get("log", []);
+  plog.total = (plog.total || 0) + 1;
   const d = new Date();
   const p2 = (n) => String(n).padStart(2, "0");
   plog.lines.push(`${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:` +
                   `${p2(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, "0")}  ${text}`);
-  if (plog.lines.length > LOG_MAX) plog.lines.splice(0, plog.lines.length - LOG_MAX);
+  const max = logDetail() ? LOG_MAX_DETAIL : LOG_MAX;
+  if (plog.lines.length > max) plog.lines.splice(0, plog.lines.length - max);
   if (!plog.timer) plog.timer = setTimeout(saveLog, 2000);  // not a write for every line
 }
 function saveLog() {
@@ -181,6 +186,102 @@ async function downloadLog() {
   a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 5000);
 }
+/** While presenting, the log goes to the laptop by itself every few seconds (one file per time presenting,
+    overwritten), so it is there even when nobody thinks of sending it. Laptops from 1.8.5 on. */
+function autoSendLog() {
+  if (!conn.info || !newerOrSame(conn.info.version, "1.8.5")) return;
+  plog.name = `${logFileName().replace(".txt", "")} live.txt`;
+  setInterval(async () => {
+    if (!plog.lines || plog.total === plog.sent) return;  // nothing new
+    const count = plog.total;
+    try {
+      const res = await fetch("api/log", { method: "POST", cache: "no-store",
+        headers: { "Content-Type": "application/json", "X-BP-Token": conn.token || "" },
+        body: JSON.stringify({ device: deviceId(), name: plog.name, text: sessionLogText(), live: true }) });
+      if (res.ok) plog.sent = count;
+    } catch { /* the next time */ }
+  }, 5000);
+}
+/** The log of this time presenting only (from its START line): what goes to the laptop by itself. */
+function sessionLogText() {
+  const lines = plog.lines || [];
+  let from = lines.length - 1;
+  while (from > 0 && !lines[from].includes("START presenting")) from--;
+  const all = logText();
+  return all.slice(0, all.indexOf("\n\n") + 2) + lines.slice(Math.max(0, from)).join("\n") + "\n";
+}
+function newerOrSame(v, min) {
+  const a = String(v || "0").split(".").map(Number), b = min.split(".").map(Number);
+  for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+  return true;
+}
+/** What a touch hit, in a few words: "list row 3 Job 2:1–8 · grip", "button Next", "#live-card". */
+function describeNode(t) {
+  if (!t || !t.closest) return t ? t.nodeName : "nothing";
+  const part = t.closest(".grip") ? "grip" : t.closest(".num-toggle") ? "number" : t.closest(".att-note") ? "note line"
+    : t.closest("button") ? `button ${t.closest("button").textContent.trim().slice(0, 24)}` : "";
+  const li = t.closest("#list-items li");
+  if (li) {
+    const label = li.querySelector(".label, .note-text");
+    return `list row ${li.dataset.n || "(note)"} ${label ? label.textContent.trim().slice(0, 40) : ""}${part ? " · " + part : ""}`;
+  }
+  if (part) return part;
+  const near = t.closest("[id]");
+  const cls = String(t.className || "").split(" ")[0];
+  return `${t.tagName.toLowerCase()}${cls ? "." + cls : ""}${near ? " in #" + near.id : ""}`;
+}
+/** The detailed log: every touch (where, what it hit, and how it ended: tap, scroll or click), scrolling of the
+    list, and the page's and keyboard's state when something is off. */
+function watchDetail() {
+  const on = () => conn.info && logDetail();
+  const r = (n) => Math.round(n);
+  const view = () => {
+    const vv = window.visualViewport, out = [];
+    if (window.scrollY) out.push(`page scrolled ${r(window.scrollY)}`);
+    if (vv && (vv.offsetTop || Math.abs(vv.scale - 1) > 0.01)) out.push(`view offset ${r(vv.offsetTop)} zoom ${vv.scale.toFixed(2)}`);
+    if (document.documentElement.classList.contains("kb")) out.push("keyboard open");
+    if (dragging) out.push("a drag is on");
+    if (listBusy()) out.push("list busy");
+    return out.length ? ` [${out.join(", ")}]` : "";
+  };
+  const downs = new Map();
+  addEventListener("pointerdown", (e) => {
+    if (!on()) return;
+    downs.set(e.pointerId, { x: e.clientX, y: e.clientY, moved: false });
+    const under = document.elementFromPoint(e.clientX, e.clientY);
+    const differs = under && under !== e.target && !e.target.contains(under) ? ` (on top there: ${describeNode(under)})` : "";
+    blog(`· touch ${e.pointerId} down ${r(e.clientX)},${r(e.clientY)} on ${describeNode(e.target)}${differs}${view()}`);
+  }, { capture: true, passive: true });
+  addEventListener("pointermove", (e) => {
+    const d = downs.get(e.pointerId);
+    if (!on() || !d || d.moved || Math.hypot(e.clientX - d.x, e.clientY - d.y) < 10) return;
+    d.moved = true;
+    blog(`· touch ${e.pointerId} moves`);
+  }, { capture: true, passive: true });
+  for (const type of ["pointerup", "pointercancel"]) {
+    addEventListener(type, (e) => {
+      const d = downs.get(e.pointerId);
+      downs.delete(e.pointerId);
+      if (!on() || !d) return;
+      blog(`· touch ${e.pointerId} ${type === "pointerup" ? "up" : "cancelled (scrolling)"} ${r(e.clientX)},${r(e.clientY)}` +
+           `${type === "pointerup" ? " on " + describeNode(e.target) : ""}`);
+    }, { capture: true, passive: true });
+  }
+  addEventListener("click", (e) => { if (on()) blog(`· click on ${describeNode(e.target)}`); }, { capture: true, passive: true });
+  let st = 0;
+  $("list-items").addEventListener("scroll", () => {
+    if (!on()) return;
+    clearTimeout(st);
+    st = setTimeout(() => blog(`· list scrolled to ${r($("list-items").scrollTop)}`), 250);
+  }, { passive: true });
+  let kb = false;
+  setInterval(() => {
+    const now = document.documentElement.classList.contains("kb");
+    if (on() && now !== kb) blog(`· keyboard ${now ? "open" : "closed"}`);
+    kb = now;
+  }, 500);
+}
+
 async function sendLogToLaptop() {
   try {
     const res = await fetch("api/log", { method: "POST", cache: "no-store",
@@ -373,6 +474,32 @@ function tapItem(ctx, n) {
   else if (s.start === n) state.sel = null;
   else state.sel = { ...ctx, start: Math.min(s.start, n), end: Math.max(s.start, n) };
   paintSelection();
+  if (state.sel) clearOfAddbar(ctx.kind === "bible" ? "verse-list" : "para-list", n);
+}
+/** The bar with Clear / Copy / Add floats over the list: room for it at the end of the list (so the last verses
+    can be scrolled clear of it), and the verse just tapped is moved out from under it. */
+function placeAddbar() {
+  const bar = $("addbar"), top = !!store.get("addbarTop", false);
+  bar.classList.toggle("top", top);
+  $("addbar-move").textContent = top ? "↓" : "↑";
+  $("addbar-move").title = top ? "Move this bar to the bottom" : "Move this bar to the top";
+  const shown = !bar.classList.contains("hidden");
+  document.body.classList.toggle("sel-on", shown);
+  document.body.classList.toggle("addbar-at-top", top);
+  if (!shown) return;
+  const list = ["verse-list", "para-list"].map($).find((e) => e.offsetParent);
+  if (top && list) {  // at the top of the list, not over the search box and tabs
+    const pane = bar.offsetParent || bar.parentElement;
+    bar.style.top = `${list.getBoundingClientRect().top - pane.getBoundingClientRect().top + 8}px`;
+  } else bar.style.top = "";
+  document.documentElement.style.setProperty("--addbar-space", `${bar.offsetHeight + 20}px`);
+}
+function clearOfAddbar(listId, n) {
+  const bar = $("addbar"), list = $(listId), li = list.querySelector(`li[data-n="${n}"]`);
+  if (!li || bar.classList.contains("hidden")) return;
+  const b = bar.getBoundingClientRect(), r = li.getBoundingClientRect();
+  if (r.bottom > b.top - 6 && r.top < b.bottom + 6)  // under the bar: move it into the free part of the list
+    list.scrollTop += bar.classList.contains("top") ? r.top - (b.bottom + 8) : r.bottom - (b.top - 8);
 }
 function paintSelection() {
   const s = state.sel;
@@ -387,11 +514,12 @@ function paintSelection() {
   }
   if (conn.info) paintLive();  // connected: also the coral frame on what is live
   const bar = $("addbar");
-  if (!s) { bar.classList.add("hidden"); return; }
+  if (!s) { bar.classList.add("hidden"); placeAddbar(); return; }
   bar.classList.remove("hidden");
   $("addbar-label").textContent = s.kind === "bible"
     ? `${bookName(s.b)} ${s.c}:${range(s.start, s.end)}`
     : `${s.code} ¶${range(s.start, s.end)}  ${sermonTitle(s.code, s.lang)}`;
+  placeAddbar();
 }
 function addSelection() {
   const s = state.sel;
@@ -2047,7 +2175,7 @@ function paintNotesButtons() {
   for (const id of ["list-all-notes", "remote-notes"]) {
     const b = $(id);
     if (!b) continue;
-    b.textContent = open ? "Hide all notes" : "All notes";
+    b.textContent = open ? "Hide notes" : "All notes";
     b.classList.toggle("on", open);
   }
 }
@@ -2100,9 +2228,10 @@ function notesLangNeeds(s, lang) {
 function closeNoteEditor(switching) {
   const s = noteSession;
   if (!s) return;
+  blog(s.all ? "All notes: closed" : "note closed");
   noteSession = null;
   scheduleSync(500);  // what other devices changed meanwhile comes in now
-  for (const ed of $("note-body").querySelectorAll(".note-editor")) if (!noteText(ed.innerHTML)) ed._note.remove();
+  for (const ed of $("note-body").querySelectorAll(".note-editor")) if (!noteText(ed.innerHTML) && ed._note && ed._note.remove) ed._note.remove();
   $("note-pane").classList.add("hidden");
   if (document.activeElement) document.activeElement.blur();
   $("note-body").innerHTML = "";
@@ -3357,7 +3486,7 @@ const HELP = [
         <b>▾ whole text</b> next to a passage unfolds all its verses or paragraphs (with their formatting); <b>▴ fold shut</b> folds them again.
         <b>▾ All texts</b> at the top unfolds every passage at once (<b>▴ Fold all</b> folds them all); All notes opens that way again next time. Write anywhere: under a passage that has no note yet too (“Add a note…”).
         <b>Word</b> and <b>PDF</b> at the top make a document of it (the references and your notes; for the full texts too, use Outline).
-        Tap <b>Hide all notes</b> (the same button) to see the Bible or sermon again.</li>
+        Tap <b>Hide notes</b> (the same button) to see the Bible or sermon again.</li>
     <li>The language box at the top of All notes (<b>As added</b>, <b>NL</b>, <b>EN</b>, <b>FR</b>) shows the passages in another language:
         the reference, the first words and the unfolded text. Dutch uses the Dutch Bible the passage was formatted in, else an added one (e.g. the HSV) before the SV;
         English the KJV, French the Louis Segond. A sermon shows in that language when Message Hub has it, otherwise as added.
@@ -4219,6 +4348,13 @@ function showHelp() {
         send.onclick = sendLogToLaptop;
         row.append(" ", send);
       }
+      const det = el("label", "log-detail");
+      const box = el("input");
+      box.type = "checkbox";
+      box.checked = logDetail();
+      box.onchange = () => { store.set("logDetail", box.checked); blog(`detailed log: ${box.checked ? "on" : "off"}`); };
+      det.append(box, " Detailed (every touch)");
+      row.append(" ", det);
       ver.after(row);
     }
     d.querySelector("#h-close").onclick = closeDialog;
@@ -5875,6 +6011,7 @@ function applyState(s) {
   const sum = `live ${live.ref || "-"}${live.blank ? " (blank)" : ""}${live.on_air === false ? " (output off)" : ""} · preview ${s.preview || "-"} · ${(s.service || []).length} items`;
   if (!was || was.boot !== s.boot) blog(`state: laptop run ${s.boot}, ${sum}`);
   else if (sum !== conn.logSum) blog(`state v${s.version}: ${sum}`);
+  else if (logDetail()) blog(`· news v${s.version} (nothing to see changed)`);
   conn.logSum = sum;
   conn.remote = s;
   conn.lastNews = Date.now();
@@ -5928,7 +6065,8 @@ async function refreshState() {
 }
 function startConnected() {
   conn.lastNews = Date.now();
-  if (!conn.tapsWatched) { conn.tapsWatched = true; watchTaps(); }
+  if (!conn.tapsWatched) { conn.tapsWatched = true; watchTaps(); watchDetail(); autoSendLog(); }
+  if (logDetail()) blog("detailed log: on");
   openStream();
   refreshState();
   clearInterval(conn.watchdog);
@@ -6117,6 +6255,7 @@ function openAllConsoleNotes() {
   // back at the passage whose reference was tapped, otherwise at what is on the screen
   const scrollTo = notesReturn || (conn.remote.live.on_air && conn.remote.live.item) || null;
   notesReturn = null;
+  blog("All notes: open");
   openNoteEditor({ all: true, title: "All notes", scrollTo, sessions: weave(conn.remote.service, consolePlan()).map(consoleNote),
                    exportList: () => ({ name: (conn.retList && conn.retList.name) || "Service list",
                                         items: wovenItems(conn.remote.service, consolePlan()).map(fromPlan) }) });
@@ -6143,8 +6282,10 @@ function listBusy() {
 }
 /** What the list shows, apart from the marks that change as the screen moves on (live, waiting, presented). */
 function consoleListKey(r) {
-  if (noteSession) return null;  // a note is open: its row is marked as being edited, always redraw
-  return JSON.stringify([r.service.map((x) => [x.id, x.label, x.snippet, x.kind, x.fmt]), consolePlan()]);
+  // a note open: which row is marked as being edited belongs to what the list shows (All notes marks none)
+  const t = noteSession && noteSession.target;
+  const editing = t ? weave(r.service, consolePlan()).findIndex((w) => (w.item ? w.planned === t : w.note === t)) : -1;
+  return JSON.stringify([r.service.map((x) => [x.id, x.label, x.snippet, x.kind, x.fmt]), consolePlan(), editing]);
 }
 /** The marks only: live, waiting for the laptop, presented (✓). */
 function markConsoleRows(r) {
@@ -6181,6 +6322,7 @@ function renderRemote(fromLaptop = false) {
   const key = consoleListKey(r);
   if (fromLaptop && ul.children.length && (key !== null && key === conn.listKey || listBusy())) {
     markConsoleRows(r);
+    if (logDetail()) blog("· list rows re-marked");
     if (key !== conn.listKey && !conn.listRetry) {  // changed, but a finger is on it: a little later
       blog("the list changed while a finger was on it: redrawn when it is off");
       conn.listRetry = setTimeout(() => { conn.listRetry = null; renderRemote(true); }, 400);
@@ -6188,6 +6330,7 @@ function renderRemote(fromLaptop = false) {
     return;
   }
   if (key !== conn.listKey && key !== null) blog(`list drawn: ${r.service.length} items`);
+  else if (logDetail()) blog(`· list redrawn${fromLaptop ? "" : " (here)"}`);
   conn.listKey = key;
   ul.innerHTML = "";
   let i = 0;
@@ -6294,9 +6437,20 @@ function onRowTap(li, fn) {
   li.addEventListener("pointercancel", () => { down = null; });  // the list scrolls
   li.addEventListener("click", (e) => {
     if (own(e.target) || Date.now() - tappedAt < 800) return;
+    const up = lastListUp;
+    if (up && Date.now() - up.at < 1500) {  // a finger was there: its own release decided (above), not this click
+      if (!li.contains(up.target)) blog(`iPadOS sent a tap to ${describeNode(e.target)}, but the finger was on ${describeNode(up.target)}: ignored`);
+      return;
+    }
     fn("click");
   });
 }
+/** Where the last finger left the list: iPadOS moves a tap that does not hit something tappable (between two rows,
+    or just after scrolling) to a "nearby" row, which can be another one, e.g. the row above. */
+let lastListUp = null;
+addEventListener("pointerup", (e) => {
+  if ($("list-items").contains(e.target)) lastListUp = { target: e.target, at: Date.now() };
+}, { capture: true, passive: true });
 /** Presenting: what a touch hits, in the log when it is not what it seems (something over the list, a drag still
     going on), and a page moved out of place put back. */
 function watchTaps() {
@@ -6741,6 +6895,8 @@ async function init() {
   $("addbar-add").onclick = addSelection;
   $("addbar-clear").onclick = () => { state.sel = null; paintSelection(); };
   $("addbar-copy").onclick = copySelection;
+  $("addbar-move").onclick = () => { store.set("addbarTop", !store.get("addbarTop", false)); placeAddbar(); };
+  addEventListener("resize", () => { if (!$("addbar").classList.contains("hidden")) placeAddbar(); });
   $("sermon-find").addEventListener("input", () => renderSermonList());
   $("sermon-search-form").addEventListener("submit", (e) => {
     e.preventDefault();

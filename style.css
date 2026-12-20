@@ -239,6 +239,12 @@ body mark.m-orange { background: rgba(255, 149, 0, .42); }
   .addbar button { flex: 1; }
 }
 .addbar .primary { background: var(--coral); border-color: var(--coral); }
+.addbar { padding-left: 8px; }
+.addbar .move { min-width: 34px; padding: 0 6px; flex: 0 0 auto; }
+.addbar.top { bottom: auto; }
+/* room for the bar in the list, so no verse has to stay under it */
+body.sel-on:not(.addbar-at-top) .browse .scroll { padding-bottom: var(--addbar-space, 80px); }
+body.sel-on.addbar-at-top .browse .scroll { padding-top: var(--addbar-space, 80px); }
 
 /* the list */
 .list-head { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
@@ -250,6 +256,8 @@ body mark.m-orange { background: rgba(255, 149, 0, .42); }
 #list-items { padding: 4px 14px 4px 4px; }  /* room for the scroll bar (on the iPad it lies over the list) */
 #list-items li { display: flex; gap: 8px; align-items: center; padding: 8px; border-radius: 8px;
                  background: var(--surface); margin-bottom: 4px; }
+/* the gap under a row belongs to that row: a tap there is not "nowhere" (iPadOS would move it to a row nearby) */
+#list-items li::after { content: ""; position: absolute; left: 0; right: 0; bottom: -4px; height: 4px; }
 #list-items .num { color: var(--coral); font-weight: 800; min-width: 18px; }
 #list-items .body { flex: 1; min-width: 0; cursor: pointer; }
 #list-items .label { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -848,4 +856,27 @@ body.tab-ask #addbar { display: none; }
 @container (min-width: 640px) {
   .ask-side { display: flex; }
   #ask-chats-btn, #ask-chats { display: none !important; }
+}
+
+/* A narrow list (iPad upright, All notes beside it): a passage's name may take two lines instead of being cut off
+   after a few letters (three items "Job 42…" could not be told apart), and the grip and buttons take less room. */
+.pane.list { container: listpane / inline-size; }
+@container listpane (max-width: 360px) {
+  #list-items li { gap: 4px; padding: 8px 4px; }
+  #list-items .grip { padding: 6px 0; }
+  #list-items .num { min-width: 16px; }
+  #list-items .label { white-space: normal; overflow-wrap: break-word; line-height: 1.25; }
+  #list-items .del, #list-items .fmt-btn { min-width: 30px; }
+  .list-tools { gap: 6px; }
+  .list-tools button { padding-left: 4px; padding-right: 4px; white-space: nowrap; }
+}
+/* the notes' top bar: buttons keep their text on one line, and go to a second row when there is no room */
+.note-head { flex-wrap: wrap; row-gap: 6px; position: relative; padding-right: 70px; }
+.note-head > .primary:last-child { position: absolute; right: 0; top: 0; }  /* Done: always top right */
+.note-head button { white-space: nowrap; }
+.note-pane { container: notepane / inline-size; }
+@container notepane (max-width: 600px) {  /* narrow (iPad upright): no room for the title, a bit less around the buttons */
+  .note-head .note-title:not(:only-child) { display: none; }
+  .note-head { gap: 6px; }
+  .note-head button, .note-head select { padding-left: 9px; padding-right: 9px; }
 }
