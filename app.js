@@ -316,15 +316,52 @@ function openChapter(b, c, selectRange) {
   else if (state.sel && state.sel.kind === "bible") state.sel = null;
   renderBooks(); renderChapters(); renderVerses();
   const ul = $("book-list").querySelector("li.active");
-  if (ul) ul.scrollIntoView({ block: "nearest" });
+  if (ul) scrollInList(ul, "nearest");
   const g = $("chapter-grid").querySelector("button.active");
-  if (g) g.scrollIntoView({ block: "nearest" });
+  if (g) scrollInList(g, "nearest");
   if (selectRange) scrollToItem("verse-list", selectRange.start);
   else $("verse-list").scrollTop = 0;
 }
 function scrollToItem(listId, n) {
   const li = $(listId).querySelector(`li[data-n="${n}"]`);
-  if (li) li.scrollIntoView({ block: "center" });
+  if (li) scrollInList(li);
+}
+/** Bring a row into sight by scrolling only the list it is in. scrollIntoView also moves the boxes around that list
+    (the whole page, when the row is near the end of its list); on the iPad a page moved like that can make taps land
+    beside what they aim at. */
+function scrollInList(node, how = "center") {
+  let box = node.parentElement;
+  while (box && box !== document.body &&
+         !(box.scrollHeight > box.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+  if (!box || box === document.body) return;
+  const r = node.getBoundingClientRect(), b = box.getBoundingClientRect();
+  if (how === "center") box.scrollTop += r.top - b.top - (b.height - r.height) / 2;
+  else if (r.top < b.top) box.scrollTop += r.top - b.top;
+  else if (r.bottom > b.bottom) box.scrollTop += r.bottom - b.bottom;
+}
+/** Boxes that are not meant to scroll (the page, its panes), scrolled anyway (by Safari for the keyboard, or by the
+    browser bringing something into sight): back in place, so a tap lands where it aims. Not while the keyboard is
+    open: Safari moves the page for it. Presenting only. */
+function unshiftPage(why = "") {
+  if (!conn.info || document.documentElement.classList.contains("kb")) return;
+  const moved = [];
+  if (window.scrollY || window.scrollX) {
+    moved.push(`page ${Math.round(window.scrollY)} px`);
+    window.scrollTo(0, 0);
+  }
+  const seen = new Set();
+  for (const id of ["list-items", "verse-list", "para-list", "live-card"]) {
+    for (let n = $(id) && $(id).parentElement; n && n !== document.documentElement; n = n.parentElement) {
+      if (seen.has(n) || !(n.scrollTop || n.scrollLeft)) continue;
+      seen.add(n);
+      const st = getComputedStyle(n);
+      if (/auto|scroll/.test(st.overflowY + st.overflowX)) continue;  // a box that scrolls: it may
+      moved.push(`${n.id || String(n.className).split(" ")[0] || n.tagName.toLowerCase()} ${Math.round(n.scrollTop || n.scrollLeft)} px`);
+      n.scrollTop = 0;
+      n.scrollLeft = 0;
+    }
+  }
+  if (moved.length) blog(`the page was out of place (${moved.join(", ")})${why ? " " + why : ""}: put back`);
 }
 
 // ---------------------------------------------------------------- selection (verses & paragraphs)
@@ -570,7 +607,7 @@ function firstParaMatch() {
   const n = Number(li.dataset.n);
   state.sel = { kind: "sermon", code: state.sermon.code, lang: state.sermon.lang, start: n, end: n };
   paintSelection();
-  li.scrollIntoView({ block: "center" });
+  scrollInList(li);
 }
 
 function renderSermonList() {
@@ -4195,12 +4232,13 @@ function appVersion() {
 /** Drag an item by its grip. The item lifts and follows the finger (it is only moved visually,
     so iPadOS keeps tracking the finger); the other items glide out of the way; on release it
     settles into its new place. Near the top/bottom edge the list scrolls along. */
-let dragging = false, dragEnd = null;
+let dragging = false, dragEnd = null, dragPointer = { id: null, last: 0 };
 function startDrag(e, li, grip, onDrop) {
   if (dragging && dragEnd) dragEnd();  // a drag whose finger was lost: ended now, not stuck for ever
   if (dragging) return;
   e.preventDefault();
   dragging = true;
+  dragPointer = { id: e.pointerId, last: Date.now() };
   try { grip.setPointerCapture(e.pointerId); } catch { /* the drag works without it */ }
   const ul = $("list-items");
   const items = [...ul.children];
@@ -4250,7 +4288,7 @@ function startDrag(e, li, grip, onDrop) {
     scroller = requestAnimationFrame(autoScroll);
   };
   scroller = requestAnimationFrame(autoScroll);
-  const move = (ev) => { if (ev.pointerId === e.pointerId) { lastY = ev.clientY; schedule(); } };
+  const move = (ev) => { if (ev.pointerId === e.pointerId) { lastY = ev.clientY; dragPointer.last = Date.now(); schedule(); } };
   const hidden = () => { if (document.visibilityState === "hidden") end(); };
   let ended = false;
   const end = (ev) => {
@@ -5715,11 +5753,14 @@ const wovenItems = (service, plan) => weave(service, plan).map((w) =>
 function showDialog(html, onMount) {
   document.body.classList.remove("outline-open");
   $("dialog").innerHTML = html;
+  const h = $("dialog").querySelector("h2, h3");
+  blog(`pop-up: ${h ? h.textContent.trim().slice(0, 80) : "(no title)"}`);
   $("overlay").classList.remove("hidden");
   $("overlay").dataset.since = Date.now();
   if (onMount) onMount($("dialog"));
 }
 function closeDialog() {
+  if (!$("overlay").classList.contains("hidden")) blog("pop-up closed");
   $("overlay").classList.add("hidden"); $("dialog").innerHTML = ""; $("dialog").className = "dialog";
   document.body.classList.remove("outline-open");
 }
@@ -5841,6 +5882,7 @@ function applyState(s) {
   if (s.web && appVersion() && s.web !== appVersion()) reloadWhenQuiet(s.web);
   try { renderRemote(true); }
   finally { if (conn.handoff) offerHandoff(); }  // the question about the list always comes, once
+  unshiftPage();
 }
 /** The laptop serves a newer version of this page than the one running here (the page stayed open on the iPad
     while the laptop was updated): reload when nothing is going on. Lists, notes and the code are kept. */
@@ -5886,6 +5928,7 @@ async function refreshState() {
 }
 function startConnected() {
   conn.lastNews = Date.now();
+  if (!conn.tapsWatched) { conn.tapsWatched = true; watchTaps(); }
   openStream();
   refreshState();
   clearInterval(conn.watchdog);
@@ -6132,17 +6175,19 @@ function renderRemote(fromLaptop = false) {
     // Next / Previous went on to another item: All notes (if open) follows to it
     if (noteSession && noteSession.all && r.live.item && r.live.item !== f.item && !$("note-body").contains(document.activeElement)) scrollNotesTo(r.live.item);
   }
-  if (dragging) return;  // the list is redrawn when the drag ends
   if (conn.pending && r.live.on_air && r.live.item === conn.pending.id) conn.pending = null;  // it is there
-  paintConsoleBar(r);
+  paintConsoleBar(r);  // the live card and Stop / Present: also during a drag
+  if (dragging) return;  // the list is redrawn when the drag ends
   const key = consoleListKey(r);
   if (fromLaptop && ul.children.length && (key !== null && key === conn.listKey || listBusy())) {
     markConsoleRows(r);
     if (key !== conn.listKey && !conn.listRetry) {  // changed, but a finger is on it: a little later
+      blog("the list changed while a finger was on it: redrawn when it is off");
       conn.listRetry = setTimeout(() => { conn.listRetry = null; renderRemote(true); }, 400);
     }
     return;
   }
+  if (key !== conn.listKey && key !== null) blog(`list drawn: ${r.service.length} items`);
   conn.listKey = key;
   ul.innerHTML = "";
   let i = 0;
@@ -6192,7 +6237,9 @@ function renderRemote(fromLaptop = false) {
     if (w.planned && w.planned.note) body.append(noteLine(w.planned.note, () => inAllNotes(it.id) || editConsoleNote(w)));
     body.title = "Tap to put this on the screen";
     li.classList.toggle("pending", pendingItem() === it.id && !li.classList.contains("live"));
-    body.onclick = () => {
+    const num = i;
+    onRowTap(li, (how) => {
+      blog(`tap row ${num}: ${it.label}${how === "click" ? " (click)" : ""}`);
       followNext(it.id);
       conn.pending = { id: it.id, at: Date.now() };
       li.classList.add("pending");
@@ -6202,7 +6249,7 @@ function renderRemote(fromLaptop = false) {
         if (!ok && conn.pending && conn.pending.id === it.id) { conn.pending = null; renderRemote(); }
       });
       if (noteSession && noteSession.all) scrollNotesTo(it.id);  // All notes open: go to this passage there too
-    };
+    });
     if (it.kind === "text") li.classList.add("note", "screen");
     const del = el("button", "del", "✕");
     del.title = "Remove from the service list";
@@ -6225,6 +6272,56 @@ function renderRemote(fromLaptop = false) {
     li.append(grip, numEl, body, ...tools, del);
     ul.appendChild(li);
   }
+}
+
+/** A tap on a console row puts it on the screen: anywhere on the row (not only on its text; the grip, the number
+    and the buttons do their own thing), as soon as the finger lets go. iPadOS's own "click" comes later and can be
+    held back or dropped while the page changes; it only counts when the release did not. */
+function onRowTap(li, fn) {
+  let down = null, tappedAt = 0;
+  const own = (t) => t.closest && t.closest(".grip, .num-toggle, button, a, .att-note");
+  li.addEventListener("pointerdown", (e) => {
+    down = own(e.target) ? null : { id: e.pointerId, x: e.clientX, y: e.clientY, at: Date.now() };
+  });
+  li.addEventListener("pointerup", (e) => {
+    const d = down;
+    down = null;
+    if (!d || d.id !== e.pointerId || own(e.target) || Date.now() - d.at > 1500 ||
+        Math.hypot(e.clientX - d.x, e.clientY - d.y) > 14) return;  // scrolling, a long press, or not this row
+    tappedAt = Date.now();
+    fn("touch");
+  });
+  li.addEventListener("pointercancel", () => { down = null; });  // the list scrolls
+  li.addEventListener("click", (e) => {
+    if (own(e.target) || Date.now() - tappedAt < 800) return;
+    fn("click");
+  });
+}
+/** Presenting: what a touch hits, in the log when it is not what it seems (something over the list, a drag still
+    going on), and a page moved out of place put back. */
+function watchTaps() {
+  addEventListener("pointerdown", (e) => {
+    if (!conn.info) return;
+    if (dragging && dragEnd && e.pointerId !== dragPointer.id && Date.now() - dragPointer.last > 1000) {
+      blog("a drag whose finger was lost was still going on: ended");
+      dragEnd();
+    }
+    const ul = $("list-items"), r = ul.getBoundingClientRect();
+    const over = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+    if (over && !ul.contains(e.target)) {
+      const t = e.target, what = t.id ? `#${t.id}` : `${t.tagName.toLowerCase()}.${String(t.className).split(" ")[0]}`;
+      blog(`a tap on the list landed on ${what}: something lies over the list`);
+    }
+  }, { capture: true, passive: true });
+  addEventListener("pointerup", () => { if (conn.info) setTimeout(() => unshiftPage("(after a tap)"), 0); }, { passive: true });
+  let size = "";
+  const logSize = () => {
+    const now = `${innerWidth > innerHeight ? "landscape" : "portrait"} ${innerWidth}×${innerHeight}`;
+    if (now !== size && !document.documentElement.classList.contains("kb")) { size = now; blog(`screen: ${now}`); }
+  };
+  let t = 0;
+  addEventListener("resize", () => { clearTimeout(t); t = setTimeout(() => { logSize(); unshiftPage("(screen turned or resized)"); }, 500); });
+  logSize();
 }
 
 /** Under the list: the live card, Stop presenting / Present, the languages. */
@@ -6391,6 +6488,7 @@ async function followLive(pos) {
     scrollToItem("para-list", pos.num);
   }
   paintLive();
+  unshiftPage("(after following the screen)");
 }
 
 /* Preparing (GitHub version): open the laptop's page, taking the current list along. */
@@ -6763,9 +6861,10 @@ function watchForUpdate() {
       const go = el("button", "primary small", "Reload");
       go.onclick = () => location.reload();
       const later = el("button", "ghost small", "Later");
-      later.onclick = () => bar.remove();
+      later.onclick = () => { bar.remove(); blog("update bar: Later"); };
       bar.append(go, later);
       document.body.append(bar);
+      blog(`update bar shown: version ${now} is out (this page is ${running})`);
     } catch { /* offline: next time */ }
   };
   document.addEventListener("visibilitychange", () => {
