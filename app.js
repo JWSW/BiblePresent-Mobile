@@ -191,16 +191,34 @@ async function downloadLog() {
 function autoSendLog() {
   if (!conn.info || !newerOrSame(conn.info.version, "1.8.5")) return;
   plog.name = `${logFileName().replace(".txt", "")} live.txt`;
-  setInterval(async () => {
-    if (!plog.lines || plog.total === plog.sent) return;  // nothing new
-    const count = plog.total;
-    try {
-      const res = await fetch("api/log", { method: "POST", cache: "no-store",
-        headers: { "Content-Type": "application/json", "X-BP-Token": conn.token || "" },
-        body: JSON.stringify({ device: deviceId(), name: plog.name, text: sessionLogText(), live: true }) });
-      if (res.ok) plog.sent = count;
-    } catch { /* the next time */ }
-  }, 5000);
+  setInterval(sendLiveLog, 5000);
+  watchMark();
+}
+async function sendLiveLog() {
+  if (!plog.name || !plog.lines || plog.total === plog.sent) return;  // nothing new
+  const count = plog.total;
+  try {
+    const res = await fetch("api/log", { method: "POST", cache: "no-store",
+      headers: { "Content-Type": "application/json", "X-BP-Token": conn.token || "" },
+      body: JSON.stringify({ device: deviceId(), name: plog.name, text: sessionLogText(), live: true }) });
+    if (res.ok) plog.sent = count;
+  } catch { /* the next time */ }
+}
+/** Hold a finger on the laptop's name at the top for a second: "something went wrong just now" in the log,
+    sent to the laptop at once. For whoever reads the log later: the moment to look at. */
+function watchMark() {
+  let timer = 0;
+  const pill = $("conn");
+  pill.addEventListener("pointerdown", (e) => {
+    if (e.target.closest("button")) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      blog("★★★ MARKED: the user says something went wrong just now ★★★");
+      toast("Marked in the log. Thank you!");
+      sendLiveLog();
+    }, 900);
+  });
+  for (const t of ["pointerup", "pointercancel", "pointerleave"]) pill.addEventListener(t, () => clearTimeout(timer));
 }
 /** The log of this time presenting only (from its START line): what goes to the laptop by itself. */
 function sessionLogText() {
@@ -294,6 +312,31 @@ async function sendLogToLaptop() {
 window.addEventListener("error", (e) => blog(`ERROR ${e.message} (${String(e.filename || "").split("/").pop()}:${e.lineno})`));
 window.addEventListener("unhandledrejection", (e) => blog(`ERROR (promise) ${(e.reason && (e.reason.stack || e.reason.message)) || e.reason}`));
 window.addEventListener("online", () => blog("network: online"));
+/** A frozen page: this timer ticks 4 times a second; a much later tick means iPadOS did not run the page in
+    between (nothing on it could be tapped). Not counted: time in the background or with the screen off. */
+let hiddenAt = 0;
+document.addEventListener("visibilitychange", () => { hiddenAt = performance.now(); });
+{
+  let last = performance.now();
+  setInterval(() => {
+    const now = performance.now(), gap = now - last;
+    last = now;
+    if (gap > 1200 && hiddenAt < now - gap && document.visibilityState === "visible" && conn.info)
+      blog(`THE PAGE WAS FROZEN for ${(gap / 1000).toFixed(1)} s (iPadOS did not run it: taps then could not work)`);
+  }, 250);
+}
+/** Zooming the page (pinch, or a double tap on some places) moves everything: worth a line. */
+if (window.visualViewport) {
+  let zoomed = 1, zt = 0;
+  visualViewport.addEventListener("resize", () => {
+    clearTimeout(zt);
+    zt = setTimeout(() => {
+      const z = Math.round(visualViewport.scale * 100) / 100;
+      if (conn.info && Math.abs(z - zoomed) > 0.02) blog(z > 1.02 ? `the page is zoomed in (${z}×): everything has moved` : "the page is back at normal size");
+      zoomed = z;
+    }, 300);
+  }, { passive: true });
+}
 window.addEventListener("offline", () => blog("network: OFFLINE"));
 window.addEventListener("pagehide", saveLog);
 document.addEventListener("visibilitychange", () => {
