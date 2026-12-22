@@ -499,6 +499,8 @@ button.live { background: var(--coral); border-color: var(--coral); color: #fff;
 @keyframes pending { from { outline-color: var(--coral); } to { outline-color: transparent; } }
 #list-items li.done .label, #list-items li.done .snip { color: var(--muted); }
 #list-items li.done .num { color: var(--muted); }
+#list-items li.live .label { color: var(--text); }
+#list-items li.live .num { color: var(--coral); }
 
 .overlay { position: fixed; inset: 0; background: rgba(10, 20, 30, .55); display: flex; align-items: center;
            justify-content: center; padding: 20px; z-index: 20; }
@@ -879,4 +881,69 @@ body.tab-ask #addbar { display: none; }
   .note-head .note-title:not(:only-child) { display: none; }
   .note-head { gap: 6px; }
   .note-head button, .note-head select { padding-left: 9px; padding-right: 9px; }
+}
+
+/* ---------------- presenting: connection, undo, clearer buttons, the check */
+.lost-bar { position: fixed; left: 0; right: 0; top: 0; z-index: 140; pointer-events: none; min-height: 52px;
+            padding: calc(env(safe-area-inset-top) + 6px) 16px 6px; display: flex; flex-wrap: wrap; gap: 0 12px; align-items: center;
+            justify-content: center; text-align: center; background: #B3261E; color: #fff; font-size: 15px; box-shadow: 0 4px 18px rgba(0, 0, 0, .35); }
+.lost-bar b { font-size: 17px; }
+.lost-bar.ok { background: #1E7F4B; font-weight: 700; }
+/* messages: over the title bar when presenting, not over Next and Stop presenting */
+body.connected #toast { bottom: auto; top: calc(env(safe-area-inset-top) + 8px); }
+.conn-pill { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; border: 1px solid var(--border);
+             border-radius: 10px; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; overflow: hidden; }
+.remote-head { position: relative; display: flex; align-items: center; gap: 8px; min-height: 40px; overflow: visible; }
+.remote-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.remote-head button { letter-spacing: 0; white-space: nowrap; }
+.undo-bar { position: absolute; inset: 0; display: flex; align-items: center; gap: 8px; padding: 0 4px 0 12px; border-radius: 10px;
+            background: var(--navy); color: #fff; letter-spacing: 0; font-size: 14px; z-index: 3; }
+.undo-bar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.undo-bar button { background: #fff; color: #05344D; border-color: #fff; font-weight: 800; min-height: 32px; }
+.ctl-row .nav { display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.2; min-width: 0; }
+.ctl-row .nav small { font-size: 12px; font-weight: 600; opacity: .9; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctl-row .nav small:empty { display: none; }
+.ctl-row .nav small.past { font-style: italic; opacity: .75; }
+.ctl-row .blank { min-height: 48px; font-weight: 800; white-space: nowrap; border: 2px solid var(--coral); }
+.ctl-row .seg button { min-height: 48px; }
+.check-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.check-list li { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.check-list li:last-child { border: none; }
+.check-list i { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-weight: 800; color: #fff; background: var(--muted); }
+.check-list .ok i { background: #1E7F4B; } .check-list .warn i { background: #B26A00; } .check-list .bad i { background: #B3261E; }
+.check-list b, .check-list span { display: block; } .check-list span { color: var(--muted); font-size: 14px; margin-top: 2px; }
+@container listpane (max-width: 360px) {
+  .wide-title { display: none; }
+  .ctl-row .blank { padding-left: 8px; padding-right: 8px; min-width: 0; }
+  .ctl-row .seg button { padding-left: 2px; padding-right: 2px; font-size: 13px; }
+}
+
+/* ---------------- service view: only the list and the buttons, large */
+body.service .layout > .browse, body.service .layout > .splitter, body.service .mode-switch, body.service #back-btn,
+body.service .list-tools, body.service #list-items .grip, body.service #list-items .del, body.service #list-items .fmt-btn { display: none !important; }
+body.service .layout > .list { display: flex !important; flex: 1 1 auto; width: auto !important; max-width: none; }
+body.service #list-items li { padding: 12px 14px; gap: 14px; margin-bottom: 8px; min-height: 64px; }
+body.service #list-items li::after { bottom: -8px; height: 8px; }
+body.service #list-items .label { font-size: 21px; white-space: normal; line-height: 1.25; }
+body.service #list-items .snip { font-size: 16px; margin-top: 2px; }
+body.service #list-items .num { font-size: 19px; }
+body.service #list-items .num-toggle { min-width: 48px; min-height: 48px; margin: -4px 0; display: grid; place-items: center;
+                                       border: 1px solid var(--border); border-radius: 10px; opacity: 1; }
+body.service #list-items .note-text, body.service #list-items .att-note { font-size: 17px; line-height: 1.4; }
+body.service #list-items li.open .note-text, body.service #list-items li.open .att-note { display: block; -webkit-line-clamp: none; }
+body.service #list-items li.live { background: color-mix(in srgb, var(--coral) 22%, var(--surface)); }
+body.service .live-text { font-size: 17px; }
+body.service .live-head { font-size: 18px; }
+body.service .ctl-row .nav { min-height: 84px; font-size: 22px; }
+body.service .ctl-row .nav small { font-size: 16px; margin-top: 3px; }
+body.service .ctl-row .blank { min-height: 60px; font-size: 18px; flex: 1; }
+body.service .ctl-row .seg button { min-height: 60px; font-size: 17px; }
+@media (orientation: landscape) and (min-width: 761px) {  /* the list on the left, the buttons beside it */
+  body.service .layout > .list { display: grid !important; grid-template: auto 1fr / minmax(0, 1fr) minmax(320px, 36%); column-gap: 16px; }
+  body.service .remote-head { grid-area: 1 / 1 / 2 / 3; }
+  body.service #list-items { grid-area: 2 / 1; min-height: 0; }
+  body.service .list-empty { grid-area: 2 / 1; align-self: center; }
+  body.service .console { grid-area: 2 / 2; margin: 0; justify-content: flex-end; min-height: 0; }
+  body.service .console .live-card { flex: 1; min-height: 0; overflow-y: auto; }
+  body.service .live-text { -webkit-line-clamp: none; display: block; font-size: 19px; line-height: 1.45; }
 }

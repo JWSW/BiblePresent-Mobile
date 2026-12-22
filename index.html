@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=1.71">
+<link rel="stylesheet" href="style.css?v=1.72">
 <title>Bible Present Mobile</title>
 </head>
 <body>
@@ -21,7 +21,7 @@
     <span class="sub" id="brand-sub">MOBILE</span>
   </div>
   <div class="conn conn-only" id="conn">
-    <span class="dot"></span><span id="conn-name">Laptop</span>
+    <span class="conn-pill" id="conn-pill" role="button" title="Tap: check that everything is ready. Hold for a second: mark this moment in the log"><span class="dot"></span><span id="conn-name">Laptop</span></span>
     <button id="back-btn" class="ghost small hidden" title="Stop presenting from this iPad and go back to preparing, with the list as it is now">‹ Back to note mode</button>
   </div>
   <nav class="mode-switch" aria-label="View">
@@ -263,7 +263,12 @@
     </div>
     <input id="list-name" class="list-name prep-only" type="text" placeholder="Name of this list (e.g. Sunday 19 October)">
     <!-- connected to the laptop -->
-    <div class="col-title conn-only"><span>SERVICE LIST · LAPTOP</span><span id="remote-count"></span></div>
+    <div class="col-title conn-only remote-head">
+      <span class="remote-title">SERVICE LIST <span class="wide-title">· LAPTOP</span> <span id="remote-count"></span></span>
+      <button id="service-view" class="ghost small">Service view</button>
+      <!-- in the place of the title: nothing in the list moves under a finger -->
+      <div id="undo-bar" class="undo-bar hidden"><span id="undo-text"></span><button id="undo-btn" class="small">Undo</button></div>
+    </div>
 
     <ul id="list-items" class="scroll"></ul>
     <div class="list-empty" id="list-empty">
@@ -296,11 +301,11 @@
         <div class="live-text" id="live-text">Nothing on screen yet</div>
       </div>
       <div class="ctl-row">
-        <button id="ctl-prev" class="nav">◀ Previous</button>
-        <button id="ctl-next" class="nav">Next ▶</button>
+        <button id="ctl-prev" class="nav"><span>◀ Previous</span></button>
+        <button id="ctl-next" class="nav"><span>Next ▶</span><small id="next-ref"></small></button>
       </div>
       <div class="ctl-row">
-        <button id="ctl-blank" class="blank">■ Stop<span class="wide-only"> presenting</span></button>
+        <button id="ctl-blank" class="blank">■ Stop presenting</button>
         <div class="seg" id="ctl-show"></div>
       </div>
     </div>
@@ -309,6 +314,7 @@
 
 <div id="overlay" class="overlay hidden"><div class="dialog" id="dialog"></div></div>
 <div id="toast" role="status"></div>
-<script src="app.js?v=1.71"></script>
+<div id="lost-bar" class="lost-bar hidden" role="alert"></div>
+<script src="app.js?v=1.72"></script>
 </body>
 </html>

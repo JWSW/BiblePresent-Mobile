@@ -256,8 +256,11 @@ function autoSendLog() {
     sent to the laptop at once. For whoever reads the log later: the moment to look at. */
 function watchMark() {
   let timer = 0, down = 0;
-  const pill = $("conn");
+  const pill = $("conn-pill");
+  pill.onclick = () => { if (Date.now() - marked > 1500) showCheck(); };
+  let marked = 0;
   const mark = (late) => {
+    marked = Date.now();
     clearTimeout(timer);
     down = 0;
     blog(`★★★ MARKED: the user says something went wrong just now ★★★${late ? ` (the finger was there ${(late / 1000).toFixed(1)} s ago: the page hung)` : ""}`);
@@ -265,7 +268,6 @@ function watchMark() {
     if (plog.worker) plog.worker.postMessage({ flush: true });
   };
   pill.addEventListener("pointerdown", (e) => {
-    if (e.target.closest("button")) return;
     clearTimeout(timer);
     down = e.timeStamp;
     timer = setTimeout(() => mark(0), 900);
@@ -375,7 +377,7 @@ document.addEventListener("visibilitychange", () => { hiddenAt = performance.now
       blog(`THE PAGE WAS FROZEN for ${(gap / 1000).toFixed(1)} s (iPadOS did not run it: taps then could not work)`);
   }, 250);
 }
-/** Zooming the page (pinch, or a double tap on some places) moves everything: worth a line. */
+/** Zooming the page (a pinch: a double tap does not zoom, see touch-action in style.css) moves everything: worth a line. */
 if (window.visualViewport) {
   let zoomed = 1, zt = 0;
   visualViewport.addEventListener("resize", () => {
@@ -3659,6 +3661,11 @@ const HELP = [
        Your list goes along (the laptop asks whether to add it to its service list or replace that), and the iPad
        becomes the presenting console: tap an item to put it on the screen, Next/Previous, languages.
        <b>■ Stop presenting</b> makes the screen blank; <b>▶ Present</b> shows the text again.</li>
+    <li><b>Service view</b> (above the list): for during the service. Only the list, large, and the buttons to present; nothing can be
+       removed, moved or changed by accident. Tap a note to read all of it. <b>Full view</b> goes back.</li>
+    <li><b>Is everything ready?</b> Tap the laptop's name at the top: it checks the connection, the second screen, the list and the versions.</li>
+    <li>Removed something? <b>Undo</b> stands at the top of the list for half a minute.</li>
+    <li>A <b>red bar</b> at the top: no connection to the laptop. The screen stays as it is, and the iPad reconnects by itself.</li>
     <li>The languages on the screen are the laptop's (see <i>Finding Bible verses</i>). The three language buttons in the console choose
        whether the screen shows both, or only the top or the bottom one.</li>
     <li>Your notes stay on the iPad: the console shows them in their places in the service list, only for you.
@@ -6108,7 +6115,7 @@ function applyState(s) {
   conn.logSum = sum;
   conn.remote = s;
   conn.lastNews = Date.now();
-  $("conn").classList.remove("lost");
+  setLost(false);
   if (s.web && appVersion() && s.web !== appVersion()) reloadWhenQuiet(s.web);
   try { renderRemote(true); }
   finally { if (conn.handoff) offerHandoff(); }  // the question about the list always comes, once
@@ -6131,14 +6138,46 @@ function reloadWhenQuiet(v) {
   };
   setTimeout(tryIt, 1500);
 }
+/** No connection to the laptop: a bar over the top of the page, not for a hiccup (the stream is renewed now and then,
+    and after the screen was off), but as soon as it lasts or a tap did not get through. */
+const LOST_AFTER = 2500;
+function setLost(lost, now = false) {
+  $("conn").classList.toggle("lost", lost);
+  const bar = $("lost-bar");
+  if (!lost) {
+    clearTimeout(conn.lostTimer);
+    conn.lostTimer = 0;
+    if (conn.lostShown) {
+      conn.lostShown = false;
+      blog("bar: connected again");
+      bar.classList.add("ok");
+      bar.textContent = "✓ Connected again";
+      setTimeout(() => { if (!conn.lostShown) bar.classList.add("hidden"); }, 1800);
+    }
+    return;
+  }
+  const show = () => {
+    if (document.visibilityState !== "visible") return;
+    if (conn.lostShown) { bar.animate([{ filter: "brightness(1.8)" }, { filter: "none" }], 600); return; }  // a tap meanwhile
+    conn.lostShown = true;
+    blog("bar: no connection to the laptop");
+    bar.classList.remove("hidden", "ok");
+    bar.innerHTML = "<b>No connection to the laptop</b><span>Reconnecting by itself. The screen stays as it is; taps do nothing now.</span>";
+  };
+  if (now) return show();
+  if (!conn.lostTimer) conn.lostTimer = setTimeout(show, LOST_AFTER);
+}
+document.addEventListener("visibilitychange", () => {  // the time with the screen off does not count
+  if (conn.lostTimer && !conn.lostShown) { clearTimeout(conn.lostTimer); conn.lostTimer = 0; }
+});
 function openStream() {
   if (conn.events) conn.events.close();
   blog("live updates: (re)connecting");
   conn.events = new EventSource(`api/events?token=${encodeURIComponent(conn.token)}`);
   conn.events.onopen = () => blog("live updates: open");
   conn.events.onmessage = (e) => applyState(JSON.parse(e.data));
-  conn.events.addEventListener("ping", () => { conn.lastNews = Date.now(); $("conn").classList.remove("lost"); });
-  conn.events.onerror = () => { blog("live updates: ERROR (stream dropped)"); $("conn").classList.add("lost"); refreshState(); };
+  conn.events.addEventListener("ping", () => { conn.lastNews = Date.now(); setLost(false); });
+  conn.events.onerror = () => { blog("live updates: ERROR (stream dropped)"); setLost(true); refreshState(); };
 }
 async function refreshState() {
   try {
@@ -6154,7 +6193,7 @@ async function refreshState() {
     }
     if (res.ok) applyState(await res.json());
     else blog(`state: HTTP ${res.status}`);
-  } catch (e) { blog(`state: no answer (${(e && e.name) || e})`); $("conn").classList.add("lost"); }
+  } catch (e) { blog(`state: no answer (${(e && e.name) || e})`); setLost(true); }
 }
 function startConnected() {
   conn.lastNews = Date.now();
@@ -6167,7 +6206,7 @@ function startConnected() {
   conn.watchdog = setInterval(() => {  // no news for 9 s: the stream is stale, reconnect
     if (document.visibilityState === "visible" && Date.now() - conn.lastNews > 9000) {
       blog(`watchdog: no news for ${Math.round((Date.now() - conn.lastNews) / 1000)} s, reconnecting`);
-      $("conn").classList.add("lost");
+      setLost(true);
       openStream();
       refreshState();
       conn.lastNews = Date.now() - 5000;  // try again in a few seconds if this does not help
@@ -6258,7 +6297,7 @@ async function cmd(action, extra = {}) {
         await new Promise((ok) => setTimeout(ok, 1200));
         continue;
       }
-      toast("The laptop does not answer. Same Wi-Fi?");
+      setLost(true, true);  // the bar says it
       openStream();
       return false;
     } finally { clearTimeout(timer); }
@@ -6277,7 +6316,8 @@ function offerHandoff() {
       <button id="h-replace" class="ghost">Replace the laptop's list</button>
       <button id="h-add" class="primary">Add to the end of the laptop's list</button></div>`, (d) => {
     const send = (mode) => {
-      cmd("list", { mode, name: h.name, service: h.items.map(toService) }); closeDialog();
+      // a note for the screen came along as "text" already: a second toService would lose it
+      cmd("list", { mode, name: h.name, service: h.items.map((d) => (d.kind === "text" ? d : toService(d))) }); closeDialog();
       toast(mode === "replace" ? "List sent: the laptop may ask there first; its old list is kept" : "List sent to the laptop");
     };
     d.querySelector("#h-add").onclick = () => send("append");
@@ -6412,6 +6452,7 @@ function renderRemote(fromLaptop = false) {
   }
   if (conn.pending && r.live.on_air && r.live.item === conn.pending.id) conn.pending = null;  // it is there
   paintConsoleBar(r);  // the live card and Stop / Present: also during a drag
+  if (conn.liveRow !== r.live.item) { conn.liveRow = r.live.item; setTimeout(showLiveRow, 0); }
   if (dragging) return;  // the list is redrawn when the drag ends
   const key = consoleListKey(r);
   if (fromLaptop && ul.children.length && (key !== null && key === conn.listKey || listBusy())) {
@@ -6490,7 +6531,7 @@ function renderRemote(fromLaptop = false) {
     if (it.kind === "text") li.classList.add("note", "screen");
     const del = el("button", "del", "✕");
     del.title = "Remove from the service list";
-    del.onclick = () => cmd("remove", { id: it.id, label: it.label });
+    del.onclick = () => removeFromLaptop(it);
     const fmtBtn = formatButton(it, () => openFormat({ item: fromService(it), label: it.label, save: (fmt) => {
       it.fmt = fmt;  // shown at once; the laptop keeps it
       cmd("format", { id: it.id, label: it.label, fmt });
@@ -6508,6 +6549,128 @@ function renderRemote(fromLaptop = false) {
     }
     li.append(grip, numEl, body, ...tools, del);
     ul.appendChild(li);
+  }
+}
+
+/** ✕ in the console. Undo puts it back in its place, with its formatting and ✓ (its note never went away). */
+function removeFromLaptop(it) {
+  const at = conn.remote.service.findIndex((x) => x.id === it.id);
+  const { id, label, snippet, ...keep } = conn.remote.service[at] || it;
+  cmd("remove", { id: it.id, label: it.label }).then((ok) => {
+    if (!ok) return;
+    offerUndo(`Removed: ${it.label}`, () => {
+      const list = conn.remote.service;
+      cmd("insert", { after: at > 0 && list.length ? list[Math.min(at, list.length) - 1].id : null, service: [keep], label: it.label });
+    });
+  });
+}
+/** Undo, at the top of the list in the place of its title, so nothing moves. The last one first; gone after 30 s. */
+const undos = [];
+let undoTimer = 0;
+function offerUndo(text, undo, key = null) {
+  undos.push({ text, undo, key });
+  paintUndo();
+}
+function dropUndo(key) {
+  const i = undos.map((u) => u.key).lastIndexOf(key);
+  if (i >= 0) { undos.splice(i, 1); paintUndo(); }
+}
+function paintUndo() {
+  const last = undos[undos.length - 1];
+  clearTimeout(undoTimer);
+  $("undo-bar").classList.toggle("hidden", !last);
+  if (!last) return;
+  $("undo-text").textContent = last.text;
+  $("undo-btn").textContent = undos.length > 1 ? `Undo (${undos.length})` : "Undo";
+  undoTimer = setTimeout(() => { undos.length = 0; paintUndo(); }, 30000);
+}
+
+/* Service view: for during the service. Only the list, large, and the buttons to present; nothing can be removed,
+   moved, formatted or edited. A tap on a number still takes an item off the laptop's list or puts it back. */
+const inService = () => document.body.classList.contains("service");
+function setService(on) {
+  if (on) {  // what is open on the left goes along unseen otherwise
+    if (noteSession) closeNoteEditor();
+    if (fmtSession) closeFormat();
+  }
+  document.body.classList.toggle("service", on);
+  $("service-view").textContent = on ? "Full view" : "Service view";
+  store.set("serviceView", on);
+  blog(`service view: ${on ? "on" : "off"}`);
+  const pos = conn.remote && conn.remote.live.pos;
+  if (!on && pos) followLive(pos);
+  showLiveRow();
+}
+/** Service view: the item on the screen stays in sight when the screen moves on. Not while the list is used. */
+function showLiveRow() {
+  const li = $("list-items").querySelector("li.live");
+  if (inService() && li && !listTouch.down && Date.now() - listTouch.at > 2500) scrollInList(li, "nearest");
+}
+function initService() {
+  $("service-view").onclick = () => setService(!inService());
+  $("undo-btn").onclick = () => { const u = undos.pop(); paintUndo(); if (u) { blog(`undo: ${u.text}`); u.undo(); } };
+  $("list-items").addEventListener("click", (e) => {  // a note: tap to read all of it, never to edit it
+    if (!inService() || e.target.closest(".num-toggle")) return;
+    const li = e.target.closest("li");
+    if (!li || !(e.target.closest(".att-note") || (!li.dataset.id && e.target.closest(".body")))) return;
+    e.stopPropagation();
+    li.classList.toggle("open");
+  }, { capture: true });
+  if (store.get("serviceView", false)) setService(true);
+}
+
+/** Before a service: is everything ready? (Tap the laptop's name at the top.) */
+async function showCheck() {
+  showDialog(`<h2>Ready for the service?</h2><ul class="check-list" id="chk"><li class="wait"><i>…</i><div>Checking…</div></li></ul>
+    <div class="buttons"><button id="chk-again" class="ghost">Check again</button><button id="chk-close" class="primary">Close</button></div>`, (d) => {
+    d.querySelector("#chk-close").onclick = closeDialog;
+    d.querySelector("#chk-again").onclick = showCheck;
+  });
+  const ul = $("chk"), rows = [];
+  const add = (level, title, text = "") => rows.push([level, title, text]);
+  // the connection: a few small questions, one after another
+  const times = [];
+  for (let i = 0; i < 6; i++) {
+    const t = performance.now(), ctl = new AbortController(), stop = setTimeout(() => ctl.abort(), 2500);
+    try { if ((await fetch("api/info", { cache: "no-store", signal: ctl.signal })).ok) times.push(performance.now() - t); } catch { /* counted below */ }
+    clearTimeout(stop);
+    if (i === 1 && !times.length) break;
+  }
+  if (!times.length) add("bad", "No connection to the laptop", "Is Bible Present open there, and are both on the same Wi-Fi?");
+  else {
+    const worst = Math.round(Math.max(...times)), mid = Math.round(times.sort((a, b) => a - b)[times.length >> 1]);
+    const slow = times.length < 6 || worst > 700;
+    add(slow ? "warn" : "ok", slow ? "The connection is shaky" : "Connection", `The laptop answers in ${mid} ms (slowest ${worst} ms)` +
+      (times.length < 6 ? `; ${6 - times.length} of 6 without an answer` : "") + (slow ? ". Move closer to the Wi-Fi, or check it." : "."));
+    // the laptop looks at its screens now, not at what it knew
+    const nonce = Math.random().toString(36).slice(2, 10);
+    const ok = await cmd("check", { nonce });
+    for (let i = 0; ok && i < 15 && conn.remote.checked !== nonce; i++) await new Promise((r) => setTimeout(r, 200));
+    const r = conn.remote, s = r.screen;
+    if (!ok || r.checked !== nonce) add("warn", "The laptop did not report back", "Tap Check again.");
+    else {
+      if (!s.found) add("bad", "No second screen", "The laptop sees only its own screen: connect the projector or TV (Windows+P → Extend).");
+      else if (s.chosen && s.chosen !== s.name) add("warn", "Another second screen than chosen", `Chosen in Settings: ${s.chosen}. Now: ${s.name}, ${s.size}.`);
+      else if (r.live.hidden) add("warn", "The output screen is hidden", "It comes back when you present something.");
+      else add("ok", "Second screen", `${s.name}, ${s.size}`);
+      const n = r.service.length, missing = r.service.filter((x) => x.kind === "sermon" && /^\(not downloaded/.test(x.snippet || ""));
+      if (!n) add("warn", "The service list is empty");
+      else if (missing.length) add("bad", `${missing.length} of ${n} items without text`, `Not downloaded on the laptop yet: ${missing.map((x) => x.label).join(", ")}`);
+      else add("ok", "Service list", `${n} items, all with their text${r.service.some((x) => x.done) ? `; ${r.service.filter((x) => x.done).length} already presented (✓)` : ""}`);
+      const same = !r.web || r.web === appVersion();
+      add(same ? "ok" : "warn", same ? "Versions" : "This page is not the laptop's version",
+          `Laptop ${conn.info.version}, iPad page ${appVersion()}` + (same ? "" : `, the laptop has ${r.web}: it updates by itself in a moment`));
+    }
+  }
+  add("tip", "Not checked: Auto-Lock", "On the iPad: Settings → Display & Brightness → Auto-Lock → Never. Otherwise the iPad goes to sleep in between.");
+  blog(`check: ${rows.map(([l, t, x]) => `${l} ${t}${x ? ` (${x})` : ""}`).join(" · ")}`);
+  if (!ul.isConnected) return;  // closed meanwhile
+  ul.innerHTML = "";
+  for (const [level, title, text] of rows) {
+    const li = el("li", level), body = el("div");
+    body.append(el("b", "", title), el("span", "", text));
+    li.append(el("i", "", { ok: "✓", warn: "!", bad: "✕", tip: "i" }[level]), body);
+    ul.append(li);
   }
 }
 
@@ -6588,7 +6751,9 @@ function paintConsoleBar(r) {
     : L.hidden ? "The output screen on the laptop is hidden."
     : "Nothing on screen yet. Tap an item, or choose a verse and tap Go live.";
   const blank = $("ctl-blank");
-  blank.innerHTML = L.blank ? "▶ Present" : '■ Stop<span class="wide-only"> presenting</span>';
+  blank.textContent = L.blank ? "▶ Present" : "■ Stop presenting";
+  $("next-ref").textContent = r.next || "";
+  $("next-ref").classList.toggle("past", !!L.item && !r.next_in_item);  // beyond the passage on the list
   blank.classList.toggle("on", !!L.blank);
   const seg = $("ctl-show"), showKey = JSON.stringify([r.show, r.show_labels]);
   if (seg.dataset.key === showKey && seg.children.length) return;  // the same: no new buttons under a finger
@@ -6664,15 +6829,18 @@ function consoleOffScreen(w) {
   if (at < 0) return;
   const it = items[at];
   if (isNote(it)) delete it.screen; else it.study = true;
-  const plan = keepPlan(items), kept = plan[at];
+  keepPlan(items);
+  const key = undoKey(it);
   conn.remote.service = conn.remote.service.filter((x) => x.id !== w.item.id);  // at once; then the laptop
   cmd("remove", { id: w.item.id, label: w.item.label });
   refreshConsoleNotes();
-  toastUndo(isNote(it) ? "Off the screen: kept as a note" : `Study only: ${itemLabel(it)} is off the laptop's list, kept in your notes`, () => {
-    const back = weave(conn.remote.service, consolePlan()).find((x) => x.note === kept);
+  offerUndo(isNote(it) ? "Off the screen: kept as a note" : `Study only: ${itemLabel(it)}`, () => {
+    // found by what it is: the plan is made anew at every change of the list
+    const back = weave(conn.remote.service, consolePlan()).find((x) => x.note && !x.orphan && undoKey(x.note) === key);
     if (back) consoleOnScreen(back);
-  });
+  }, key);
 }
+const undoKey = (it) => (isNote(it) ? `N ${it.text || ""}` : refKey(it));
 /** Console: a study-only passage (or a note) onto the laptop's list, after the passage before it. */
 function consoleOnScreen(w) {
   if (!conn.remote || w.item) return;
@@ -6681,6 +6849,7 @@ function consoleOnScreen(w) {
   const { woven, items, at } = consoleItems(w);
   if (at < 0) return;
   const it = items[at];
+  dropUndo(undoKey(it));  // put back by hand: nothing left to undo
   if (isNote(it)) { it.screen = true; it.tid = it.tid || newTid(); } else delete it.study;
   let after = null;
   for (let j = at - 1; j >= 0; j--) if (woven[j].item) { after = woven[j].item.id; break; }
@@ -7068,6 +7237,7 @@ async function init() {
   $("ctl-next").onclick = () => { followNext(); cmd("next").then(followAnswered); };
   $("ctl-prev").onclick = () => { followNext(); cmd("prev").then(followAnswered); };
   $("ctl-blank").onclick = () => cmd("blank");
+  initService();
 
   await loadBible(state.bibleId);
   openChapter(state.book, state.chapter);
