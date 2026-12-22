@@ -134,37 +134,74 @@ for (const l of state.lists) { ensureUids(l); listMemo.set(l.id, listHash(l)); }
 
 /** Presenter mode keeps a log on this device: connecting, the live updates dropping and coming back, every
     command with how long the laptop took, and errors. To find out afterwards what happened during a service.
-    Help (?) → Download log / Send log to the laptop. Kept in localStorage: the last LOG_MAX lines. */
+    Help (?) → Download log / Send log to the laptop. Kept in localStorage: the last LOG_MAX lines. The laptop keeps all, per day. */
 const LOG_MAX = 3000, LOG_MAX_DETAIL = 15000;
-const plog = { lines: null, timer: 0, total: 0, sent: 0, name: "" };
+/** Kept in pieces of LOG_PART lines (bp.logp.0, .1, …), so saving writes only the last piece, however long the log.
+    lines[0] is line number `first`; the laptop has all lines before number `sent`. All of it survives a reload. */
+const LOG_PART = 250;
+const plog = { lines: null, first: 0, sent: 0, dirty: new Set(), timer: 0, worker: null };
 /** The detailed log (Help → Detailed, on at first): every touch in this app and what it hit, scrolling, every piece of
     news from the laptop. Not what is typed. */
 const logDetail = () => !!store.get("logDetail", true);  // on unless switched off
+function loadLog() {
+  if (plog.lines) return plog.lines;
+  plog.lines = [];
+  const parts = Object.keys(localStorage).filter((k) => /^bp\.logp\.\d+$/.test(k)).map((k) => +k.slice(8)).sort((a, b) => a - b);
+  // only the last unbroken run of pieces: the line numbers must be right
+  let from = parts.length - 1;
+  while (from > 0 && parts[from - 1] === parts[from] - 1) from--;
+  for (const k of parts.slice(Math.max(0, from))) plog.lines.push(...store.get(`logp.${k}`, []));
+  plog.first = parts.length ? parts[from] * LOG_PART : 0;
+  plog.sent = Math.min(Math.max(store.get("logSent", 0), plog.first), plog.first + plog.lines.length);
+  if (!parts.length) {  // from a version before 1.71: one long list
+    plog.lines = store.get("log", []);
+    plog.sent = plog.lines.length;
+    for (let i = 0; i < plog.lines.length; i += LOG_PART) plog.dirty.add(i / LOG_PART);
+  }
+  localStorage.removeItem("bp.log");
+  return plog.lines;
+}
 function blog(text) {
   if (!conn.info) return;  // only when presenting
-  if (!plog.lines) plog.lines = store.get("log", []);
-  plog.total = (plog.total || 0) + 1;
-  const d = new Date();
+  const lines = loadLog(), d = new Date();
   const p2 = (n) => String(n).padStart(2, "0");
-  plog.lines.push(`${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:` +
-                  `${p2(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, "0")}  ${text}`);
+  const line = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:` +
+               `${p2(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, "0")}  ${String(text).replace(/\s*\n\s*/g, " | ")}`;
+  plog.dirty.add(Math.floor((plog.first + lines.length) / LOG_PART));
+  lines.push(line);
+  if (plog.worker) plog.worker.postMessage({ lines: [line] });  // at once: it is safe there if the page freezes now
   const max = logDetail() ? LOG_MAX_DETAIL : LOG_MAX;
-  if (plog.lines.length > max) plog.lines.splice(0, plog.lines.length - max);
+  while (lines.length > max + LOG_PART) dropLogPart();
   if (!plog.timer) plog.timer = setTimeout(saveLog, 2000);  // not a write for every line
+}
+function dropLogPart() {  // the oldest piece
+  const k = plog.first / LOG_PART;
+  plog.lines.splice(0, LOG_PART);
+  plog.first += LOG_PART;
+  plog.dirty.delete(k);
+  localStorage.removeItem(`bp.logp.${k}`);
 }
 function saveLog() {
   clearTimeout(plog.timer);
   plog.timer = 0;
   if (!plog.lines) return;
-  try { localStorage.setItem("bp.log", JSON.stringify(plog.lines)); }
-  catch { plog.lines.splice(0, plog.lines.length >> 1); store.set("log", plog.lines); }  // full: keep the newer half
+  for (const k of [...plog.dirty]) {
+    const at = k * LOG_PART - plog.first;
+    if (at >= 0) {
+      const part = JSON.stringify(plog.lines.slice(at, at + LOG_PART));
+      try { localStorage.setItem(`bp.logp.${k}`, part); }
+      catch {  // the storage is full: the lists and notes need it more than an old log
+        for (let i = 0; i < 20 && plog.lines.length > LOG_PART; i++) dropLogPart();
+        try { localStorage.setItem(`bp.logp.${k}`, part); } catch { /* the laptop has it */ }
+      }
+    }
+    plog.dirty.delete(k);
+  }
 }
+const logHead = () => `Bible Present Mobile ${appVersion()} · laptop: ${(conn.info && conn.info.name) || "?"} ` +
+  `(Bible Present ${(conn.info && conn.info.version) || "?"}) · device ${deviceId()} · ${navigator.userAgent}`;
 function logText() {
-  saveLog();
-  const lines = plog.lines || store.get("log", []);
-  return `Bible Present Mobile ${appVersion()} · laptop: ${(conn.info && conn.info.name) || "?"} ` +
-    `(Bible Present ${(conn.info && conn.info.version) || "?"}) · device ${deviceId()}\n${navigator.userAgent}\n\n` +
-    lines.join("\n") + "\n";
+  return `${logHead()}\n\n${loadLog().join("\n")}\n`;
 }
 function logFileName() {
   const d = new Date();
@@ -186,47 +223,60 @@ async function downloadLog() {
   a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 5000);
 }
-/** While presenting, the log goes to the laptop by itself every few seconds (one file per time presenting,
-    overwritten), so it is there even when nobody thinks of sending it. Laptops from 1.8.5 on. */
+/** While presenting, every line goes to the laptop by itself (docs/log-worker.js): one log per day there, also
+    after a reload or a time without connection (what the laptop does not have yet is sent then). */
 function autoSendLog() {
-  if (!conn.info || !newerOrSame(conn.info.version, "1.8.5")) return;
-  plog.name = `${logFileName().replace(".txt", "")} live.txt`;
-  setInterval(sendLiveLog, 5000);
+  if (!conn.info.day_logs) return;  // laptops from 1.8.5 on
+  const hello = { hello: { url: new URL("api/log", location.href).href, token: conn.token || "", device: deviceId(), head: logHead() } };
+  if (plog.worker) return plog.worker.postMessage(hello);  // connected again, perhaps with a new code
+  let w;
+  try { w = new Worker(`log-worker.js?v=${appVersion()}`); } catch (e) { return blog(`the log is not sent by itself: ${e.message}`); }
+  w.onerror = (e) => { plog.worker = null; blog(`the log is no longer sent by itself: ${e.message || "error"}`); };
+  w.onmessage = (e) => { if (e.data.sent) { plog.sent += e.data.sent; store.set("logSent", plog.sent); } };
+  w.postMessage(hello);
+  const rest = loadLog().slice(plog.sent - plog.first);
+  if (rest.length) w.postMessage({ lines: rest });
+  plog.worker = w;
+  // how the page before this one ended: a page that hung cannot tell it itself
+  const was = store.get("alive", null);
+  if (was && was.front && !was.closed) blog(`the page before this one did not close normally (it hung, or iPadOS ended it): last sign of life ${new Date(was.at).toLocaleTimeString("nl")}`);
+  let noted = 0;
+  const front = () => document.visibilityState === "visible";
+  const beat = () => {
+    w.postMessage({ beat: true, visible: front() });
+    if (Date.now() - noted > 4000) { noted = Date.now(); store.set("alive", { at: noted, front: front() }); }
+  };
+  beat();
+  addEventListener("pagehide", () => store.set("alive", { at: Date.now(), front: false, closed: true }));
+  setInterval(beat, 1000);
+  document.addEventListener("visibilitychange", () => { noted = 0; beat(); w.postMessage({ flush: true }); });
   watchMark();
-}
-async function sendLiveLog() {
-  if (!plog.name || !plog.lines || plog.total === plog.sent) return;  // nothing new
-  const count = plog.total;
-  try {
-    const res = await fetch("api/log", { method: "POST", cache: "no-store",
-      headers: { "Content-Type": "application/json", "X-BP-Token": conn.token || "" },
-      body: JSON.stringify({ device: deviceId(), name: plog.name, text: sessionLogText(), live: true }) });
-    if (res.ok) plog.sent = count;
-  } catch { /* the next time */ }
 }
 /** Hold a finger on the laptop's name at the top for a second: "something went wrong just now" in the log,
     sent to the laptop at once. For whoever reads the log later: the moment to look at. */
 function watchMark() {
-  let timer = 0;
+  let timer = 0, down = 0;
   const pill = $("conn");
+  const mark = (late) => {
+    clearTimeout(timer);
+    down = 0;
+    blog(`★★★ MARKED: the user says something went wrong just now ★★★${late ? ` (the finger was there ${(late / 1000).toFixed(1)} s ago: the page hung)` : ""}`);
+    toast("Marked in the log. Thank you!");
+    if (plog.worker) plog.worker.postMessage({ flush: true });
+  };
   pill.addEventListener("pointerdown", (e) => {
     if (e.target.closest("button")) return;
     clearTimeout(timer);
-    timer = setTimeout(() => {
-      blog("★★★ MARKED: the user says something went wrong just now ★★★");
-      toast("Marked in the log. Thank you!");
-      sendLiveLog();
-    }, 900);
+    down = e.timeStamp;
+    timer = setTimeout(() => mark(0), 900);
   });
-  for (const t of ["pointerup", "pointercancel", "pointerleave"]) pill.addEventListener(t, () => clearTimeout(timer));
-}
-/** The log of this time presenting only (from its START line): what goes to the laptop by itself. */
-function sessionLogText() {
-  const lines = plog.lines || [];
-  let from = lines.length - 1;
-  while (from > 0 && !lines[from].includes("START presenting")) from--;
-  const all = logText();
-  return all.slice(0, all.indexOf("\n\n") + 2) + lines.slice(Math.max(0, from)).join("\n") + "\n";
+  // the page hung meanwhile: both ends of the touch come in together afterwards, with their own times
+  pill.addEventListener("pointerup", (e) => {
+    clearTimeout(timer);
+    if (down && e.timeStamp - down >= 900) mark(performance.now() - down);
+    down = 0;
+  });
+  for (const t of ["pointercancel", "pointerleave"]) pill.addEventListener(t, () => { clearTimeout(timer); down = 0; });
 }
 function newerOrSame(v, min) {
   const a = String(v || "0").split(".").map(Number), b = min.split(".").map(Number);
@@ -306,7 +356,7 @@ async function sendLogToLaptop() {
       headers: { "Content-Type": "application/json", "X-BP-Token": conn.token || "" },
       body: JSON.stringify({ device: deviceId(), name: logFileName(), text: logText() }) });
     if (res.status === 404) return toast("This laptop needs Bible Present 1.8.4 or later for that. Download the log instead.");
-    toast(res.ok ? "The log is on the laptop: Settings → App → Open the iPad logs." : "The laptop did not accept the log.");
+    toast(res.ok ? "The log is on the laptop: Settings → App → Open the logs." : "The laptop did not accept the log.");
   } catch { toast("The laptop does not answer."); }
 }
 window.addEventListener("error", (e) => blog(`ERROR ${e.message} (${String(e.filename || "").split("/").pop()}:${e.lineno})`));
@@ -4380,7 +4430,7 @@ function showHelp() {
     const ver = el("p", "hint app-version", `Bible Present Mobile ${appVersion()}` +
       (conn.info && conn.info.version ? ` · laptop: Bible Present ${conn.info.version}` : ""));
     box.after(ver);
-    const lines = (plog.lines || store.get("log", [])).length;
+    const lines = loadLog().length;
     if (conn.info || lines) {  // presenting: the log, for when something went wrong
       const row = el("p", "hint log-row", `Log of presenting: ${lines} line${lines === 1 ? "" : "s"} `);
       const dl = el("button", "ghost small", "Download log");
@@ -6108,7 +6158,8 @@ async function refreshState() {
 }
 function startConnected() {
   conn.lastNews = Date.now();
-  if (!conn.tapsWatched) { conn.tapsWatched = true; watchTaps(); watchDetail(); autoSendLog(); }
+  if (!conn.tapsWatched) { conn.tapsWatched = true; watchTaps(); watchDetail(); }
+  autoSendLog();
   if (logDetail()) blog("detailed log: on");
   openStream();
   refreshState();
