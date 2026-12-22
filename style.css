@@ -343,10 +343,10 @@ button.on#list-all-notes, button.on#remote-notes { color: var(--blue); border-co
 .all-ref:first-child { margin-top: 0; border-top: none; }
 .note-body.all .note-editor.free:not(:first-child) { margin-top: 14px; border-top: 1px solid var(--border);
                                                      border-radius: 0 0 8px 8px; padding-top: 10px; }
-.all-ref .ref { font-weight: 800; color: var(--coral); white-space: nowrap; }
+.all-ref .ref { font-weight: 800; color: var(--coral); max-width: 100%; }
 .all-ref .sub { color: var(--muted); font-size: 13px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .all-ref:has(.passage-full) { flex-wrap: wrap; }
-.all-ref .passage-full { flex: 1; min-width: 0; margin: 0; }
+.all-ref .passage-full { flex: 1 1 200px; min-width: 0; margin: 0; }  /* no room beside a long title: under it */
 .all-ref .passage-full[open] { flex-basis: 100%; }  /* opened: the whole width, under the reference */
 .all-ref .passage-full summary { font-size: 13px; }
 .marker-colors { display: flex; gap: 6px; flex-basis: 100%; align-items: center; padding: 2px 0; }
@@ -540,8 +540,8 @@ button.live { background: var(--coral); border-color: var(--coral); color: #fff;
 .passage-full summary::-webkit-details-marker { display: none; }
 .passage-full summary .snip { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .passage-full summary .more { flex: none; color: var(--blue); font-weight: 600; }
-.passage-full summary .more::before { content: "▾ whole text"; }
-.passage-full[open] summary .more::before { content: "▴ fold shut"; }
+.passage-full summary .more::before { content: "▾ show text"; }
+.passage-full[open] summary .more::before { content: "▴ hide text"; }
 .passage-full[open] summary .snip { visibility: hidden; }
 .passage-full .pf-text { margin: 4px 0 0; padding-left: 10px; border-left: 2px solid var(--border);
                          font-family: ui-serif, Georgia, "Times New Roman", serif; font-size: calc(15px * var(--nz, 1)); color: var(--text); white-space: pre-line; }
@@ -900,11 +900,11 @@ body.connected #toast { bottom: auto; top: calc(env(safe-area-inset-top) + 8px);
             background: var(--navy); color: #fff; letter-spacing: 0; font-size: 14px; z-index: 3; }
 .undo-bar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .undo-bar button { background: #fff; color: #05344D; border-color: #fff; font-weight: 800; min-height: 32px; }
-.ctl-row .nav { display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.2; min-width: 0; }
+.ctl-row .nav { padding-left: 4px; padding-right: 4px; white-space: nowrap; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.2; min-width: 0; }
 .ctl-row .nav small { font-size: 12px; font-weight: 600; opacity: .9; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ctl-row .nav small:empty { display: none; }
 .ctl-row .nav small.past { font-style: italic; opacity: .75; }
-.ctl-row .blank { min-height: 48px; font-weight: 800; white-space: nowrap; border: 2px solid var(--coral); }
+.ctl-row .blank { min-height: 48px; font-weight: 800; white-space: nowrap; }
 .ctl-row .seg button { min-height: 48px; }
 .check-list { list-style: none; margin: 8px 0 0; padding: 0; }
 .check-list li { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
@@ -918,32 +918,66 @@ body.connected #toast { bottom: auto; top: calc(env(safe-area-inset-top) + 8px);
   .ctl-row .seg button { padding-left: 2px; padding-right: 2px; font-size: 13px; }
 }
 
-/* ---------------- service view: only the list and the buttons, large */
-body.service .layout > .browse, body.service .layout > .splitter, body.service .mode-switch, body.service #back-btn,
-body.service .list-tools, body.service #list-items .grip, body.service #list-items .del, body.service #list-items .fmt-btn { display: none !important; }
-body.service .layout > .list { display: flex !important; flex: 1 1 auto; width: auto !important; max-width: none; }
-body.service #list-items li { padding: 12px 14px; gap: 14px; margin-bottom: 8px; min-height: 64px; }
-body.service #list-items li::after { bottom: -8px; height: 8px; }
-body.service #list-items .label { font-size: 21px; white-space: normal; line-height: 1.25; }
-body.service #list-items .snip { font-size: 16px; margin-top: 2px; }
-body.service #list-items .num { font-size: 19px; }
-body.service #list-items .num-toggle { min-width: 48px; min-height: 48px; margin: -4px 0; display: grid; place-items: center;
+/* ---------------- display view: All notes to read along, the list without what changes it */
+body.service #back-btn, body.service #remote-note, body.service #remote-outline, body.service #note-tools, body.service #note-word,
+body.service #note-pdf, body.service #note-done, body.service #note-delete, body.service .note-body.all .note-editor.empty,
+body.service #list-items .grip, body.service #list-items .del, body.service #list-items .fmt-btn { display: none !important; }
+body.service .note-head { padding-right: 0; }
+body.service .note-editor { -webkit-user-select: none; user-select: none; }
+body.service #list-items li { padding: 10px; gap: 10px; }
+body.service #list-items .label { font-size: 17px; white-space: normal; line-height: 1.25; }
+body.service #list-items .num-toggle { min-width: 40px; min-height: 40px; margin: -2px 0; display: grid; place-items: center;
                                        border: 1px solid var(--border); border-radius: 10px; opacity: 1; }
-body.service #list-items .note-text, body.service #list-items .att-note { font-size: 17px; line-height: 1.4; }
-body.service #list-items li.open .note-text, body.service #list-items li.open .att-note { display: block; -webkit-line-clamp: none; }
 body.service #list-items li.live { background: color-mix(in srgb, var(--coral) 22%, var(--surface)); }
-body.service .live-text { font-size: 17px; }
-body.service .live-head { font-size: 18px; }
-body.service .ctl-row .nav { min-height: 84px; font-size: 22px; }
-body.service .ctl-row .nav small { font-size: 16px; margin-top: 3px; }
-body.service .ctl-row .blank { min-height: 60px; font-size: 18px; flex: 1; }
-body.service .ctl-row .seg button { min-height: 60px; font-size: 17px; }
-@media (orientation: landscape) and (min-width: 761px) {  /* the list on the left, the buttons beside it */
-  body.service .layout > .list { display: grid !important; grid-template: auto 1fr / minmax(0, 1fr) minmax(320px, 36%); column-gap: 16px; }
-  body.service .remote-head { grid-area: 1 / 1 / 2 / 3; }
-  body.service #list-items { grid-area: 2 / 1; min-height: 0; }
-  body.service .list-empty { grid-area: 2 / 1; align-self: center; }
-  body.service .console { grid-area: 2 / 2; margin: 0; justify-content: flex-end; min-height: 0; }
-  body.service .console .live-card { flex: 1; min-height: 0; overflow-y: auto; }
-  body.service .live-text { -webkit-line-clamp: none; display: block; font-size: 19px; line-height: 1.45; }
-}
+body.service .ctl-row .nav { min-height: 76px; }
+body.service .ctl-row .nav small { font-size: 14px; margin-top: 3px; }
+body.service .ctl-row .blank, body.service .ctl-row .seg button { min-height: 54px; }
+
+/* not live: readable in the light theme too (the word window has a .badge of its own) */
+.live-card:not(.on):not(.blank) .badge { background: var(--field); color: var(--muted); }
+.conn-pill.old::after { content: "!"; flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center;
+                        background: #B26A00; color: #fff; font-weight: 800; font-size: 14px; }
+.check-list ul, .old-laptop ul { margin: 6px 0 0; padding-left: 1.2em; }
+.check-list ul li { display: list-item; padding: 2px 0; border: none; font-size: 14px; }
+.old-laptop { background: var(--note-bg); color: var(--note-text); border-radius: 10px; padding: 10px 12px; margin: 10px 0; font-size: 14px; }
+
+/* ---------------- connected or not: at the top, always in the same place */
+.conn-words { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.15; min-width: 0; }
+.conn-words b { font-size: 14px; font-weight: 800; }
+.conn-words #conn-name { font-size: 12px; font-weight: 600; opacity: .85; overflow: hidden; text-overflow: ellipsis; max-width: 180px; }
+.conn-words #conn-name:empty { display: none; }
+.conn .conn-pill { min-height: 40px; }
+.conn .dot { width: 12px; height: 12px; }
+.conn[data-state="off"] .dot { background: #9AA5B4; }
+.conn[data-state="off"] .conn-pill { color: var(--muted); }
+.conn[data-state="on"] .conn-pill { background: color-mix(in srgb, #2FB36D 18%, var(--surface)); border-color: #2FB36D; }
+.conn[data-state="follow"] .conn-pill { background: color-mix(in srgb, #E0A100 20%, var(--surface)); border-color: #E0A100; }
+.conn[data-state="follow"] .dot { background: #E0A100; }
+.conn[data-state="lost"] .conn-pill { background: color-mix(in srgb, #B3261E 16%, var(--surface)); border-color: #B3261E; }
+.conn[data-state="lost"] .dot { background: #B3261E; }
+/* another device has control */
+.control-bar { display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 12px; border-radius: 12px; font-size: 13px;
+               background: color-mix(in srgb, #E0A100 20%, var(--surface)); border: 1px solid #E0A100; }
+.control-bar span { flex: 1; min-width: 0; } .control-bar b { display: block; font-size: 15px; overflow-wrap: anywhere; }
+.control-bar button { flex: none; min-height: 44px; }
+body.following .ctl-row { opacity: .45; }
+.takes { background: var(--field); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin: 0 0 12px; }
+/* the notes: the rest of the chapter, verse numbers to tap, the verse on the screen */
+.pf-chapter, .pf-back button { font: 600 13px system-ui, -apple-system, sans-serif; color: var(--blue); background: transparent; border: none;
+                               min-height: 0; padding: 6px 4px; margin: -6px 0; white-space: nowrap; flex: none; }
+.passage-full.whole .pf-chapter { visibility: hidden; }  /* the way back is the button that stays in sight */
+.pf-back { position: sticky; top: 0; z-index: 2; display: flex; justify-content: flex-end; padding: 4px 0; background: var(--surface); }
+.pf-back button { height: 40px; margin: 0; padding: 0 14px; border-radius: 20px; background: var(--blue); color: #fff; font-weight: 700;
+                  font-size: 14px; box-shadow: 0 2px 8px rgba(0, 0, 0, .25); }
+.pf-text p.rest { color: var(--muted); opacity: .8; }
+.pf-text p { border-radius: 6px; }
+.passage-full .pf-text .n.tap { display: inline-block; min-width: 34px; padding: 3px 7px; margin: 2px 6px 2px 0; text-align: center; font-size: 13px;
+  line-height: 1.35; border: 1px solid color-mix(in srgb, var(--coral) 55%, transparent); border-radius: 8px; cursor: pointer; position: relative; }
+.passage-full .pf-text .n.tap::after { content: ""; position: absolute; inset: -6px -8px; }  /* easier to hit */
+.passage-full .pf-text p.rest .n.tap { border-color: var(--border); color: var(--muted); }
+.passage-full .pf-text p.live-verse { background: color-mix(in srgb, var(--coral) 20%, transparent); color: var(--text); opacity: 1; }
+.passage-full .pf-text p.live-verse .n { color: #fff; background: var(--coral); border-color: var(--coral); }
+.passage-full .pf-text p.asked .n.tap { border: 2px dashed var(--coral); padding: 2px 6px; }
+@media (max-width: 760px) { .conn-words #conn-name { max-width: 90px; } .conn-words b { font-size: 12px; } .conn-pill { padding: 0 8px; } }
+/* phones: the name of the app makes room for connected or not */
+@media (max-width: 520px) { .top .brand { display: none; } .top .conn { flex: none; } .conn-words #conn-name { max-width: 110px; } }

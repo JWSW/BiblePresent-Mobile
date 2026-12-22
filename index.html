@@ -11,18 +11,18 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=1.72">
-<title>Bible Present Mobile</title>
+<link rel="stylesheet" href="style.css?v=1.76">
+<title>Bible Present Notetaker</title>
 </head>
 <body>
 <header class="top">
   <div class="brand">
     <span class="title">BIBLE PRESENT</span>
-    <span class="sub" id="brand-sub">MOBILE</span>
+    <span class="sub" id="brand-sub">NOTETAKER</span>
   </div>
-  <div class="conn conn-only" id="conn">
-    <span class="conn-pill" id="conn-pill" role="button" title="Tap: check that everything is ready. Hold for a second: mark this moment in the log"><span class="dot"></span><span id="conn-name">Laptop</span></span>
-    <button id="back-btn" class="ghost small hidden" title="Stop presenting from this iPad and go back to preparing, with the list as it is now">‹ Back to note mode</button>
+  <div class="conn" id="conn" data-state="off">
+    <span class="conn-pill" id="conn-pill" role="button" title="Tap to connect to the laptop"><span class="dot"></span><span class="conn-words"><b id="conn-state">Not connected</b><span id="conn-name"></span></span></span>
+    <button id="back-btn" class="ghost small hidden conn-only" title="Stop presenting from this iPad and go back to preparing, with the list as it is now">‹ Back to note mode</button>
   </div>
   <nav class="mode-switch" aria-label="View">
     <button data-mode="browse" class="active">Browse</button>
@@ -141,10 +141,10 @@
         <span class="zoom-btns"><button id="note-smaller" class="ghost small" aria-label="Smaller text" title="Smaller text">A−</button><button
           id="note-bigger" class="ghost small" aria-label="Larger text" title="Larger text">A+</button></span>
         <button id="note-delete" class="ghost small">Delete</button>
-        <select id="note-lang" class="small hidden" title="The passages in All notes in another language" aria-label="Language of the passages">
+        <select id="note-lang" class="small hidden" title="The passages in another language" aria-label="Language of the passages">
           <option value="">As added</option><option value="nl">NL</option><option value="en">EN</option><option value="fr">FR</option>
         </select>
-        <button id="note-fold" class="ghost small hidden" title="Show or hide the whole text of every passage">▾ All texts</button>
+        <button id="note-fold" class="ghost small hidden" title="Show or hide the whole text of every passage">▾ Show texts</button>
         <button id="note-word" class="ghost small hidden">Word</button>
         <button id="note-pdf" class="ghost small hidden">PDF</button>
         <button id="note-done" class="primary small">Done</button>
@@ -265,7 +265,7 @@
     <!-- connected to the laptop -->
     <div class="col-title conn-only remote-head">
       <span class="remote-title">SERVICE LIST <span class="wide-title">· LAPTOP</span> <span id="remote-count"></span></span>
-      <button id="service-view" class="ghost small">Service view</button>
+      <button id="service-view" class="ghost small">Display view</button>
       <!-- in the place of the title: nothing in the list moves under a finger -->
       <div id="undo-bar" class="undo-bar hidden"><span id="undo-text"></span><button id="undo-btn" class="small">Undo</button></div>
     </div>
@@ -278,7 +278,7 @@
     <div class="prep-only">
       <div class="list-tools">
         <button id="list-note" class="ghost">＋ Note</button>
-        <button id="list-all-notes" class="ghost">All notes</button>
+        <button id="list-all-notes" class="ghost">Show notes</button>
         <button id="list-outline" class="ghost">Outline</button>
       </div>
       <button id="connect-btn" class="connect">Connect to laptop</button>
@@ -292,16 +292,17 @@
     <!-- the same buttons in the same place as when preparing -->
     <div class="list-tools conn-only">
       <button id="remote-note" class="ghost">＋ Note</button>
-      <button id="remote-notes" class="ghost">All notes</button>
+      <button id="remote-notes" class="ghost">Show notes</button>
       <button id="remote-outline" class="ghost">Outline</button>
     </div>
     <div class="console conn-only">
+      <div id="control-bar" class="control-bar hidden"><span id="control-text"></span><button id="take-control" class="primary small">Take control</button></div>
       <div class="live-card" id="live-card">
         <div class="live-head"><span class="badge" id="live-badge">NOT LIVE</span><span id="live-ref"></span></div>
         <div class="live-text" id="live-text">Nothing on screen yet</div>
       </div>
       <div class="ctl-row">
-        <button id="ctl-prev" class="nav"><span>◀ Previous</span></button>
+        <button id="ctl-prev" class="nav"><span>◀ Previous</span><small id="prev-ref"></small></button>
         <button id="ctl-next" class="nav"><span>Next ▶</span><small id="next-ref"></small></button>
       </div>
       <div class="ctl-row">
@@ -315,6 +316,6 @@
 <div id="overlay" class="overlay hidden"><div class="dialog" id="dialog"></div></div>
 <div id="toast" role="status"></div>
 <div id="lost-bar" class="lost-bar hidden" role="alert"></div>
-<script src="app.js?v=1.72"></script>
+<script src="app.js?v=1.76"></script>
 </body>
 </html>

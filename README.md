@@ -1,4 +1,4 @@
-# Bible Present Mobile
+# Bible Present Notetaker
 
 A web app for the iPad (or a phone): prepare lists of Bible passages and sermon quotes anywhere, and present them through **Bible Present** on a laptop.
 
