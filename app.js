@@ -344,6 +344,12 @@ function watchDetail() {
     clearTimeout(st);
     st = setTimeout(() => blog(`· list scrolled to ${r($("list-items").scrollTop)}`), 250);
   }, { passive: true });
+  let nt = 0;
+  $("note-body").addEventListener("scroll", () => {
+    if (!on()) return;
+    clearTimeout(nt);
+    nt = setTimeout(() => blog(`· notes scrolled to ${r($("note-body").scrollTop)} of ${r($("note-body").scrollHeight - $("note-body").clientHeight)}`), 250);
+  }, { passive: true });
   let kb = false;
   setInterval(() => {
     const now = document.documentElement.classList.contains("kb");
@@ -1613,7 +1619,7 @@ async function fillSnippet(it) {
       paraCache[key] = (data.blocks || []).map((b) => [b.blockNumber, cleanText(b.blockText)]);
     }
     const p = paraCache[key].find(([n]) => n === it.v1);
-    if (p) { it.snippet = p[1].slice(0, 160); it.lang = lang; saveLists(); renderList(); }
+    if (p) { it.snippet = p[1].slice(0, 160); it.lang = lang; saveLists(); clearTimeout(fillSnippet.timer); fillSnippet.timer = setTimeout(renderList, 150); }  // several: drawn once
   } catch { /* offline: no preview text */ }
 }
 fillSnippet.tried = new WeakSet();
@@ -1714,7 +1720,7 @@ function renderList() {
       if (onScreen(it)) body.append(el("div", "screen-tag", "On the screen, as text"));
       body.onclick = () => inAllNotes(it) || editListNote(it);
     } else {
-      body.append(el("div", "label", itemLabel(it)), el("div", "snip", itemSnippet(it)));
+      body.append(el("div", "label", itemLabel(it)), el("div", "snip", itemSnippet(it) || "\u00a0"));  // still to come: its line is there already
       if (it.note) body.append(noteLine(it.note, () => inAllNotes(it) || editListNote(it)));
       body.onclick = () => showItem(it);
       buttons.push(formatButton(it, () => openFormat({ item: it, save: (fmt) => { setFmt(it, fmt); saveLists(); renderList(); } })));
@@ -2292,6 +2298,37 @@ function glideTo(box, target, smooth = true) {
   };
   box._to = target;  // where it is going
   box._glide = requestAnimationFrame(step);
+}
+/* On the iPad a box can stop scrolling by finger after its text suddenly became much longer (the whole sermon opened),
+   until something in it is drawn again. Two things against that: the box starts scrolling afresh after such a change
+   (freshScroll), and a swipe that moves nothing although there is room is noticed, carried out and put right. */
+function freshScroll(box) {
+  clearTimeout(box._fresh);
+  box.style.overflowY = "hidden";  // for a moment (it keeps its place): iPadOS then makes its scrolling anew
+  box._fresh = setTimeout(() => { box.style.overflowY = ""; }, 60);
+}
+function watchStuckScroll(box) {
+  let s = null;
+  box.addEventListener("scroll", () => { if (s) s.moved = true; }, { passive: true });
+  box.addEventListener("touchstart", (e) => {
+    const t = e.touches[0];
+    s = e.touches.length === 1 && !e.target.closest(".grip") ? { x: t.clientX, y: t.clientY, top: box.scrollTop, moved: false } : null;
+  }, { passive: true });
+  const end = (e) => {
+    const was = s, t = e.changedTouches[0];
+    if (!was || !t) return;
+    const dy = t.clientY - was.y, room = dy < 0 ? box.scrollHeight - box.clientHeight - was.top : was.top;
+    if (Math.abs(dy) < 40 || Math.abs(dy) < Math.abs(t.clientX - was.x) || room < 10 || dragging) return;
+    setTimeout(() => {
+      const sel = getSelection();
+      if (was.moved || s !== was || Math.abs(box.scrollTop - was.top) >= 1 || (sel && !sel.isCollapsed)) return;
+      blog(`SCROLLING WAS STUCK (${box.id}, at ${Math.round(was.top)} of ${box.scrollHeight - box.clientHeight}): put right`);
+      freshScroll(box);
+      glideTo(box, Math.max(0, Math.min(was.top - dy * 1.5, box.scrollHeight - box.clientHeight)));
+    }, 150);
+  };
+  box.addEventListener("touchend", end, { passive: true });
+  box.addEventListener("touchcancel", end, { passive: true });
 }
 /** Is `node` in sight in this box (or will it be, once it stops gliding)? above, below: what must be free there. */
 function inSight(box, node, above = 0, below = 0) {
@@ -2989,7 +3026,7 @@ function remindBackup() {
   store.set("backupAsked", Date.now());
   showDialog(`<h2>Time for a backup?</h2>
     <p>${last ? `Your last backup was ${ago(last)}.` : "Your lists and notes have not been backed up yet."}
-       Save a backup in Files or iCloud Drive, or connect to the laptop once: it keeps a backup by itself.</p>
+       Save a backup in Files or iCloud Drive, or start presenter mode once: the laptop keeps a backup by itself.</p>
     <div class="buttons"><button id="r-later" class="ghost">Later</button>
       <button id="r-now" class="primary">Back up now</button></div>`, (d) => {
     d.querySelector("#r-later").onclick = closeDialog;
@@ -3762,11 +3799,11 @@ const HELP = [
         the print screen with a preview.</li>
     <li><b>Share</b> sends it as plain text (mail, messages…).</li></ul>`],
   ["Getting the list to the laptop", `
-    <ul><li><b>Connect to laptop</b> (at the top; same Wi-Fi): on the laptop, Bible Present → <b>iPad</b> → switch it on, then enter the address and the 4-digit code.
+    <ul><li><b>Start presenter mode</b> (at the top; on a phone <b>Present</b>; same Wi-Fi as the laptop): on the laptop, Bible Present → <b>iPad</b> → switch it on, then enter the address and the 4-digit code.
        Your list goes along and takes the place of the laptop's service list (the laptop keeps the old one under Lists → Recent), and the iPad
        becomes the presenting console: tap an item to put it on the screen, Next/Previous, languages.
        <b>■ Stop presenting</b> makes the screen blank; <b>▶ Present</b> shows the text again.</li>
-    <li><b>Reconnect to laptop:</b> for a day after you were connected, that same button brings you back with one tap. Another laptop, or another name for
+    <li><b>Again with one tap:</b> for a day after you presented, that same button goes straight there. Another laptop, or another name for
        this device: tap <i>Not connected</i>.</li>
     <li><b>Connected or not?</b> The box at the top right says so, always in the same place: grey <i>Not connected</i>, green <i>Connected</i> with the laptop's name.</li>
     <li><b>Several iPads or phones:</b> one of them has control. Connecting while another one is presenting? You see its name, and choose
@@ -3780,7 +3817,7 @@ const HELP = [
        A long sermon paragraph that is shown in parts has the letters <b>a</b>, <b>b</b>, <b>c</b> in it: tap one to put that part on the screen.</li>
     <li><b>Is everything ready?</b> Tap the laptop's name at the top: it checks the connection, the second screen, the list and the versions,
        and says what doesn't work when the laptop has an older version. An orange <b>!</b> at the name means that is so.</li>
-    <li>Removed something? <b>Undo</b> stands at the top of the list for half a minute.</li>
+    <li>Removed something? <b>Undo</b> stands at the bottom of the list for half a minute.</li>
     <li>A <b>red bar</b> at the top: no connection to the laptop. The screen stays as it is, and the iPad reconnects by itself.</li>
     <li>The languages on the screen are the laptop's (see <i>Finding Bible verses</i>). The three language buttons in the console choose
        whether the screen shows both, or only the top or the bottom one. From Bible Present 1.9.0 on, the laptop can give sermons their own choice (Settings → Presentation → Show sermons); then this is for what is on the screen now.</li>
@@ -5092,8 +5129,9 @@ function passageFold(it, sub, key, itemId = null) {
     if (!p) return;
     // the passage stays where it was on the screen; was it out of sight, then it comes into it
     const at = before > 50 && before < body.clientHeight - 60 ? before : body.clientHeight * 0.3;
-    cancelAnimationFrame(body._glide || 0);
+    if (body._glideStop) body._glideStop();
     body.scrollTop += p.getBoundingClientRect().top - top() - at;
+    freshScroll(body);
   };
   chBtn.onclick = (e) => { e.preventDefault(); e.stopPropagation(); showChapter(!chapter); };
   sum.append(chBtn);
@@ -6309,6 +6347,32 @@ function uncover() {
   h.classList.add("uncover");
   coverTimer = setTimeout(() => { h.classList.remove("uncover", "leaving"); delete h.dataset.cover; }, 260);
 }
+/** Takes the cover away once nothing moves any more: the lists are filled, and the window has its final size (the iPad
+    shows or hides a bar of its own when going to the laptop's page and back). After max ms in any case. */
+let settling = null;
+function settle(max = 2500) {
+  const h = document.documentElement;
+  if (settling) return settling;
+  if (!h.dataset.cover) return Promise.resolve();
+  const place = () => [innerWidth, innerHeight, ...["list-items", "verse-list", "note-body"].flatMap((id) => {
+    const b = $(id), r = b.getBoundingClientRect();
+    return [r.top, r.height, b.scrollHeight, b.scrollTop];
+  })].join();
+  settling = new Promise((done) => {
+    const start = Date.now();
+    let last = "", since = start;
+    const look = () => {
+      const now = Date.now(), p = place(), away = h.classList.contains("leaving");  // on its way to the other page already
+      if (p !== last) { last = p; since = now; }
+      if (!away && h.dataset.cover && now - since < 300 && now - start < max) return setTimeout(look, 50);
+      settling = null;
+      if (!away) uncover();
+      done();
+    };
+    look();
+  });
+  return settling;
+}
 /** To the other page. Nothing came of it (no answer): this page again, with what to do. */
 function leaveTo(url, text, failed = "") {
   cover(text);
@@ -6483,7 +6547,7 @@ function afterState(s) {
   } else if (conn.asked && conn.askFailed) takeControl(false, true);
   if (conn.asked) return;
   if (conn.handoff) sendHandoff();
-  if (!conn.handoff && !conn.sending && (!conn.sentList || s.list_from === me)) setTimeout(uncover, 200);
+  if (!conn.handoff && !conn.sending && (!conn.sentList || s.list_from === me)) settle();
 }
 /** Which sermon paragraphs the screen shows in parts (a, b, c…): the laptop decides, with its settings. */
 async function loadParts(v) {
@@ -6974,7 +7038,7 @@ function renderRemote(fromLaptop = false) {
       const n = el("span", "num num-toggle", "—");
       n.title = "Study only: not on the laptop's screen. Tap to add it to the laptop's list here";
       n.onclick = (e) => { e.stopPropagation(); consoleOnScreen(w); };
-      li.append(consoleGrip(li, ul), n, body);
+      li.append(consoleGrip(li, ul), n, body, consoleDel(w));
       ul.appendChild(li);
       continue;
     }
@@ -6991,7 +7055,7 @@ function renderRemote(fromLaptop = false) {
         n.title = "Tap to show this note on the laptop's screen, as text";
         n.onclick = (e) => { e.stopPropagation(); consoleOnScreen(w); };
       }
-      li.append(consoleGrip(li, ul), n, body);
+      li.append(consoleGrip(li, ul), n, body, consoleDel(w));
       ul.appendChild(li);
       continue;
     }
@@ -7026,7 +7090,7 @@ function renderRemote(fromLaptop = false) {
     if (it.kind === "text") li.classList.add("note", "screen");
     const del = el("button", "del", "✕");
     del.title = "Remove from the service list";
-    del.onclick = () => removeFromLaptop(it);
+    del.onclick = () => removeFromLaptop(it, it.kind === "text" ? w.planned : null);
     const fmtBtn = formatButton(it, () => openFormat({ item: fromService(it), label: it.label, save: (fmt) => {
       it.fmt = fmt;  // shown at once; the laptop keeps it
       cmd("format", { id: it.id, label: it.label, fmt });
@@ -7048,20 +7112,61 @@ function renderRemote(fromLaptop = false) {
   back();
 }
 
-/** ✕ in the console. Undo puts it back in its place, with its formatting and ✓ (its note never went away). */
-function removeFromLaptop(it) {
+/** ✕ on a note or a study-only passage in the console: only this iPad has it, so no control is needed. */
+function consoleDel(w) {
+  const del = el("button", "del", "✕");
+  del.title = "Remove from your list";
+  del.onclick = (e) => {
+    e.stopPropagation();
+    const n = w.note, what = w.orphan ? `note on ${w.orphan}` : isNote(n) ? "note" : itemLabel(n);
+    if (noteSession && noteSession.target === n) closeNoteEditor();
+    const putBack = takeFromPlan(n);
+    redrawHere();
+    if (!putBack) return;  // an empty note: gone when it closed
+    blog(`removed here: ${what}`);
+    offerUndo(`Removed: ${what}`, () => { putBack(); redrawHere(); });
+  };
+  return del;
+}
+/** Out of this iPad's own list; returns how to put it back in its place. */
+function takeFromPlan(n) {
+  const at = consolePlan().indexOf(n);
+  if (at < 0) return null;
+  consolePlan().splice(at, 1);
+  store.set("returnList", conn.retList);
+  return () => {
+    const plan = consolePlan();
+    if (plan.includes(n)) return;
+    plan.splice(Math.min(at, plan.length), 0, n);
+    store.set("returnList", conn.retList);
+  };
+}
+/** The list (and All notes) drawn again after a row went or came: what is above it stays where it is. */
+function redrawHere() {
+  const ul = $("list-items"), top = ul.scrollTop;
+  refreshConsoleNotes();
+  listTouch.own = Date.now();
+  ul.scrollTop = top;
+}
+/** ✕ in the console. Undo puts it back in its place, with its formatting and ✓ (a passage's note never went away).
+    note: a note shown as text goes as a whole, as in the notetaker. */
+function removeFromLaptop(it, note = null) {
   if (!canControl()) return;
+  if (note && noteSession && noteSession.target === note) closeNoteEditor();
+  const putBack = (note && takeFromPlan(note)) || (() => {});
   const at = conn.remote.service.findIndex((x) => x.id === it.id);
   const { id, label, snippet, ...keep } = conn.remote.service[at] || it;
   cmd("remove", { id: it.id, label: it.label }).then((ok) => {
-    if (!ok) return;
+    if (!ok) { putBack(); return renderRemote(); }
+    if (note) reopenAllNotes();
     offerUndo(`Removed: ${it.label}`, () => {
+      putBack();
       const list = conn.remote.service;
       cmd("insert", { after: at > 0 && list.length ? list[Math.min(at, list.length) - 1].id : null, service: [keep], label: it.label });
     });
   });
 }
-/** Undo, at the top of the list in the place of its title, so nothing moves. The last one first; gone after 30 s. */
+/** Undo, over the lower edge of the list, so nothing moves and no button is covered. The last one first; gone after 30 s. */
 const undos = [];
 let undoTimer = 0;
 function offerUndo(text, undo, key = null) {
@@ -7125,6 +7230,7 @@ function initService() {
   $("take-control").onclick = () => askTakeControl();
   $("note-body").addEventListener("touchmove", () => { notesTouched = Date.now(); }, { passive: true });
   $("undo-btn").onclick = () => { const u = undos.pop(); paintUndo(); if (u) { blog(`undo: ${u.text}`); u.undo(); } };
+  $("undo-close").onclick = () => { undos.length = 0; paintUndo(); };
 }
 
 /* Do the laptop and the iPad fit together? While presenting, this page comes from the laptop, so an older laptop also
@@ -7521,9 +7627,10 @@ function connectDialog(restore = false) {
   const list = currentList();
   const saved = store.get("laptop", "biblepresent.local:8080");
   const had = store.get("laptopVersions", {})[saved], miss = had && olderThan(had.split(" ")[0], "1.8.5") ? missingOn(had.split(" ")[0]) : null;  // from 1.8.5 on the laptop's own page tells it, once connected
-  showDialog(`<h2>${restore ? "Restore from the laptop" : "Connect to the laptop"}</h2>
-    ${restore ? `<p>The laptop keeps a backup of your lists and notes every time you connect.
+  showDialog(`<h2>${restore ? "Restore from the laptop" : "Start presenter mode"}</h2>
+    ${restore ? `<p>The laptop keeps a backup of your lists and notes every time you start presenter mode.
        Choose one there; its lists are added to yours (nothing is overwritten).</p>` : ""}
+    ${restore ? "" : "<p>You then choose here what the laptop shows on the big screen.</p>"}
     <p>The iPad and the laptop must be on the <b>same Wi-Fi</b>, and on the laptop
        Bible Present → <b>iPad</b> must be switched on.</p>
     <input id="addr" type="text" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(saved)}">
@@ -7537,7 +7644,7 @@ function connectDialog(restore = false) {
       ${screenItems(list.items).length ? "It takes the place of the laptop's service list; the laptop keeps the old one under Lists → Recent." : "It has nothing for the screen yet, so the laptop keeps its own list."}</div>`
       : `<div class="takes">Your list is empty: the laptop keeps the list it has.</div>`}
     <div class="buttons"><button id="c-cancel" class="ghost">Cancel</button>
-      <button id="c-go" class="primary">Connect</button></div>`, (d) => {
+      <button id="c-go" class="primary">${restore ? "Connect" : "Start"}</button></div>`, (d) => {
     d.querySelector("#c-cancel").onclick = closeDialog;
     d.querySelector("#c-go").onclick = () => {
       const addr = d.querySelector("#addr").value.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
@@ -7550,7 +7657,7 @@ function connectDialog(restore = false) {
     };
   });
 }
-/* The button at the top: Connect to laptop, or, for a day after coming back from presenting, Reconnect: one tap, without
+/* The button at the top, Start presenter mode. For a day after coming back from presenting it needs one tap, without
    the pop-up, to the address that worked (a network address, quicker than the laptop's name). A web app can't see which
    Wi-Fi it is on: when the laptop isn't there, the pop-up comes after all. */
 const RECONNECT_MS = 24 * 3600 * 1000;
@@ -7560,8 +7667,7 @@ function lastLaptop() {
 }
 function paintConnect() {
   const r = lastLaptop();
-  $("connect-btn").querySelector("b").textContent = r ? "Reconnect" : "Connect";
-  $("connect-btn").title = r ? `Straight to ${r.name || "the laptop"} again, with this list. Another laptop: tap Not connected` : "Present from this device";
+  $("connect-btn").title = r ? `Straight to ${r.name || "the laptop"}, with this list. Another laptop: tap Not connected` : "Choose from this device what the laptop shows on the big screen";
 }
 function connectOrReconnect() {
   const r = lastLaptop();
@@ -7588,16 +7694,16 @@ async function connectTo(addr, restore, failed) {
   else if (hasLists()) {  // the automatic backup (a laptop up to 1.6 ignores it)
     try { params.set("backup", await pack({ device: deviceId(), saved: new Date().toISOString(), lists: state.lists })); } catch { }
   }
-  leaveTo(`http://${addr}/#${params}`, "Connecting to the laptop…", failed);
+  leaveTo(`http://${addr}/#${params}`, "Starting presenter mode…", failed);
 }
 
-/** Back from the laptop: the list comes back as it is on the laptop now (or the lists of a backup). */
+/** Back from the laptop: the list comes back as it is on the laptop now (or the lists of a backup). Returns what to tell. */
 async function handleReturn() {
   const h = new URLSearchParams(location.hash.slice(1));
   if (h.get("restore")) {
     history.replaceState(null, "", location.pathname);
-    try { importLists((await unpack(h.get("restore"))).lists || []); } catch { toast("That backup could not be read."); }
-    return;
+    try { importLists((await unpack(h.get("restore"))).lists || []); } catch { return "That backup could not be read."; }
+    return "";
   }
   if (!h.get("return")) return;
   history.replaceState(null, "", location.pathname);
@@ -7613,11 +7719,17 @@ async function handleReturn() {
   if (list.items.some((it) => isNote(it) || it.note)) trashPut({ type: "list", list, why: "the version before the laptop" });
   // a console of a laptop up to 1.5.1 sends the passages only: put this list's notes back in between
   const items = data.woven ? (data.items || []).map(fromPlan) : wovenItems(data.items || [], list.items);
+  // the first words and the language of a sermon paragraph don't travel along: not to be fetched again, one row after another
+  const had = new Map(list.items.filter((it) => it.kind === "sermon" && it.snippet).map((it) => [refKey(it), it]));
+  for (const it of items) {
+    const old = it.kind === "sermon" && !it.snippet && had.get(refKey(it));
+    if (old) { it.snippet = old.snippet; if (old.lang && !it.lang) it.lang = old.lang; }
+  }
   list.items = data.studyKnown ? items : keepStudy(list.items, items);
   state.current = list.id;
   saveLists();
   renderList();
-  toast(`“${list.name || "List"}” updated from the laptop (${countText(list.items)})`);
+  return `“${list.name || "List"}” updated from the laptop (${countText(list.items)})`;
 }
 /** Back from the console of an older laptop, which does not know study-only passages: it left them out (or
     made a free note of one with a note). Put them back where they were: after the passage before them. */
@@ -7729,9 +7841,13 @@ function fitToKeyboard() {
   const vv = window.visualViewport;
   if (!vv) return;
   const root = document.documentElement;
-  let open = false, box = null;
+  let open = false, box = null, oddSize = false;
   const fit = () => {
-    const now = Math.abs(vv.scale - 1) < 0.01 && window.innerHeight - vv.height > 120;  // not when zoomed in
+    const ae = document.activeElement, typing = !!ae && (ae.isContentEditable || /^(INPUT|TEXTAREA)$/.test(ae.tagName));
+    const less = Math.abs(vv.scale - 1) < 0.01 && window.innerHeight - vv.height > 120;  // not when zoomed in
+    const now = less && typing;  // without a field to type in there is no keyboard: iPadOS can say so for minutes
+    if (less && !typing && !oddSize && conn.info) blog(`the visible part is said to be ${Math.round(vv.height)} high, the page ${window.innerHeight}, but nobody is typing: ignored`);
+    oddSize = less && !typing;
     const pane = [$("note-pane"), $("fmt-pane")].find((p) => p && !p.classList.contains("hidden"));
     const edit = now && pane && pane.contains(document.activeElement);
     if (edit && !box) {  // where the pane is now (left / width), before it is pinned
@@ -7894,6 +8010,7 @@ async function init() {
   $("ctl-blank").onclick = () => cmd("blank");
   initService();
   watchMark();
+  for (const id of ["note-body", "list-items", "verse-list", "para-list"]) watchStuckScroll($(id));
   paintConn();
 
   await loadBible(state.bibleId);
@@ -7903,8 +8020,10 @@ async function init() {
     return;
   }
   renderList();
-  if (/[#&](return|restore)=/.test(location.hash)) await handleReturn(); else remindBackup();
-  setTimeout(uncover, 80);
+  let told = "";
+  if (/[#&](return|restore)=/.test(location.hash)) told = await handleReturn(); else remindBackup();
+  const titles = loadOnDevice().then(loadSermonIndex);  // (the list marks the sermons on this device)
+  Promise.race([titles.catch(() => {}), new Promise((r) => setTimeout(r, 1500))]).then(() => settle()).then(() => { if (told) toast(told); });
   const joinCode = cleanSyncCode(new URLSearchParams(location.hash.slice(1)).get("sync") || "");
   if (joinCode) { history.replaceState(null, "", location.pathname); if (syncUrl()) syncDialog(joinCode); }
   // syncing: at the start, when coming back to the app, when the internet is back, and every 30 s while open
@@ -7912,8 +8031,7 @@ async function init() {
   document.addEventListener("visibilitychange", () => runSync());
   addEventListener("online", () => runSync());
   setInterval(() => { if (document.visibilityState === "visible") runSync(); }, 30000);
-  loadOnDevice().then(loadSermonIndex)  // (the list marks the sermons on this device)
-    .then(() => setTimeout(preloadIndexes, 1500)).catch(() => {});
+  titles.then(() => setTimeout(preloadIndexes, 1500)).catch(() => {});
   $("sermon-dl").onclick = downloadDialog;
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

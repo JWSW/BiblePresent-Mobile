@@ -477,7 +477,7 @@ body.connected .prep-only { display: none !important; }
 .conn .dot { width: 10px; height: 10px; border-radius: 50%; background: #2FB36D; flex: none; }
 .conn.lost .dot { background: var(--coral); }
 #connect-btn { background: var(--blue); border-color: var(--blue); color: #fff; }
-#connect-btn b { font-weight: inherit; }
+#connect-btn b { font-weight: inherit; display: none; }
 
 .console { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
 .live-card { border: 2px solid var(--border); border-radius: 12px; padding: 10px 12px; }
@@ -903,10 +903,13 @@ body.connected #toast { bottom: auto; top: calc(env(safe-area-inset-top) + 8px);
 .remote-head { position: relative; display: flex; align-items: center; gap: 8px; min-height: 40px; overflow: visible; }
 .remote-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .remote-head button { letter-spacing: 0; white-space: nowrap; }
-.undo-bar { position: absolute; inset: 0; display: flex; align-items: center; gap: 8px; padding: 0 4px 0 12px; border-radius: 10px;
-            background: var(--navy); color: #fff; letter-spacing: 0; font-size: 14px; z-index: 3; }
+.undo-place { position: relative; height: 0; flex: none; z-index: 6; }
+.undo-bar { position: absolute; left: 6px; right: 6px; bottom: 6px; min-height: 48px; display: flex; align-items: center; gap: 6px; padding: 0 4px 0 14px;
+            border-radius: 12px; background: var(--navy); color: #fff; font-size: 14px; box-shadow: 0 4px 16px rgba(0, 0, 0, .3); }
+body.connected #list-items { padding-bottom: 62px; }  /* always: the last item can be scrolled free of it */
 .undo-bar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.undo-bar button { background: #fff; color: #05344D; border-color: #fff; font-weight: 800; min-height: 32px; }
+.undo-bar button { background: #fff; color: #05344D; border-color: #fff; font-weight: 800; min-height: 38px; }
+.undo-bar #undo-close { background: transparent; border: none; color: #fff; min-width: 38px; padding: 0; font-weight: 400; }
 .ctl-row .nav { padding-left: 4px; padding-right: 4px; white-space: nowrap; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.2; min-width: 0; }
 .ctl-row .nav small { font-size: 12px; font-weight: 600; opacity: .9; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ctl-row .nav small:empty { display: none; }
@@ -976,7 +979,7 @@ body.following .ctl-row { opacity: .45; }
 .passage-full.whole .pf-chapter { visibility: hidden; }  /* the way back is the button that stays in sight */
 .pf-back { position: sticky; top: 0; z-index: 2; display: flex; justify-content: flex-end; padding: 4px 0; background: var(--surface); }
 .pf-back button { margin: 0; box-shadow: 0 2px 8px rgba(0, 0, 0, .25); }
-.pf-text p.rest { color: var(--muted); opacity: .8; }
+.pf-text p.rest { color: color-mix(in srgb, var(--muted) 82%, var(--surface)); }  /* no opacity: hundreds of see-through paragraphs are heavy to scroll */
 .pf-text p { border-radius: 6px; }
 .passage-full .pf-text .n.tap { display: inline-block; min-width: 34px; padding: 3px 7px; margin: 2px 6px 2px 0; text-align: center; font-size: 13px;
   line-height: 1.35; border: 1px solid color-mix(in srgb, var(--coral) 55%, transparent); border-radius: 8px; cursor: pointer; position: relative; }
@@ -1007,7 +1010,7 @@ html.uncover[data-cover]::after { opacity: 0; transition: opacity .24s ease-out;
 #back-btn, #connect-btn { flex: none; white-space: nowrap; min-height: 40px; }
 .brand .sub { min-width: 98px; }  /* NOTETAKER and PRESENTING equally wide: the button after it stays where it is */
 @media (max-width: 900px) { .brand .sub { display: none; } }
-@media (max-width: 760px) { #back-btn span, #connect-btn span { display: none; } }
+@media (max-width: 760px) { #back-btn span, #connect-btn span { display: none; } #connect-btn b { display: inline; } }
 @media (max-width: 520px) { .top .brand { display: none; } .top .conn { flex: none; } .conn-words #conn-name { max-width: 110px; }
   body.connected .conn-words #conn-name { max-width: 68px; } .mode-switch button { padding-left: 7px; padding-right: 7px; }
   .conn[data-state="off"] #conn-state { white-space: normal; width: min-content; line-height: 1.1; }
