@@ -11,8 +11,19 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=1.77">
+<link rel="stylesheet" href="style.css?v=1.81">
 <title>Bible Present Notetaker</title>
+<script>
+/* Opened to present, or back from presenting: covered until the page is complete (see cover() in app.js) */
+(function () {
+  var h = location.hash, d = document.documentElement, known = false;
+  try { known = location.protocol === "http:" && !!JSON.parse(localStorage.getItem("bp.token")); } catch (e) { }
+  var text = /[#&]return=/.test(h) ? "Back to the notetaker…" : known || /[#&](ret|pin|handoff)=/.test(h) ? "Connecting to the laptop…" : "";
+  if (!text) return;
+  d.dataset.cover = text;
+  window.bpCover = setTimeout(function () { delete d.dataset.cover; }, 9000);
+})();
+</script>
 </head>
 <body>
 <div class="top-edge" aria-hidden="true"></div>
@@ -21,9 +32,10 @@
     <span class="title">BIBLE PRESENT</span>
     <span class="sub" id="brand-sub">NOTETAKER</span>
   </div>
-  <button id="back-btn" class="ghost small hidden conn-only" title="Stop presenting from this iPad and go back to preparing, with the list as it is now">‹ Back<span> to note mode</span></button>
+  <button id="back-btn" class="ghost small hidden conn-only" title="Stop presenting from this iPad and go back to preparing, with the list as it is now">‹ Back<span> to notetaker</span></button>
+  <button id="connect-btn" class="small prep-only"><b>Connect</b><span> to laptop</span></button>
   <div class="conn" id="conn" data-state="off">
-    <span class="conn-pill" id="conn-pill" role="button" title="Tap to connect to the laptop"><span class="dot"></span><span class="conn-words"><b id="conn-state">Not connected</b><span id="conn-name"></span></span></span>
+    <span class="conn-pill" id="conn-pill" role="button" title="Tap to connect, or to choose another laptop"><span class="dot"></span><span class="conn-words"><b id="conn-state">Not connected</b><span id="conn-name"></span></span></span>
   </div>
   <nav class="mode-switch" aria-label="View">
     <button data-mode="browse" class="active">Browse</button>
@@ -282,7 +294,6 @@
         <button id="list-all-notes" class="ghost">Show notes</button>
         <button id="list-outline" class="ghost">Outline</button>
       </div>
-      <button id="connect-btn" class="connect">Connect to laptop</button>
       <div class="list-actions">
         <button id="share-file" class="primary">Send as file</button>
         <button id="share-text" class="ghost">Share as text</button>
@@ -317,6 +328,6 @@
 <div id="overlay" class="overlay hidden"><div class="dialog" id="dialog"></div></div>
 <div id="toast" role="status"></div>
 <div id="lost-bar" class="lost-bar hidden" role="alert"></div>
-<script src="app.js?v=1.77"></script>
+<script src="app.js?v=1.81"></script>
 </body>
 </html>

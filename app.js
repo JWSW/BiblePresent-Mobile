@@ -684,9 +684,25 @@ function sermonTitle(code, lang) {
 function sermonInfo(info, lang = state.sermonLang) {
   return info[lang] || SERMON_LANGS.map((l) => info[l]).find(Boolean) || Object.values(info)[0];
 }
-async function loadSermonIndex() {
+let sermonIndexReady = null;  // connected: done when the laptop's list of sermons is here (see loadSermonParas)
+function loadSermonIndex() {
+  const job = readSermonIndex();
+  if (conn.info) sermonIndexReady = job;
+  return job;
+}
+async function readSermonIndex() {
   if (conn.info) {  // the laptop's own list, in the languages the laptop has
-    try { state.sermonIndex = await (await fetch("data/sermons-index.json", { cache: "no-store" })).json(); } catch { }
+    for (let i = 0; i < 4; i++) {
+      try {
+        const res = await fetch("data/sermons-index.json", { cache: "no-store" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        state.sermonIndex = await res.json();
+        break;
+      } catch (e) {
+        blog(`list of sermons: not loaded (${(e && e.message) || e})`);
+        await new Promise((r) => setTimeout(r, 400 * (i + 1)));
+      }
+    }
     const there = new Set(Object.values(state.sermonIndex).flatMap((x) => Object.keys(x)));
     SERMON_LANGS = [...DEFAULT_SERMON_LANGS, "fr", ...there].filter((l, i, a) => there.has(l) && a.indexOf(l) === i);
     if (!SERMON_LANGS.includes(state.sermonLang) && state.sermonLang === "fra" && there.has("fr")) state.sermonLang = "fr";
@@ -3102,6 +3118,10 @@ function strHash(s) {
   return (h2 >>> 0).toString(36) + (h1 >>> 0).toString(36);
 }
 const validItem = (it) => it && (it.kind === "note" || (it.kind === "sermon" && it.code) || Number.isInteger(it.b));
+/** How this device is called on the laptop and on the other devices. */
+const myName = () => (store.get("deviceName", "") || guessDevice()).slice(0, 40);
+/** A name somebody gave it ("iPad Anna"), not just what kind of device it is. */
+const realName = (name) => (name && !/^(iPad|iPhone|Android|Mac|Laptop)$/.test(name) ? name : "");
 function guessDevice() {
   const ua = navigator.userAgent;
   if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return "iPad";
@@ -3596,7 +3616,7 @@ const HELP = [
         outlines on the go. Choose the languages (Dutch about 40 MB, English and French about 80 MB each) and keep the app open while it downloads;
         it continues where it stopped if it is interrupted. A language in blue in the list (<span class="tag have">NL</span>)
         is on the iPad. Sermons you opened are kept anyway. Once a whole language is on the iPad, searching it works
-        offline and almost at once (see Search below). (Download all is in note mode; when presenting, the sermons come from the laptop.)</li>
+        offline and almost at once (see Search below). (Download all is in the notetaker; when presenting, the sermons come from the laptop.)</li>
     <li><b>Search the text</b> of all sermons and tap a result to open the sermon at that paragraph. The words are marked.
         <b>Exact</b> (next to the field) finds the words right after each other, in that order (<code>the token</code>);
         tap it for <b>All words</b>: all the words, anywhere in the paragraph. If nothing is found exactly, Exact shows the
@@ -3742,33 +3762,37 @@ const HELP = [
         the print screen with a preview.</li>
     <li><b>Share</b> sends it as plain text (mail, messages…).</li></ul>`],
   ["Getting the list to the laptop", `
-    <ul><li><b>Connect to laptop</b> (same Wi-Fi): on the laptop, Bible Present → <b>iPad</b> → switch it on, then enter the address and the 4-digit code.
+    <ul><li><b>Connect to laptop</b> (at the top; same Wi-Fi): on the laptop, Bible Present → <b>iPad</b> → switch it on, then enter the address and the 4-digit code.
        Your list goes along and takes the place of the laptop's service list (the laptop keeps the old one under Lists → Recent), and the iPad
        becomes the presenting console: tap an item to put it on the screen, Next/Previous, languages.
        <b>■ Stop presenting</b> makes the screen blank; <b>▶ Present</b> shows the text again.</li>
+    <li><b>Reconnect to laptop:</b> for a day after you were connected, that same button brings you back with one tap. Another laptop, or another name for
+       this device: tap <i>Not connected</i>.</li>
     <li><b>Connected or not?</b> The box at the top right says so, always in the same place: grey <i>Not connected</i>, green <i>Connected</i> with the laptop's name.</li>
-    <li><b>Several iPads or phones:</b> one of them has control, the last one that connected. The others follow along (yellow) and can tap <b>Take control</b>.
+    <li><b>Several iPads or phones:</b> one of them has control. Connecting while another one is presenting? You see its name, and choose
+       <b>Follow along</b> or <b>Take over</b>. After taking over, what the other one put on the screen stops (from Bible Present 1.9.0 on). (Without that question, a setting on the laptop, the last one that connects has control.) Who follows along (yellow) can always tap <b>Take control</b>.
        When another device put its list on the laptop, your own list stays as it is on your iPad.</li>
     <li><b>Display view</b>: for during the service; the iPad starts in it when you connect. Your notes on the left to read along, the list on the right: tap an item
        or a note to go there. Nothing can be removed, moved or changed by accident. <b>Hide notes</b> gives the Bible and the sermons,
        <b>Edit view</b> (above the list) lets you change things.</li>
     <li><b>Back to an earlier verse:</b> with a passage's text open in the notes (<b>▾ show text</b>), tap a <b>verse number</b> (or a sermon's paragraph number) to put
-       that one on the screen. <b>▾ chapter</b> or <b>▾ sermon</b> shows the rest of the chapter or sermon in grey; those numbers can be tapped too. The verse on the screen is coloured.</li>
+       that one on the screen. <b>▾ chapter</b> or <b>▾ sermon</b> shows the rest of the chapter or sermon in grey; those numbers can be tapped too. The verse on the screen is coloured.
+       A long sermon paragraph that is shown in parts has the letters <b>a</b>, <b>b</b>, <b>c</b> in it: tap one to put that part on the screen.</li>
     <li><b>Is everything ready?</b> Tap the laptop's name at the top: it checks the connection, the second screen, the list and the versions,
        and says what doesn't work when the laptop has an older version. An orange <b>!</b> at the name means that is so.</li>
     <li>Removed something? <b>Undo</b> stands at the top of the list for half a minute.</li>
     <li>A <b>red bar</b> at the top: no connection to the laptop. The screen stays as it is, and the iPad reconnects by itself.</li>
     <li>The languages on the screen are the laptop's (see <i>Finding Bible verses</i>). The three language buttons in the console choose
-       whether the screen shows both, or only the top or the bottom one. From Bible Present 1.8.6 on, the laptop can give sermons their own choice (Settings → Presentation → Show sermons); then this is for what is on the screen now.</li>
+       whether the screen shows both, or only the top or the bottom one. From Bible Present 1.9.0 on, the laptop can give sermons their own choice (Settings → Presentation → Show sermons); then this is for what is on the screen now.</li>
     <li>Your notes stay on the iPad: the console shows them in their places in the service list, only for you.
-        Under the list are the same buttons as in note mode: <b>＋ Note</b>, <b>Show notes</b> and <b>Outline</b>.
+        Under the list are the same buttons as in the notetaker: <b>＋ Note</b>, <b>Show notes</b> and <b>Outline</b>.
         With the notes open, tapping an item to present it goes to that passage in the notes,
         and so does tapping a study-only item.</li>
     <li>During presenting you can still change what goes on the screen: tap an item's <b>number</b> to take it off the laptop's list
         (it stays in your notes as study only, —); tap <b>—</b> to put it back in its place, or to show a note as text.
         <b>✎</b> at a note on the screen changes its text; the laptop shows the change straight away.
         Every row can be dragged by <b>⠿</b>, the notes and study-only passages too.</li>
-    <li><b>‹ Back to note mode</b> (at the top left) brings the list back, with the changes and your notes.</li>
+    <li><b>‹ Back to notetaker</b> (at the top left) brings the list back, with the changes and your notes.</li>
     <li>Without Wi-Fi: <b>Send as file</b> (AirDrop, mail) and open it on the laptop with Service list ⋯ → Open list, or <b>Share as text</b> and Paste list.</li></ul>`],
   ["Keeping your notes safe", `
     <ul><li>Everything is saved straight away, a note after every letter you type.</li>
@@ -4777,14 +4801,31 @@ function showOutline(list = currentList(), texts = null) {
   ready.then(() => renderOutline(list));
 }
 /** Loads a sermon's paragraphs (once). False when that did not work (offline, or not in that language). */
-async function loadSermonParas(it, lang = sermonLang(it)) {
-  if (it.kind !== "sermon" || paraCache[`${lang}/${it.code}`]) return true;
-  try {
-    const data = await api(`${lang}/sermons/${it.code}/blocks`);
-    paraCache[`${lang}/${it.code}`] = (data.blocks || []).map((b) => [b.blockNumber, cleanText(b.blockText)]);
-    return true;
-  } catch { return false; /* the short preview stays */ }
+async function loadSermonParas(it, lang = "") {
+  if (it.kind !== "sermon") return true;
+  // Which language a sermon is shown in depends on the list of sermons. Just connected, that list is still on its way:
+  // the English text was then asked for, and not found when it came, as the Dutch one was looked for by then.
+  if (!lang && !it.lang && conn.info && sermonIndexReady) await sermonIndexReady;
+  lang = lang || sermonLang(it);
+  const key = `${lang}/${it.code}`;
+  if (paraCache[key]) return true;
+  return parasLoading[key] || (parasLoading[key] = (async () => {  // several passages of one sermon: asked for once
+    try {
+      for (let again = false; ; again = true) {
+        try {
+          const data = await api(`${lang}/sermons/${it.code}/blocks`);
+          paraCache[key] = (data.blocks || []).map((b) => [b.blockNumber, cleanText(b.blockText)]);
+          return true;
+        } catch (e) {
+          blog(`sermon text ${key}: not loaded (${(e && e.message) || e})${again || !conn.info ? "" : ", trying again"}`);
+          if (again || !conn.info) return false;  // the short preview stays
+          await new Promise((r) => setTimeout(r, 800));
+        }
+      }
+    } finally { delete parasLoading[key]; }
+  })());
 }
+const parasLoading = {};
 
 /* The outline in another language: the book names, the Bible of that language and the sermon text in
    that language. Bibles number some verses differently (SV Psalm 51:3 = KJV Psalm 51:1: the Dutch
@@ -5019,6 +5060,7 @@ function passageFold(it, sub, key, itemId = null) {
   const bible = it.kind !== "sermon";
   let chapter = !!kept.chapter;  // the whole chapter, or the whole sermon
   const d = el("details", "passage-full");
+  d._sermon = !bible;
   const sum = el("summary");
   sum.append(el("span", "snip", sub || ""), el("span", "more"));
   const box = el("div", "pf-text");
@@ -5107,6 +5149,7 @@ function passageFold(it, sub, key, itemId = null) {
       const key2 = k || (bible ? `${w.c}:${n}` : String(n)), p = passageP("", it, src, n, t, key2, true);
       const at = !bible ? [null, +n] : own ? own.get(key2) : [w.c, +key2.split(":")[1]];
       place(p, at, at && within(at[1]));
+      if (!bible && conn.info && itemId !== null) markParts(p, t, partsOf(it.code, +n));
       box.append(p);
     }
     if (under) { const sw = el("div", "pf-strongs"); box.append(sw); strongsIn(sw); }
@@ -5141,6 +5184,65 @@ function passageFold(it, sub, key, itemId = null) {
   d._chapter = (on) => { if (chapter !== on) { setChapter(on); if (d.open) fill(); } };
   return d;
 }
+/* A long sermon paragraph is on the screen in parts (a, b, c…): in the notes too, each with its letter to tap. */
+const partsOf = (code, num) => {
+  const all = conn.parts || {}, k = Object.keys(all).find((x) => x.toUpperCase() === String(code).toUpperCase());
+  return (k && all[k][num]) || 1;
+};
+/** Where the laptop cuts a text into parts: how many letters (without spaces) come before each cut. The same rule as
+    split_paragraph in sermons.py: at the end of a sentence near the even share, else after ; or :, else after a comma. */
+function partCuts(text, parts) {
+  const words = text.match(/\S+\s*/g) || [], close = "[\"'”’»)\\]]*$";
+  const ends = [[new RegExp(`[.!?…]${close}`), 0], [new RegExp(`[;:]${close}`), 0.25], [new RegExp(`(?:,|–|—|--)${close}`), 0.45]];
+  parts = Math.min(parts, words.length);
+  const size = words.length / parts, cuts = [];
+  let prev = 0;
+  for (let i = 1; i < parts; i++) {
+    const target = i * size, hi = Math.min(words.length - (parts - i), Math.floor(target + 0.45 * size) + 1);
+    let best = null, least = Infinity;
+    for (let j = Math.max(prev + 1, Math.floor(target - 0.45 * size)); j <= hi; j++) {
+      const w = words[j - 1].trimEnd(), end = ends.find(([re]) => re.test(w));
+      const cost = Math.abs(j - target) / size + (end ? end[1] : 0.8);
+      if (cost < least) { best = j; least = cost; }
+    }
+    if (best === null) best = Math.min(Math.max(prev + 1, Math.round(target)), words.length - (parts - i));
+    cuts.push(best);
+    prev = best;
+  }
+  return cuts.map((c) => words.slice(0, c).join("").replace(/\s+/g, "").length);
+}
+function markParts(p, text, parts) {
+  if (parts < 2) return;
+  const body = p.lastElementChild, cuts = partCuts(text, parts), nodes = [];
+  const letter = (part) => {
+    const b = el("button", "pt", "abcdefghijklmnopqrstuvwxyz"[part] || "·");
+    b.type = "button";
+    b.dataset.part = part;
+    b.title = "Put this part on the screen";
+    b.onclick = (e) => { e.stopPropagation(); presentFromNotes(p, part, b); };
+    return b;
+  };
+  const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) nodes.push(walk.currentNode);
+  let seen = 0, part = 0;
+  for (const n of nodes) {
+    const s = n.data, out = document.createDocumentFragment();
+    let from = 0;
+    const put = (to) => {
+      if (to > from) { const x = el("span", "pt-text", s.slice(from, to)); x.dataset.part = part; out.append(x); }
+      from = to;
+    };
+    for (let i = 0; i < s.length; i++) {
+      if (/\s/.test(s[i])) continue;
+      if (part < cuts.length && seen === cuts[part]) { put(i); part++; out.append(letter(part)); }
+      seen++;
+    }
+    put(s.length);
+    n.replaceWith(out);
+  }
+  body.prepend(letter(0));
+  p.classList.add("in-parts");
+}
 /** Where a box must scroll to for `node` to be at this part of its height (0 = the top). */
 function spotIn(box, node, part) {
   const top = box.scrollTop + node.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight * part;
@@ -5148,19 +5250,20 @@ function spotIn(box, node, part) {
 }
 /** Presenting: a verse or paragraph number in the notes, tapped: that one on the screen. The item stays the live one
     (also from another verse of its chapter: Next into the passage marks it again). */
-function presentFromNotes(p) {
+function presentFromNotes(p, part = 0, btn = null) {
   const at = p._at, it = at && conn.remote && conn.remote.service.find((x) => x.id === at.item);
   if (!it) return toast("This passage is not on the laptop's list (any more).");
   if (!canControl()) return;
-  blog(`tap number in the notes: ${it.label} → ${at.c ? `${at.c}:` : "¶"}${at.v}`);
-  for (const x of $("note-body").querySelectorAll("p.asked")) x.classList.remove("asked");
-  p.classList.add("asked");
-  setTimeout(() => p.classList.remove("asked"), 4000);
+  blog(`tap number in the notes: ${it.label} → ${at.c ? `${at.c}:` : "¶"}${at.v}${btn ? btn.textContent : ""}`);
+  for (const x of $("note-body").querySelectorAll(".asked")) x.classList.remove("asked");
+  const mark = btn || p;
+  mark.classList.add("asked");
+  setTimeout(() => mark.classList.remove("asked"), 4000);
   conn.noteItem = at.item;
   followNext(at.item);
-  cmd("present_in_item", { id: at.item, label: it.label, v: at.v, ...(at.c ? { c: at.c } : {}) }).then((ok) => {
+  cmd("present_in_item", { id: at.item, label: it.label, v: at.v, ...(at.c ? { c: at.c } : {}), ...(part ? { part } : {}) }).then((ok) => {
     followAnswered(ok);
-    if (!ok) p.classList.remove("asked");
+    if (!ok) mark.classList.remove("asked");
   });
 }
 // ---------------------------------------------------------------- KJV lexicon (Strong's numbers)
@@ -6189,7 +6292,33 @@ const wovenItems = (service, plan) => weave(service, plan).map((w) =>
     : w.orphan ? { kind: "note", text: `<h3>${esc(w.orphan)}</h3>${noteHtml(w.note.note)}` }
     : w.note.study ? fromPlan(w.note) : planNote({ ...w.note, screen: false }));
 
+/* Between note taking and presenting the browser opens another page (the app's own, or the laptop's). What it builds up
+   step by step stays behind a plain cover until it is complete (index.html puts it there before the first drawing). */
+let coverTimer = 0;
+function cover(text) {
+  const h = document.documentElement;
+  clearTimeout(window.bpCover); clearTimeout(coverTimer);
+  h.classList.remove("uncover");
+  h.classList.add("leaving");
+  h.dataset.cover = text;
+}
+function uncover() {
+  const h = document.documentElement;
+  if (!h.dataset.cover || h.classList.contains("uncover")) return;
+  clearTimeout(window.bpCover); clearTimeout(coverTimer);
+  h.classList.add("uncover");
+  coverTimer = setTimeout(() => { h.classList.remove("uncover", "leaving"); delete h.dataset.cover; }, 260);
+}
+/** To the other page. Nothing came of it (no answer): this page again, with what to do. */
+function leaveTo(url, text, failed = "") {
+  cover(text);
+  setTimeout(() => { location.href = url; }, 170);
+  coverTimer = setTimeout(() => { uncover(); if (typeof failed === "function") failed(); else if (failed) toast(failed); }, 12000);
+}
+addEventListener("pageshow", (e) => { if (e.persisted) uncover(); });  // back to a page the browser had kept
+
 function showDialog(html, onMount) {
+  if (!conn.pairing) uncover();
   document.body.classList.remove("outline-open");
   $("dialog").innerHTML = html;
   const h = $("dialog").querySelector("h2, h3");
@@ -6288,6 +6417,7 @@ async function initConnected(info) {
 }
 
 function askCode(prefill, error) {
+  conn.pairing = prefill.length === 4 && !error;  // the code came along: nothing to ask
   showDialog(`<h2>Connect to ${esc(conn.info.name)}</h2>
     <p>Enter the 4-digit code shown on the laptop (Bible Present → <b>iPad</b>).</p>
     <input id="pin" class="pin" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4"
@@ -6337,8 +6467,36 @@ function applyState(s) {
     renderRemote(true);
     if (!was && store.get("serviceView", true)) setService(true);  // or as it was left, when the page was loaded again
   }
-  finally { if (conn.handoff) sendHandoff(); }
+  finally { afterState(s); }
   unshiftPage();
+}
+/** After each news: was this device let in, does its list still have to go, is the page complete? */
+function afterState(s) {
+  const c = s.controller, me = deviceId();
+  if (s.parts_v && s.parts_v !== conn.partsV) loadParts(s.parts_v);
+  if (conn.asked && c && c.sid === me) conn.asked = null;
+  else if (conn.asked && s.refused && s.refused.sid === me && s.refused.ask === conn.asked) {
+    conn.asked = null;
+    conn.claiming = false;
+    paintControl();
+    if (c) askTakeControl(true); else takeControl();  // the other one just left
+  } else if (conn.asked && conn.askFailed) takeControl(false, true);
+  if (conn.asked) return;
+  if (conn.handoff) sendHandoff();
+  if (!conn.handoff && !conn.sending && (!conn.sentList || s.list_from === me)) setTimeout(uncover, 200);
+}
+/** Which sermon paragraphs the screen shows in parts (a, b, c…): the laptop decides, with its settings. */
+async function loadParts(v) {
+  conn.partsV = v;
+  try {
+    const res = await fetch("api/parts", { cache: "no-store", headers: { "X-BP-Token": conn.token || "" } });
+    const d = await res.json(), had = JSON.stringify(conn.parts || {});
+    conn.partsV = d.v;
+    conn.parts = d.parts || {};
+    if (JSON.stringify(conn.parts) === had || !noteSession) return;
+    const open = [...$("note-body").querySelectorAll("details.passage-full[open]")].filter((x) => x._sermon);
+    if (open.length) keepNotesPlace(() => { for (const x of open) x._fill(); });
+  } catch { conn.partsV = null; }  // with the next news again
 }
 /** The laptop serves a newer version of this page than the one running here (the page stayed open on the iPad
     while the laptop was updated): reload when nothing is going on. Lists, notes and the code are kept. */
@@ -6416,11 +6574,12 @@ async function refreshState() {
   } catch (e) { blog(`state: no answer (${(e && e.name) || e})`); setLost(true); }
 }
 function startConnected() {
+  conn.pairing = false;
   conn.lastNews = Date.now();
   if (!conn.tapsWatched) { conn.tapsWatched = true; watchTaps(); watchDetail(); }
   autoSendLog();
   if (logDetail()) blog("detailed log: on");
-  takeControl(!conn.fresh);
+  takeControl(!conn.fresh || !!conn.restore, true);  // someone else presenting: asked first (see afterState)
   openStream();
   refreshState();
   clearInterval(conn.watchdog);
@@ -6498,7 +6657,7 @@ async function cmd(action, extra = {}) {
   // numbered (rising also across reloads), so the laptop can ignore a tap that arrives after a newer one.
   // Resolves to true when the laptop got it.
   cmdSeq = Math.max(cmdSeq + 1, Date.now());
-  const body = JSON.stringify({ action, sid: deviceId(), seq: cmdSeq, ...extra });
+  const body = JSON.stringify({ action, sid: deviceId(), dev: myName(), seq: cmdSeq, ...extra });
   const t0 = Date.now();
   const what = `${action}${["id", "ref", "mode", "name", "lang"].filter((k) => extra[k] != null).map((k) => ` ${k}=${(typeof extra[k] === "object" ? JSON.stringify(extra[k]) : String(extra[k])).slice(0, 60)}`).join("")}`;
   for (let attempt = 0; ; attempt++) {
@@ -6532,14 +6691,20 @@ async function sendHandoff() {
   const h = conn.handoff;
   conn.handoff = null;
   if (!h || !h.items || !h.items.length) return;
+  conn.sending = true;
   await conn.claim;
   // a note for the screen came along as "text" already: a second toService would lose it
   const ok = await cmd("list", { mode: "replace", name: h.name, service: h.items.map((d) => (d.kind === "text" ? d : toService(d))) });
-  if (ok) toast(`“${h.name || "Your list"}” is now the laptop's list`);
-  else conn.handoff = h;  // again as soon as the laptop answers
+  conn.sending = false;
+  if (ok) {
+    conn.sentList = true;
+    if (conn.retList && conn.retList.notSent) { delete conn.retList.notSent; store.set("returnList", conn.retList); }
+    toast(`“${h.name || "Your list"}” is now the laptop's list`);
+  } else conn.handoff = h;  // again as soon as the laptop answers
 }
 
-/* Of the iPads and phones, one presents (the laptop itself always can, next to it): the last one that connected. The others follow along until they tap Take control. */
+/* Of the iPads and phones, one presents (the laptop itself always can, next to it): the last one that connected. The others follow along until they
+   tap Take control. Connecting while another one presents: asked first (a setting on the laptop, "remote_ask"). */
 const theController = () => (conn.remote && conn.remote.controller) || null;
 const inControl = () => { const c = theController(); return !c || c.sid === deviceId() || !!conn.claiming; };
 /** In control? Otherwise the bar that says who is, once more in sight. */
@@ -6547,26 +6712,43 @@ function canControl() {
   if (inControl()) return true;
   blog("not in control: nothing sent");
   $("control-bar").animate([{ transform: "scale(1.03)", filter: "brightness(1.35)" }, { transform: "none", filter: "none" }], 500);
-  toast("Someone else has control. Tap Take control to present from here.");
+  toast(`${whoControls()} has control. Tap Take control to present from here.`);
   return false;
 }
-function takeControl(soft = false) {
+const whoControls = () => realName((theController() || {}).name) || "Someone else";
+/** soft: only when nobody else has it (the page was loaded again). ask: the laptop may answer "someone else is presenting". */
+function takeControl(soft = false, ask = false) {
+  conn.asked = ask && !soft ? Math.random().toString(36).slice(2, 12) : null;
+  conn.askFailed = false;
   conn.claiming = !soft;
   if (!soft) setTimeout(() => { conn.claiming = false; paintControl(); }, 4000);
-  conn.claim = cmd("take_control", { soft, name: store.get("deviceName", "") || guessDevice() });
+  const asked = conn.asked;
+  conn.claim = cmd("take_control", { soft, name: myName(), ...(asked ? { ask: asked } : {}) });
+  conn.claim.then((ok) => { if (!ok && asked && conn.asked === asked) conn.askFailed = true; });
   return conn.claim;
 }
 /** This iPad's own list is not the one on the laptop (any more): another device or the laptop put another one there. */
 function otherList() {
   const from = conn.remote && conn.remote.list_from;
-  return !!(conn.retList && conn.retList.plan && conn.retList.plan.length && from && from !== deviceId());
+  return !!(conn.retList && conn.retList.plan && conn.retList.plan.length && (conn.retList.notSent || (from && from !== deviceId())));
 }
-function askTakeControl() {
+/** Take control, or (connecting) someone else is presenting: take over, or follow along? */
+function askTakeControl(connecting = false) {
+  if (connecting) {  // its list waits until this device takes over
+    if (conn.handoff && conn.handoff.items && conn.handoff.items.length && conn.retList) {
+      conn.retList.notSent = true;
+      store.set("returnList", conn.retList);
+    }
+    conn.handoff = null;
+  }
   const items = consolePlan().map(fromPlan), own = otherList() ? screenItems(items) : [];
-  showDialog(`<h2>Take control?</h2>
-    <p>The other device can then only follow along. What is on the screen stays there.</p>
-    ${own.length ? `<p>Your list “${esc(conn.retList.name || "List")}” takes the place of the list that is on the laptop now. The laptop keeps that one under Lists → Recent.</p>` : ""}
-    <div class="buttons"><button id="tc-cancel" class="ghost">Cancel</button><button id="tc-ok" class="primary">Take control</button></div>`, (d) => {
+  const c = theController() || {}, who = realName(c.name);
+  const others = who || (c.name ? `Another device (${c.name})` : "Another device");
+  showDialog(`<h2>${connecting ? `${esc(others)} is presenting` : who ? `Take control from ${esc(who)}?` : "Take control?"}</h2>
+    <p>${connecting ? "You can follow along here, or take over. After taking over, the other device can only follow along, and what"
+    : `${who ? esc(who) : "The other device"} can then only follow along, and what`} it put on the screen stops.</p>
+    ${own.length ? `<p>${connecting ? "If you take over, your" : "Your"} list “${esc(conn.retList.name || "List")}” takes the place of the list that is on the laptop now. The laptop keeps that one under Lists → Recent.</p>` : ""}
+    <div class="buttons"><button id="tc-cancel" class="${connecting ? "primary" : "ghost"}">${connecting ? "Follow along" : "Cancel"}</button><button id="tc-ok" class="${connecting ? "ghost" : "primary"}">${connecting ? "Take over" : "Take control"}</button></div>`, (d) => {
     d.querySelector("#tc-cancel").onclick = closeDialog;
     d.querySelector("#tc-ok").onclick = () => {
       closeDialog();
@@ -6579,7 +6761,7 @@ function paintControl() {
   const mine = inControl(), c = theController();
   document.body.classList.toggle("following", !mine);
   $("control-bar").classList.toggle("hidden", mine);
-  if (!mine) $("control-text").innerHTML = "<b>Someone else has control</b>You follow along.";
+  if (!mine) $("control-text").innerHTML = `<b>${esc(whoControls())} has control</b>You follow along.`;
   if (conn.wasMine !== undefined && conn.wasMine !== mine) blog(mine ? "this device has control" : `${c.name} has control now`);
   conn.wasMine = mine;
   paintConn();
@@ -6597,9 +6779,9 @@ function paintConn() {
 /** The button at the top. In the display view (during the service) not by one accidental tap. */
 function askBackToLists() {
   if (!inService()) return backToLists();
-  showDialog(`<h2>Back to note mode?</h2>
+  showDialog(`<h2>Back to notetaker?</h2>
     <p>This device then stops presenting. What is on the screen stays there.</p>
-    <div class="buttons"><button id="bl-stay" class="ghost">Keep presenting</button><button id="bl-go" class="primary">Back to note mode</button></div>`, (d) => {
+    <div class="buttons"><button id="bl-stay" class="ghost">Keep presenting</button><button id="bl-go" class="primary">Back to notetaker</button></div>`, (d) => {
     d.querySelector("#bl-stay").onclick = closeDialog;
     d.querySelector("#bl-go").onclick = backToLists;
   });
@@ -6613,8 +6795,9 @@ function backToLists() {
     fetch("api/cmd", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json", "X-BP-Token": conn.token || "" },
                        body: JSON.stringify({ action: "release_control", sid: deviceId(), seq: Date.now() }) }).catch(() => {});
   } catch { /* the page goes away anyway */ }
-  location.href = `${conn.ret}#return=${b64enc({ id: list.id, name: list.name, items, woven: true, studyKnown: true, laptop: conn.info.version,
-                                                 backedUp: store.get("backedUp", 0) })}`;
+  leaveTo(`${conn.ret}#return=${b64enc({ id: list.id, name: list.name, items, woven: true, studyKnown: true, laptop: conn.info.version, host: location.host, laptopName: conn.info.name || "",
+                                                 backedUp: store.get("backedUp", 0) })}`,
+          "Back to the notetaker…", navigator.onLine ? "" : "No internet: the notetaker did not open.");
 }
 const consolePlan = () => (conn.retList && conn.retList.plan) || [];
 /** Notes in the console: edited here, kept on this iPad until going back to the lists. */
@@ -6939,7 +7122,7 @@ function showLiveRow() {
 }
 function initService() {
   $("service-view").onclick = () => setService(!inService());
-  $("take-control").onclick = askTakeControl;
+  $("take-control").onclick = () => askTakeControl();
   $("note-body").addEventListener("touchmove", () => { notesTouched = Date.now(); }, { passive: true });
   $("undo-btn").onclick = () => { const u = undos.pop(); paintUndo(); if (u) { blog(`undo: ${u.text}`); u.undo(); } };
 }
@@ -6949,6 +7132,12 @@ function initService() {
    needs): the laptop's page shows what is newer than the laptop. LAPTOP_NEEDS: per laptop version, what goes wrong or is
    missing on an older one, in the words of the user. Add to it with every laptop version. */
 const LAPTOP_NEEDS = [
+  // Bible Present 1.9.0 is not released yet: take the // away in the version that goes out with it
+  // ["1.9.0", "What another iPad put on the screen stays there when you take over."],
+  // ["1.9.0", "Another iPad or phone that connects takes over without asking."],
+  // ["1.9.0", "The parts a, b, c of long sermon paragraphs don't show in the notes."],
+  // ["1.9.0", "Sermons can't have languages of their own on the screen (Settings → Presentation → Show sermons)."],
+  // ["1.9.0", "Sermon texts in your notes sometimes say that they could not be loaded, until you tap Try again."],
   ["1.8.5", "A tap on the list can get lost, or put another item on the screen."],
   ["1.8.5", "Notes marked for the screen don't come along when you send your list."],
   ["1.8.5", "No display view, no Undo in the list, no check before the service, and no red bar when the connection is lost."],
@@ -6986,7 +7175,7 @@ function laptopMissing() {
 /** Before a service: is everything ready? (Tap the laptop's name at the top.) */
 async function showCheck() {
   showDialog(`<h2>Ready for the service?</h2><ul class="check-list" id="chk"><li class="wait"><i>…</i><div>Checking…</div></li></ul>
-    <div class="buttons">${conn.ret ? `<button id="chk-back" class="ghost">‹ Back to note mode</button>` : ""}<button id="chk-again" class="ghost">Check again</button><button id="chk-close" class="primary">Close</button></div>`, (d) => {
+    <div class="buttons">${conn.ret ? `<button id="chk-back" class="ghost">‹ Back to notetaker</button>` : ""}<button id="chk-again" class="ghost">Check again</button><button id="chk-close" class="primary">Close</button></div>`, (d) => {
     d.querySelector("#chk-close").onclick = closeDialog;
     d.querySelector("#chk-again").onclick = showCheck;
     const back = d.querySelector("#chk-back");
@@ -7008,8 +7197,8 @@ async function showCheck() {
     const slow = times.length < 6 || worst > 700;
     add(slow ? "warn" : "ok", slow ? "The connection is shaky" : "Connection", `The laptop answers in ${mid} ms (slowest ${worst} ms)` +
       (times.length < 6 ? `; ${6 - times.length} of 6 without an answer` : "") + (slow ? ". Move closer to the Wi-Fi, or check it." : "."));
-    if (inControl()) add("ok", "This device has control", "The device that connects last gets it.");
-    else add("warn", "Someone else has control", "This device follows along. Tap Take control (above Previous and Next) to present from here.");
+    if (inControl()) add("ok", "This device has control", conn.remote && conn.remote.remote_ask ? "Another device that connects is asked first, before it takes over." : "The device that connects last gets it.");
+    else add("warn", `${whoControls()} has control`, "This device follows along. Tap Take control (above Previous and Next) to present from here.");
     // the laptop looks at its screens now, not at what it knew
     const nonce = Math.random().toString(36).slice(2, 10);
     const ok = await cmd("check", { nonce });
@@ -7279,6 +7468,11 @@ function paintLive() {
       : pos.kind === "sermon" && at.code === String(pos.code).toUpperCase() && at.v === pos.num));
     p.classList.toggle("live-verse", on);
     if (on) p.classList.remove("asked");
+    for (const x of p.querySelectorAll(".pt, .pt-text")) {  // the part that is on the screen
+      const here = on && +x.dataset.part === (pos.part || 0);
+      x.classList.toggle("on", here);
+      if (here) x.classList.remove("asked");
+    }
   }
 }
 /** The verse on the screen in the notes, when its text is open there. The screen just outside the item (Next past its
@@ -7296,9 +7490,10 @@ function liveInNotes() {
 function followInNotes(item, was) {
   const body = $("note-body"), other = !!item && item !== was;
   if (!noteSession || !noteSession.all || body.contains(document.activeElement) || Date.now() - notesTouched < 600) return;
-  const p = liveInNotes();
-  // a long paragraph that only just starts at the bottom isn't in sight yet
-  const long = p ? Math.max(0, Math.min(p.getBoundingClientRect().height - 60, body.clientHeight * 0.3)) : 0;
+  const whole = liveInNotes(), part = whole && whole.querySelector(".pt.on"), p = part || whole;
+  const end = part ? [...whole.querySelectorAll(".pt-text.on")].pop() : whole;
+  // a long paragraph (or part) that only just starts at the bottom isn't in sight yet
+  const long = p ? Math.max(0, Math.min(end.getBoundingClientRect().bottom - p.getBoundingClientRect().top - 60, body.clientHeight * 0.3)) : 0;
   if (p) { if ((other || inService()) && !inSight(body, p, 44, 20 + long)) glideTo(body, spotIn(body, p, long ? 0.15 : 0.3)); }
   else if (other) scrollNotesTo(item);
 }
@@ -7333,6 +7528,9 @@ function connectDialog(restore = false) {
        Bible Present → <b>iPad</b> must be switched on.</p>
     <input id="addr" type="text" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(saved)}">
     <p>The laptop shows this address (and a QR code you can also scan with the camera).</p>
+    ${restore || (syncState() || {}).device ? "" : `<label class="field-label" for="c-name">Name of this device</label>
+    <input id="c-name" type="text" autocomplete="off" maxlength="30" value="${esc(myName())}">
+    <p>Others see this name while you present.</p>`}
     ${miss ? `<details class="old-laptop"><summary>Last time, this laptop had Bible Present ${esc(had)}. Was it updated since? Then all is well, and the iPad sees that
       once it is connected.</summary>If not, update it to ${esc(miss.to)}. Until then:<ul>${miss.list.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></details>` : ""}
     ${restore ? "" : list.items.length ? `<div class="takes"><b>“${esc(list.name || "This list")}” goes along</b> (${countText(list.items)}).
@@ -7341,24 +7539,56 @@ function connectDialog(restore = false) {
     <div class="buttons"><button id="c-cancel" class="ghost">Cancel</button>
       <button id="c-go" class="primary">Connect</button></div>`, (d) => {
     d.querySelector("#c-cancel").onclick = closeDialog;
-    d.querySelector("#c-go").onclick = async () => {
+    d.querySelector("#c-go").onclick = () => {
       const addr = d.querySelector("#addr").value.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
       if (!addr) return;
       store.set("laptop", addr);
-      const params = new URLSearchParams({ ret: location.href.split("#")[0], app: appVersion(), needs: b64enc(LAPTOP_NEEDS),
-                                           dev: (syncState() || {}).device || guessDevice() });
-      if (list.items.length && !restore) {
-        // items: the passages (all a laptop up to 1.5.1 understands); plan: the whole list with the notes
-        params.set("handoff", b64enc({ id: list.id, name: list.name, items: screenItems(list.items).map(toService),
-                                       plan: list.items.map(toPlan) }));
-      }
-      if (restore) params.set("restore", deviceId());
-      else if (hasLists()) {  // the automatic backup (a laptop up to 1.6 ignores it)
-        try { params.set("backup", await pack({ device: deviceId(), saved: new Date().toISOString(), lists: state.lists })); } catch { }
-      }
-      location.href = `http://${addr}/#${params}`;
+      const nameBox = d.querySelector("#c-name");
+      if (nameBox) store.set("deviceName", nameBox.value.trim().slice(0, 30));
+      closeDialog();
+      connectTo(addr, restore, "The laptop does not answer. Is Bible Present open there, on the same Wi-Fi, with iPad switched on?");
     };
   });
+}
+/* The button at the top: Connect to laptop, or, for a day after coming back from presenting, Reconnect: one tap, without
+   the pop-up, to the address that worked (a network address, quicker than the laptop's name). A web app can't see which
+   Wi-Fi it is on: when the laptop isn't there, the pop-up comes after all. */
+const RECONNECT_MS = 24 * 3600 * 1000;
+function lastLaptop() {
+  const r = store.get("reconnect", null);
+  return r && r.host && Date.now() - r.at < RECONNECT_MS && Date.now() >= r.at ? r : null;
+}
+function paintConnect() {
+  const r = lastLaptop();
+  $("connect-btn").querySelector("b").textContent = r ? "Reconnect" : "Connect";
+  $("connect-btn").title = r ? `Straight to ${r.name || "the laptop"} again, with this list. Another laptop: tap Not connected` : "Present from this device";
+}
+function connectOrReconnect() {
+  const r = lastLaptop();
+  // tried a moment ago, and here again without having been there: it didn't answer
+  if (!r || Date.now() - (r.tried || 0) < 60000) return connectDialog(false);
+  store.set("reconnect", { ...r, tried: Date.now() });
+  blog(`reconnect to ${r.name || "the laptop"} (${r.host})`);
+  connectTo(r.host, false, () => {
+    connectDialog(false);
+    toast("The laptop did not answer. Is Bible Present open there, on the same Wi-Fi, with iPad switched on?");
+  });
+}
+/** To the laptop's page, with this list and its notes. failed: a text, or what to do when nothing comes of it. */
+async function connectTo(addr, restore, failed) {
+  const list = currentList();
+  const params = new URLSearchParams({ ret: location.href.split("#")[0], app: appVersion(), needs: b64enc(LAPTOP_NEEDS),
+                                       dev: (syncState() || {}).device || myName() });
+  if (list.items.length && !restore) {
+    // items: the passages (all a laptop up to 1.5.1 understands); plan: the whole list with the notes
+    params.set("handoff", b64enc({ id: list.id, name: list.name, items: screenItems(list.items).map(toService),
+                                   plan: list.items.map(toPlan) }));
+  }
+  if (restore) params.set("restore", deviceId());
+  else if (hasLists()) {  // the automatic backup (a laptop up to 1.6 ignores it)
+    try { params.set("backup", await pack({ device: deviceId(), saved: new Date().toISOString(), lists: state.lists })); } catch { }
+  }
+  leaveTo(`http://${addr}/#${params}`, "Connecting to the laptop…", failed);
 }
 
 /** Back from the laptop: the list comes back as it is on the laptop now (or the lists of a backup). */
@@ -7375,6 +7605,9 @@ async function handleReturn() {
   try { data = b64dec(h.get("return")); } catch { return; }
   if (data.backedUp) store.set("laptopBackup", data.backedUp);
   store.set("laptopVersions", { ...store.get("laptopVersions", {}), [store.get("laptop", "biblepresent.local:8080")]: data.laptop || "1.8.4 or older" });  // told from 1.8.5 on
+  // it worked just now: the next time with one tap (an older laptop doesn't tell its address)
+  store.set("reconnect", { host: data.host || store.get("laptop", "biblepresent.local:8080"), name: data.laptopName || "", at: Date.now() });
+  paintConnect();
   let list = state.lists.find((l) => l.id === data.id);
   if (!list) { list = newList(data.name || "From the laptop"); state.lists.push(list); }
   if (list.items.some((it) => isNote(it) || it.note)) trashPut({ type: "list", list, why: "the version before the laptop" });
@@ -7651,7 +7884,9 @@ async function init() {
   };
   $("share-file").onclick = shareFile;
   $("share-text").onclick = shareText;
-  $("connect-btn").onclick = () => connectDialog(false);  // not the click event: that would mean "restore"
+  $("connect-btn").onclick = connectOrReconnect;
+  paintConnect();
+  document.addEventListener("visibilitychange", paintConnect);
   $("back-btn").onclick = askBackToLists;
   $("addbar-live").onclick = presentSelection;
   $("ctl-next").onclick = () => { if (!canControl()) return; followNext(); cmd("next").then(followAnswered); };
@@ -7669,6 +7904,7 @@ async function init() {
   }
   renderList();
   if (/[#&](return|restore)=/.test(location.hash)) await handleReturn(); else remindBackup();
+  setTimeout(uncover, 80);
   const joinCode = cleanSyncCode(new URLSearchParams(location.hash.slice(1)).get("sync") || "");
   if (joinCode) { history.replaceState(null, "", location.pathname); if (syncUrl()) syncDialog(joinCode); }
   // syncing: at the start, when coming back to the app, when the internet is back, and every 30 s while open

@@ -476,7 +476,8 @@ body.connected .prep-only { display: none !important; }
         white-space: nowrap; overflow: hidden; }
 .conn .dot { width: 10px; height: 10px; border-radius: 50%; background: #2FB36D; flex: none; }
 .conn.lost .dot { background: var(--coral); }
-.connect { width: 100%; margin-top: 10px; background: var(--navy); border-color: var(--navy); color: #fff; }
+#connect-btn { background: var(--blue); border-color: var(--blue); color: #fff; }
+#connect-btn b { font-weight: inherit; }
 
 .console { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
 .live-card { border: 2px solid var(--border); border-radius: 12px; padding: 10px 12px; }
@@ -969,12 +970,12 @@ body.service .ctl-row .blank, body.service .ctl-row .seg button { min-height: 54
 body.following .ctl-row { opacity: .45; }
 .takes { background: var(--field); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin: 0 0 12px; }
 /* the notes: the rest of the chapter, verse numbers to tap, the verse on the screen */
-.pf-chapter, .pf-back button { font: 600 13px system-ui, -apple-system, sans-serif; color: var(--blue); background: transparent; border: none;
-                               min-height: 0; padding: 6px 4px; margin: -6px 0; white-space: nowrap; flex: none; }
+.pf-chapter, .pf-back button { font: 700 14px system-ui, -apple-system, sans-serif; border: none; height: 40px; min-height: 0; padding: 0 14px;
+                               border-radius: 20px; background: var(--blue); color: #fff; white-space: nowrap; flex: none; }
+.passage-full summary:has(.pf-chapter) { align-items: center; }
 .passage-full.whole .pf-chapter { visibility: hidden; }  /* the way back is the button that stays in sight */
 .pf-back { position: sticky; top: 0; z-index: 2; display: flex; justify-content: flex-end; padding: 4px 0; background: var(--surface); }
-.pf-back button { height: 40px; margin: 0; padding: 0 14px; border-radius: 20px; background: var(--blue); color: #fff; font-weight: 700;
-                  font-size: 14px; box-shadow: 0 2px 8px rgba(0, 0, 0, .25); }
+.pf-back button { margin: 0; box-shadow: 0 2px 8px rgba(0, 0, 0, .25); }
 .pf-text p.rest { color: var(--muted); opacity: .8; }
 .pf-text p { border-radius: 6px; }
 .passage-full .pf-text .n.tap { display: inline-block; min-width: 34px; padding: 3px 7px; margin: 2px 6px 2px 0; text-align: center; font-size: 13px;
@@ -984,10 +985,30 @@ body.following .ctl-row { opacity: .45; }
 .passage-full .pf-text p.live-verse { background: color-mix(in srgb, var(--coral) 20%, transparent); color: var(--text); opacity: 1; }
 .passage-full .pf-text p.live-verse .n { color: #fff; background: var(--coral); border-color: var(--coral); }
 .passage-full .pf-text p.asked .n.tap { border: 2px dashed var(--coral); padding: 2px 6px; }
+/* the parts a, b, c of a long sermon paragraph */
+.pf-text .pt { font: 700 13px/1.35 system-ui, -apple-system, sans-serif; display: inline-block; min-width: 30px; min-height: 0; padding: 3px 7px; margin: 2px 6px 2px 2px;
+  text-align: center; color: var(--coral); background: transparent; border: 1px solid color-mix(in srgb, var(--coral) 55%, transparent);
+  border-radius: 14px; position: relative; -webkit-user-select: none; user-select: none; box-shadow: none; }
+.pf-text .pt::after { content: ""; position: absolute; inset: -6px -5px; }
+.pf-text p.rest .pt { border-color: var(--border); color: var(--muted); }
+.pf-text .pt.asked { border: 2px dashed var(--coral); padding: 2px 6px; }
+.pf-text p .pt.on, .passage-full .pf-text p.live-verse .n.tap { color: #fff; background: var(--coral); border-color: var(--coral); }
+.passage-full .pf-text p.live-verse.in-parts { background: color-mix(in srgb, var(--coral) 7%, transparent); }
+.pf-text .pt-text.on { background: color-mix(in srgb, var(--coral) 24%, transparent); }
+/* between note taking and presenting: a plain cover until the page is complete */
+html[data-cover]::after { content: attr(data-cover); position: fixed; inset: 0; z-index: 100000; display: grid; place-items: center; background: var(--bg);
+  color: var(--muted); font: 600 18px system-ui, -apple-system, sans-serif; }
+html.leaving[data-cover]::after { animation: cover-in .15s ease-out; }
+html.uncover[data-cover]::after { opacity: 0; transition: opacity .24s ease-out; pointer-events: none; }
+@keyframes cover-in { from { opacity: 0; } }
 @media (max-width: 760px) { .conn-words #conn-name { max-width: 90px; } .conn-words b { font-size: 12px; } .conn-pill { padding: 0 8px; } }
 /* phones: the name of the app makes room for connected or not */
-#back-btn { flex: none; white-space: nowrap; min-height: 40px; }
-@media (max-width: 900px) { body.connected .brand .sub { display: none; } }
-@media (max-width: 760px) { #back-btn span { display: none; } }
+/* to the laptop and back again: at the same place */
+#back-btn, #connect-btn { flex: none; white-space: nowrap; min-height: 40px; }
+.brand .sub { min-width: 98px; }  /* NOTETAKER and PRESENTING equally wide: the button after it stays where it is */
+@media (max-width: 900px) { .brand .sub { display: none; } }
+@media (max-width: 760px) { #back-btn span, #connect-btn span { display: none; } }
 @media (max-width: 520px) { .top .brand { display: none; } .top .conn { flex: none; } .conn-words #conn-name { max-width: 110px; }
-  body.connected .conn-words #conn-name { max-width: 68px; } body.connected .mode-switch button { padding-left: 7px; padding-right: 7px; } #back-btn { padding: 0 9px; } }
+  body.connected .conn-words #conn-name { max-width: 68px; } .mode-switch button { padding-left: 7px; padding-right: 7px; }
+  .conn[data-state="off"] #conn-state { white-space: normal; width: min-content; line-height: 1.1; }
+  .conn[data-state="off"] .dot { display: none; } .mode-switch button { white-space: nowrap; } #back-btn, #connect-btn { padding: 0 9px; } }
