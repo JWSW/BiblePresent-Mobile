@@ -3759,7 +3759,7 @@ const HELP = [
     <li>Removed something? <b>Undo</b> stands at the top of the list for half a minute.</li>
     <li>A <b>red bar</b> at the top: no connection to the laptop. The screen stays as it is, and the iPad reconnects by itself.</li>
     <li>The languages on the screen are the laptop's (see <i>Finding Bible verses</i>). The three language buttons in the console choose
-       whether the screen shows both, or only the top or the bottom one.</li>
+       whether the screen shows both, or only the top or the bottom one. From Bible Present 1.8.6 on, the laptop can give sermons their own choice (Settings → Presentation → Show sermons); then this is for what is on the screen now.</li>
     <li>Your notes stay on the iPad: the console shows them in their places in the service list, only for you.
         Under the list are the same buttons as in note mode: <b>＋ Note</b>, <b>Show notes</b> and <b>Outline</b>.
         With the notes open, tapping an item to present it goes to that passage in the notes,
@@ -3768,7 +3768,7 @@ const HELP = [
         (it stays in your notes as study only, —); tap <b>—</b> to put it back in its place, or to show a note as text.
         <b>✎</b> at a note on the screen changes its text; the laptop shows the change straight away.
         Every row can be dragged by <b>⠿</b>, the notes and study-only passages too.</li>
-    <li><b>Back to note mode</b> (in the edit view, or tap the laptop's name) brings the list back, with the changes and your notes.</li>
+    <li><b>‹ Back to note mode</b> (at the top left) brings the list back, with the changes and your notes.</li>
     <li>Without Wi-Fi: <b>Send as file</b> (AirDrop, mail) and open it on the laptop with Service list ⋯ → Open list, or <b>Share as text</b> and Paste list.</li></ul>`],
   ["Keeping your notes safe", `
     <ul><li>Everything is saved straight away, a note after every letter you type.</li>
@@ -6594,6 +6594,16 @@ function paintConn() {
   $("conn-name").textContent = conn.info ? conn.info.name || "Laptop" : "";
 }
 
+/** The button at the top. In the display view (during the service) not by one accidental tap. */
+function askBackToLists() {
+  if (!inService()) return backToLists();
+  showDialog(`<h2>Back to note mode?</h2>
+    <p>This device then stops presenting. What is on the screen stays there.</p>
+    <div class="buttons"><button id="bl-stay" class="ghost">Keep presenting</button><button id="bl-go" class="primary">Back to note mode</button></div>`, (d) => {
+    d.querySelector("#bl-stay").onclick = closeDialog;
+    d.querySelector("#bl-go").onclick = backToLists;
+  });
+}
 /** Back to the list app (on GitHub), taking the laptop's service list along, with the notes. */
 function backToLists() {
   const list = conn.retList || {};
@@ -7116,10 +7126,12 @@ function paintConsoleBar(r) {
     : "Nothing on screen yet. Tap an item, or choose a verse and tap Go live.";
   const blank = $("ctl-blank");
   blank.textContent = L.blank ? "▶ Present" : "■ Stop presenting";
-  $("next-ref").textContent = r.next || "";
-  $("next-ref").classList.toggle("past", !!L.item && !r.next_in_item);  // beyond the passage on the list
-  $("prev-ref").textContent = r.prev || "";
-  $("prev-ref").classList.toggle("past", !!L.item && !r.prev_in_item);
+  // nothing before or after what is live (the first paragraph of a sermon…): say so, an empty button looks like a fault
+  const what = L.kind === "sermon" ? "the sermon" : L.kind === "text" ? "the text" : "the Bible";
+  for (const [id, to, other, word] of [["next-ref", r.next, r.prev, "end"], ["prev-ref", r.prev, r.next, "start"]]) {
+    $(id).textContent = to || (L.ref && other ? `${word} of ${what}` : "");
+    $(id).classList.toggle("none", !to);
+  }
   blank.classList.toggle("on", !!L.blank);
   const seg = $("ctl-show"), showKey = JSON.stringify([r.show, r.show_labels]);
   if (seg.dataset.key === showKey && seg.children.length) return;  // the same: no new buttons under a finger
@@ -7313,7 +7325,7 @@ function connectDialog(restore = false) {
   restore = restore === true;
   const list = currentList();
   const saved = store.get("laptop", "biblepresent.local:8080");
-  const had = store.get("laptopVersions", {})[saved], miss = had ? missingOn(had.split(" ")[0]) : null;
+  const had = store.get("laptopVersions", {})[saved], miss = had && olderThan(had.split(" ")[0], "1.8.5") ? missingOn(had.split(" ")[0]) : null;  // from 1.8.5 on the laptop's own page tells it, once connected
   showDialog(`<h2>${restore ? "Restore from the laptop" : "Connect to the laptop"}</h2>
     ${restore ? `<p>The laptop keeps a backup of your lists and notes every time you connect.
        Choose one there; its lists are added to yours (nothing is overwritten).</p>` : ""}
@@ -7321,8 +7333,8 @@ function connectDialog(restore = false) {
        Bible Present → <b>iPad</b> must be switched on.</p>
     <input id="addr" type="text" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(saved)}">
     <p>The laptop shows this address (and a QR code you can also scan with the camera).</p>
-    ${miss ? `<div class="old-laptop"><b>This laptop had an older version last time (${esc(had)}).</b> Update Bible Present there to ${esc(miss.to)}.
-      Until then:<ul>${miss.list.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>` : ""}
+    ${miss ? `<details class="old-laptop"><summary>Last time, this laptop had Bible Present ${esc(had)}. Was it updated since? Then all is well, and the iPad sees that
+      once it is connected.</summary>If not, update it to ${esc(miss.to)}. Until then:<ul>${miss.list.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></details>` : ""}
     ${restore ? "" : list.items.length ? `<div class="takes"><b>“${esc(list.name || "This list")}” goes along</b> (${countText(list.items)}).
       ${screenItems(list.items).length ? "It takes the place of the laptop's service list; the laptop keeps the old one under Lists → Recent." : "It has nothing for the screen yet, so the laptop keeps its own list."}</div>`
       : `<div class="takes">Your list is empty: the laptop keeps the list it has.</div>`}
@@ -7640,7 +7652,7 @@ async function init() {
   $("share-file").onclick = shareFile;
   $("share-text").onclick = shareText;
   $("connect-btn").onclick = () => connectDialog(false);  // not the click event: that would mean "restore"
-  $("back-btn").onclick = backToLists;
+  $("back-btn").onclick = askBackToLists;
   $("addbar-live").onclick = presentSelection;
   $("ctl-next").onclick = () => { if (!canControl()) return; followNext(); cmd("next").then(followAnswered); };
   $("ctl-prev").onclick = () => { if (!canControl()) return; followNext(); cmd("prev").then(followAnswered); };

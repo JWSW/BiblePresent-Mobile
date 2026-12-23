@@ -38,6 +38,12 @@ input, select, textarea { font-size: 16px; }
 [contenteditable] { -webkit-user-select: text; user-select: text; }
 .hidden { display: none !important; }
 
+/* iPadOS 26 and later blur the top edge of a page that has no fixed, plain coloured element there. */
+.top-edge { position: fixed; top: 0; left: 0; right: 0; height: calc(env(safe-area-inset-top) + 6px); z-index: 1;
+            background-color: var(--surface); pointer-events: none; }
+html.kb-edit .top-edge { display: none; }
+html { background-color: var(--surface); }
+
 /* header */
 .top {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -903,7 +909,7 @@ body.connected #toast { bottom: auto; top: calc(env(safe-area-inset-top) + 8px);
 .ctl-row .nav { padding-left: 4px; padding-right: 4px; white-space: nowrap; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.2; min-width: 0; }
 .ctl-row .nav small { font-size: 12px; font-weight: 600; opacity: .9; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ctl-row .nav small:empty { display: none; }
-.ctl-row .nav small.past { font-style: italic; opacity: .75; }
+.ctl-row .nav small.none { font-weight: 500; opacity: .7; }  /* nothing before or after it */
 .ctl-row .blank { min-height: 48px; font-weight: 800; white-space: nowrap; }
 .ctl-row .seg button { min-height: 48px; }
 .check-list { list-style: none; margin: 8px 0 0; padding: 0; }
@@ -919,7 +925,7 @@ body.connected #toast { bottom: auto; top: calc(env(safe-area-inset-top) + 8px);
 }
 
 /* ---------------- display view: All notes to read along, the list without what changes it */
-body.service #back-btn, body.service #remote-note, body.service #remote-outline, body.service #note-tools, body.service #note-word,
+body.service #remote-note, body.service #remote-outline, body.service #note-tools, body.service #note-word,
 body.service #note-pdf, body.service #note-done, body.service #note-delete, body.service .note-body.all .note-editor.empty,
 body.service #list-items .grip, body.service #list-items .del, body.service #list-items .fmt-btn { display: none !important; }
 body.service .note-head { padding-right: 0; }
@@ -980,4 +986,8 @@ body.following .ctl-row { opacity: .45; }
 .passage-full .pf-text p.asked .n.tap { border: 2px dashed var(--coral); padding: 2px 6px; }
 @media (max-width: 760px) { .conn-words #conn-name { max-width: 90px; } .conn-words b { font-size: 12px; } .conn-pill { padding: 0 8px; } }
 /* phones: the name of the app makes room for connected or not */
-@media (max-width: 520px) { .top .brand { display: none; } .top .conn { flex: none; } .conn-words #conn-name { max-width: 110px; } }
+#back-btn { flex: none; white-space: nowrap; min-height: 40px; }
+@media (max-width: 900px) { body.connected .brand .sub { display: none; } }
+@media (max-width: 760px) { #back-btn span { display: none; } }
+@media (max-width: 520px) { .top .brand { display: none; } .top .conn { flex: none; } .conn-words #conn-name { max-width: 110px; }
+  body.connected .conn-words #conn-name { max-width: 68px; } body.connected .mode-switch button { padding-left: 7px; padding-right: 7px; } #back-btn { padding: 0 9px; } }

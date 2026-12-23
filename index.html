@@ -11,18 +11,19 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=1.76">
+<link rel="stylesheet" href="style.css?v=1.77">
 <title>Bible Present Notetaker</title>
 </head>
 <body>
+<div class="top-edge" aria-hidden="true"></div>
 <header class="top">
   <div class="brand">
     <span class="title">BIBLE PRESENT</span>
     <span class="sub" id="brand-sub">NOTETAKER</span>
   </div>
+  <button id="back-btn" class="ghost small hidden conn-only" title="Stop presenting from this iPad and go back to preparing, with the list as it is now">‹ Back<span> to note mode</span></button>
   <div class="conn" id="conn" data-state="off">
     <span class="conn-pill" id="conn-pill" role="button" title="Tap to connect to the laptop"><span class="dot"></span><span class="conn-words"><b id="conn-state">Not connected</b><span id="conn-name"></span></span></span>
-    <button id="back-btn" class="ghost small hidden conn-only" title="Stop presenting from this iPad and go back to preparing, with the list as it is now">‹ Back to note mode</button>
   </div>
   <nav class="mode-switch" aria-label="View">
     <button data-mode="browse" class="active">Browse</button>
@@ -316,6 +317,6 @@
 <div id="overlay" class="overlay hidden"><div class="dialog" id="dialog"></div></div>
 <div id="toast" role="status"></div>
 <div id="lost-bar" class="lost-bar hidden" role="alert"></div>
-<script src="app.js?v=1.76"></script>
+<script src="app.js?v=1.77"></script>
 </body>
 </html>
