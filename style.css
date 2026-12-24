@@ -4,6 +4,7 @@
   --blue: #109DE8; --coral: #E3815F; --navy: #324158;
   --sel: rgba(16, 157, 232, 0.16);
   --note-bg: #FFF4D6; --note-text: #6B4E00;
+  --edge-bg: #E1F1FC; --edge-text: #0A5480;
   /* the screen colours of formatted verses, in shades that read well here (see SCREEN_COLORS in app.js) */
   --s-yellow: #A07800; --s-orange: #C25E00; --s-red: #D70015; --s-green: #1E7B34; --s-blue: #0067A3; --s-purple: #8944AB;
   color-scheme: light;
@@ -13,6 +14,7 @@
     --bg: #121925; --surface: #1C2533; --field: #161E2B; --hover: #283447; --border: #324158;
     --text: #EEF1F5; --muted: #98A3B3; --title: #FFFFFF; --sel: rgba(16, 157, 232, 0.28);
     --note-bg: rgba(245, 200, 90, 0.14); --note-text: #F5D58A;
+    --edge-bg: #17364F; --edge-text: #BFE3FB;
     --s-yellow: #FFD60A; --s-orange: #FF9F0A; --s-red: #FF453A; --s-green: #30D158; --s-blue: #64D2FF; --s-purple: #BF5AF2;
     color-scheme: dark;
   }
@@ -333,7 +335,7 @@ html.kb-edit .note-pane:not(.hidden) { position: fixed; top: 0; bottom: auto; le
 .note-pane .all-ref .sub, .note-pane .all-ref .passage-full summary { font-size: calc(13px * var(--nz, 1)); }
 .note-pane .note-passage-text { font-size: calc(15px * var(--nz, 1)); }
 .all-ref .ref-link { cursor: pointer; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; }
-.all-ref.flash, .note-editor.free.flash { animation: notes-flash 1.6s ease-out; }
+.all-ref.flash, .note-editor.flash { animation: notes-flash 1.6s ease-out; }
 @keyframes notes-flash { 0%, 40% { background: var(--sel); } 100% { background: transparent; } }
 button.on#list-all-notes, button.on#remote-notes { color: var(--blue); border-color: var(--blue); }
 .note-editor { outline: none; font-size: calc(17px * var(--nz, 1)); line-height: 1.5; padding: 6px 4px; position: relative;
@@ -492,6 +494,7 @@ body.connected .prep-only { display: none !important; }
 .ctl-row { display: flex; gap: 8px; }
 .ctl-row .nav { flex: 1; min-height: 56px; background: var(--blue); border-color: var(--blue); color: #fff;
                 font-size: 17px; font-weight: 800; }
+.ctl-row .nav.edge { background: var(--edge-bg); border-color: var(--blue); color: var(--edge-text); }  /* this step leaves the item's own verses */
 .ctl-row .blank { min-width: 96px; }
 .ctl-row .blank.on { background: var(--coral); border-color: var(--coral); color: #fff; }
 .seg { display: flex; flex: 1; }
@@ -886,7 +889,7 @@ body.tab-ask #addbar { display: none; }
 .note-pane { container: notepane / inline-size; }
 @container notepane (max-width: 600px) {  /* narrow (iPad upright): no room for the title, a bit less around the buttons */
   .note-head .note-title:not(:only-child) { display: none; }
-  .note-head { gap: 6px; }
+  .note-head { gap: 4px; padding-right: 60px; }
   .note-head button, .note-head select { padding-left: 9px; padding-right: 9px; }
 }
 
@@ -1015,3 +1018,46 @@ html.uncover[data-cover]::after { opacity: 0; transition: opacity .24s ease-out;
   body.connected .conn-words #conn-name { max-width: 68px; } .mode-switch button { padding-left: 7px; padding-right: 7px; }
   .conn[data-state="off"] #conn-state { white-space: normal; width: min-content; line-height: 1.1; }
   .conn[data-state="off"] .dot { display: none; } .mode-switch button { white-space: nowrap; } #back-btn, #connect-btn { padding: 0 9px; } }
+
+/* ---------------- searching the Bible text; references as links and Find in the notes */
+.bible-hits-col { display: none; width: 46%; flex: none; }
+.bible-cols.searching .bible-hits-col { display: flex; }
+.bible-cols.searching .books, .bible-cols.searching .chapters { display: none; }
+.bible-hits-col .col-title select { letter-spacing: 0; max-width: 62%; }
+#bible-hits li { padding: 8px 10px; border-radius: 8px; cursor: pointer; line-height: 1.4; }
+#bible-hits li b { color: var(--coral); }
+#bible-hits li.active { background: var(--blue); color: #fff; }
+#bible-hits li.active b { color: #fff; }
+#bible-hits li.active mark { color: #fff; text-decoration: underline; }
+#bible-hits li.group { color: var(--muted); font-size: 12px; font-weight: 700; cursor: default; padding: 12px 10px 4px; }
+#bible-hits li.info { color: var(--muted); cursor: default; }
+#bible-hits li.go, #bible-hits li.more { color: var(--blue); font-weight: 700; }
+#bible-hits li.more { text-align: center; }
+@media (max-width: 760px) {
+  .bible-cols.searching { flex-direction: column; }
+  .bible-hits-col { width: auto; flex: 1; }
+  .bible-cols.searching:not(.picked) .verses { display: none; }  /* the results have all the room until one is chosen */
+  #bible-pane:has(.searching) .narrow-pickers { display: none; }
+}
+::highlight(note-ref) { color: #0B79B5; text-decoration: underline; text-decoration-color: currentColor; }
+::highlight(note-find) { background-color: rgba(255, 204, 0, .4); }
+::highlight(note-find-on) { background-color: #FF9500; color: #1F2B3B; }
+@media (prefers-color-scheme: dark) { ::highlight(note-ref) { color: #5CC1F7; } }
+.ref-card { position: fixed; z-index: 60; display: flex; flex-direction: column; gap: 8px; background: var(--surface); border: 1px solid var(--border);
+            border-radius: 14px; padding: 10px 12px 12px; box-shadow: 0 10px 34px rgba(0, 0, 0, .32); box-sizing: border-box; }
+.ref-card-head { display: flex; align-items: center; gap: 8px; }
+.ref-card-head b { color: var(--coral); font-size: 17px; }
+.ref-card-head span { flex: 1; color: var(--muted); font-size: 13px; }
+.ref-card-text { min-height: 0; max-height: 38vh; padding: 8px 12px; line-height: 1.5; }
+.ref-card-text p { margin: 0 0 4px; }
+.ref-card-text .n { color: var(--coral); font-weight: 700; font-size: 13px; }
+.ref-card-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.ref-card-row button { flex: 1 1 auto; white-space: nowrap; }
+.note-find .row { margin: 0; align-items: center; gap: 6px; }
+.note-find .row + .row { margin-top: 6px; }
+.note-find button { flex: none; } .note-find button:disabled { opacity: .4; }
+#note-find-prev, #note-find-next { font-size: 20px; line-height: 1; min-width: 42px; }
+.note-replace input { min-height: 38px; padding: 6px 12px; }
+.find-btn { display: inline-flex; align-items: center; justify-content: center; } body:not(.service) #note-find-btn { display: none; }  /* there: in the toolbar */
+.find-btn.on { color: var(--blue); border-color: var(--blue); }
+body.service .note-replace { display: none; }

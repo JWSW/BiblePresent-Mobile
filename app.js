@@ -566,6 +566,201 @@ function unshiftPage(why = "") {
   if (moved.length) blog(`the page was out of place (${moved.join(", ")})${why ? " " + why : ""}: put back`);
 }
 
+// ---------------------------------------------------------------- Bible references in a text (the notes)
+/* Which words are a book: its name in Dutch, English or French, the start of it (3 letters or more), or one of these. */
+const REF_SHORT = { ps: 18, pss: 18, ex: 1, gn: 0, lv: 2, dt: 4, mt: 39, mk: 40, mc: 40, mrk: 40, lk: 41, lc: 41, jh: 42, jn: 42, jhn: 42,
+  hnd: 43, rm: 44, ef: 48, ep: 48, am: 29, ob: 30, mi: 32, is: 22, jr: 23, ez: 25, ezk: 25, hb: 57, op: 65, zef: 35, php: 49, phm: 56,
+  phlm: 56, jas: 58, jdg: 6 };
+const REF_LOWER2 = new Set(["ps", "ex", "gn", "dt", "mt", "mk", "lk", "jh", "jn"]);  // two small letters: only these
+const REF_WORDS = new Set(["dan", "mal", "mar", "est", "pro"]);                       // small letters: a word ("dan 10:30")
+const REF_NOT_ALONE = new Set([...REF_WORDS, "song", "mic", "act", "open", "hand"]);  // "Song 3", "Mic 2": not a chapter
+const REF_RE = new RegExp("(?<![\\p{L}\\p{N}.:])(?:([1-3]|I{1,3})\\s?)?"
+  + "(song of (?:solomon|songs)|cantique des cantiques|handelingen der apostelen|\\p{L}{2,})(\\.?)\\s?(\\d{1,3})"
+  + "(?:(?:\\s?:\\s?|\\.|,?\\s?(?:versets?|verse|vers|vs|v)\\.?\\s?)(\\d{1,3})(?:\\s?[-–]\\s?(\\d{1,3})(?![\\d:]))?(?:[a-d]|ff?)?)?(?![\\p{L}\\d]|[:.]\\d)", "giu");
+const REF_MORE = /\s?[,;]\s?(\d{1,3}):(\d{1,3})(?:\s?[-–]\s?(\d{1,3}))?(?![\d:\p{L}])/uy;   // "; 4:2"
+const REF_ALSO = /\s?,\s?(\d{1,3})(?:\s?[-–]\s?(\d{1,3}))?(?=\s*(?:$|[\n,;.)\]]|(?:en|and|et)\s))/uy;  // ", 18"
+const REF_TIME = /^\s?(?:uur|u|h|am|pm|o['’]clock|min)(?![\p{L}])/iu;                    // "Is 10:30 uur"
+function refBook(num, word, dot) {
+  const small = word === word.toLowerCase(), w = normalizeBook(word), key = (num ? (/^\d$/.test(num) ? num : String(num.length)) : "") + w;
+  if (!num) {
+    if (small && REF_WORDS.has(w)) return null;
+    if (w === "op" && !dot) return null;                                                   // Dutch "op 10:15"
+    if (w.length < 3 && (!(w in REF_SHORT) || (small && !REF_LOWER2.has(w)))) return null;
+    if (w in REF_SHORT) return REF_SHORT[w];
+  }
+  for (const [name, i] of LOOKUP) if (name === key) return i;
+  const lang = bibleLang();
+  for (const l of [lang, ...Object.keys(NAMES).filter((x) => x !== lang)]) {
+    const i = NAMES[l].findIndex((n) => normalizeBook(n).startsWith(key));
+    if (i >= 0) return i;
+  }
+  return null;
+}
+/** The Bible references in a text: [{s, e, b, c, v1, v2}], only those that exist. "Joh 3:16-18", "1 Kor. 13:4; 14:1",
+    "Psalm 23" (a chapter alone: with a capital). */
+function findRefs(text) {
+  const out = [];
+  if (!state.bible) return out;
+  const add = (s, e, b, c, v1, v2) => {
+    const n = verseCount(b, c);
+    if (!n || v1 < 1 || v1 > n) return false;
+    out.push({ s, e, b, c, v1, v2: v2 && v2 >= v1 ? Math.min(v2, n) : v1 });
+    return true;
+  };
+  REF_RE.lastIndex = 0;
+  for (let m; (m = REF_RE.exec(text));) {
+    let [, num, word, dot] = m, s = m.index, b = refBook(num, word, dot);
+    if (b === null && num) { b = refBook("", word, dot); s += m[0].indexOf(word, num.length); }  // "2 Rom 8:28": Rom 8:28
+    const c = +m[4], end = m.index + m[0].length;
+    if (b === null) { REF_RE.lastIndex = m.index + m[0].search(/\d{1,3}\D*$/) || end; if (REF_RE.lastIndex <= m.index) REF_RE.lastIndex = end; continue; }
+    if (!m[5]) {
+      const w = normalizeBook(word);
+      if ((word === word.toLowerCase() && !/^ps(s|alm(en|s)?)?$/.test(w)) || (!dot && REF_NOT_ALONE.has(w)) || REF_TIME.test(text.slice(end))) continue;
+      if (chapterCount(b) === 1) add(s, end, b, 1, c, c);  // "Judas 5"
+      else add(s, end, b, c, 1, verseCount(b, c));
+      continue;
+    }
+    if (REF_TIME.test(text.slice(end)) || !add(s, end, b, c, +m[5], +m[6] || 0)) continue;
+    let at = end, ch = c;
+    for (;;) {  // what follows, in the same book or chapter
+      REF_MORE.lastIndex = REF_ALSO.lastIndex = at;
+      const x = REF_MORE.exec(text), y = x ? null : REF_ALSO.exec(text), z = x || y;
+      if (!z) break;
+      const from = at + z[0].search(/\d/);
+      if (!(x ? add(from, at + z[0].length, b, +x[1], +x[2], +x[3] || 0) : add(from, at + z[0].length, b, ch, +y[1], +y[2] || 0))) break;
+      if (x) ch = +x[1];
+      at += z[0].length;
+    }
+    REF_RE.lastIndex = at;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- searching the Bible text
+/* In the Bible that is open: verses with the words next to each other first, then with all the words, then (when there
+   are few) with all but one. A word also finds longer ones that start with it (hart: harten). */
+const bibleFold = (t) => fold(t).replace(/œ/g, "oe").replace(/æ/g, "ae");
+const bibleWords = (t) => bibleFold(t).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+const bibleIndex = {};  // id → {at: [[b, c, v], …], text: [" in the beginning …", …]}
+function indexBible() {
+  const id = state.bibleId;
+  if (bibleIndex[id]) return bibleIndex[id];
+  const at = [], raw = [];
+  state.bible.books.forEach((chapters, b) => chapters.forEach((verses, c) => verses.forEach((t, v) => {
+    if (t) { at.push([b, c + 1, v + 1]); raw.push(t.replace(/\n/g, " ")); }
+  })));
+  const text = bibleFold(raw.join("\n")).replace(/[^\p{L}\p{N}\n]+/gu, " ").split("\n").map((t) => ` ${t}`);
+  return (bibleIndex[id] = { at, text });
+}
+const BIBLE_STEP = 100;  // verses drawn at a time (more while scrolling)
+let bibleHits = null;    // {words, groups: [[title, [index, …]], …], shown}
+function searchBible(text) {
+  const words = bibleWords(text), ix = indexBible();
+  const together = [], all = [], nearly = [], phrase = ` ${words.join(" ")}`;
+  const has = words.map(() => 0), some = [];
+  ix.text.forEach((t, i) => {
+    if (t.includes(phrase)) { together.push(i); return; }
+    let miss = 0, gone = -1;
+    words.forEach((w, k) => { if (t.includes(` ${w}`)) has[k]++; else { miss++; gone = k; } });
+    if (!miss) all.push(i); else if (miss === 1 && words.length > 2) some.push([i, gone]);
+  });
+  if (together.length + all.length < 20) {  // remembered not quite right: the verses that miss the most common word first
+    nearly.push(...some.sort((a, b) => has[b[1]] - has[a[1]] || a[0] - b[0]).slice(0, 30).map((x) => x[0]));
+  }
+  const one = words.length < 2;
+  return { words, shown: BIBLE_STEP,
+           groups: [[one ? "" : "The words together", together], ["All the words", all], ["All but one of the words", nearly]].filter((g) => g[1].length) };
+}
+/** A verse with the found words marked. */
+function markBible(text, words) {
+  let out = "", last = 0;
+  for (const m of text.matchAll(/[\p{L}\p{N}]+/gu)) {
+    const f = bibleFold(m[0]);
+    if (!words.some((w) => f.startsWith(w))) continue;
+    out += esc(text.slice(last, m.index)) + `<mark>${esc(m[0])}</mark>`;
+    last = m.index + m[0].length;
+  }
+  return out + esc(text.slice(last));
+}
+function onBibleSearch() {
+  const q = $("bible-search").value.trim(), on = bibleWords(q).join("").length > 1;
+  document.querySelector(".bible-cols").classList.toggle("searching", on);
+  document.querySelector(".bible-cols").classList.remove("picked");
+  if (!on) { bibleHits = null; $("bible-hits").innerHTML = ""; return; }
+  bibleHits = searchBible(q);
+  const ref = findRefs(q.replace(/^\p{L}/u, (x) => x.toUpperCase()))[0];
+  bibleHits.ref = ref && ref.s === 0 && ref.e === q.length ? ref : null;
+  const n = new Array(66).fill(0), sel = $("bible-hits-in"), was = sel.value, ix = indexBible();
+  for (const [, list] of bibleHits.groups) for (const i of list) n[ix.at[i][0]]++;
+  const sum = (a, b) => n.slice(a, b).reduce((x, y) => x + y, 0);
+  sel.innerHTML = "";
+  sel.add(new Option(`Whole Bible (${sum(0, 66)})`, "0-66"));
+  for (const [label, a, b] of [["Old Testament", 0, 39], ["New Testament", 39, 66]]) if (sum(a, b)) sel.add(new Option(`${label} (${sum(a, b)})`, `${a}-${b}`));
+  n.forEach((k, b) => { if (k) sel.add(new Option(`${bookName(b)} (${k})`, `${b}-${b + 1}`)); });
+  sel.value = [...sel.options].some((o) => o.value === was) ? was : "0-66";
+  sel.classList.toggle("hidden", !sum(0, 66));
+  renderBibleHits();
+  $("bible-hits").scrollTop = 0;
+}
+function renderBibleHits() {
+  const ol = $("bible-hits"), h = bibleHits, ix = indexBible();
+  if (!h) return;
+  const [from, to] = ($("bible-hits-in").value || "0-66").split("-").map(Number);
+  const groups = h.groups.map(([t, list]) => [t, list.filter((i) => ix.at[i][0] >= from && ix.at[i][0] < to)]).filter((g) => g[1].length);
+  const total = groups.reduce((a, g) => a + g[1].length, 0);
+  $("bible-hits-title").textContent = total === 1 ? "1 VERSE" : `${total} VERSES`;
+  ol.innerHTML = "";
+  if (h.ref) {
+    const li = el("li", "go", `Go to ${itemLabel({ kind: "bible", ...h.ref })}`);
+    li.onclick = () => { setField("bible-search", ""); onBibleSearch(); openChapter(h.ref.b, h.ref.c, { start: h.ref.v1, end: h.ref.v2 }); };
+    ol.append(li);
+  }
+  let left = h.shown;
+  for (const [title, list] of groups) {
+    if (left <= 0) break;
+    if (title && (groups.length > 1 || title !== "The words together")) ol.append(el("li", "group", `${title} · ${list.length}`));
+    for (const i of list.slice(0, left)) {
+      const [b, c, v] = ix.at[i], li = el("li", "hit"), t = el("div", "t");
+      t.innerHTML = markBible(verseText(b, c, v), h.words);
+      li.append(el("b", "", `${bookName(b)} ${c}:${v}`), t);
+      li.classList.toggle("active", h.at === i);
+      li.onclick = () => {
+        h.at = i;
+        for (const x of ol.querySelectorAll(".active")) x.classList.remove("active");
+        li.classList.add("active");
+        $("bible-search").blur();
+        document.querySelector(".bible-cols").classList.add("picked");  // phones: the chapter comes under the results
+        openChapter(b, c, { start: v, end: v });
+      };
+      ol.append(li);
+    }
+    left -= list.length;
+  }
+  if (total > h.shown) {
+    const more = el("li", "more", `${total - h.shown} more…`);
+    more.onclick = () => { h.shown += BIBLE_STEP; const y = ol.scrollTop; renderBibleHits(); ol.scrollTop = y; };
+    ol.append(more);
+  }
+  if (!total && !h.ref) {
+    ol.append(el("li", "info", `No verse with these words in the ${(BIBLES.find((b) => b.id === state.bibleId) || BIBLES[0]).name}.`));
+    for (const b of BIBLES) if (b.id !== state.bibleId) {
+      const li = el("li", "go", `Search in the ${b.name}`);
+      li.onclick = async () => { $("bible-select").value = b.id; await $("bible-select").onchange(); };
+      ol.append(li);
+    }
+  }
+}
+function initBibleSearch() {
+  let timer = 0;
+  $("bible-search").addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(onBibleSearch, $("bible-search").value ? 220 : 0); });
+  $("bible-search-form").addEventListener("submit", (e) => { e.preventDefault(); clearTimeout(timer); $("bible-search").blur(); onBibleSearch(); });
+  $("bible-hits-in").onchange = () => { if (bibleHits) bibleHits.shown = BIBLE_STEP; renderBibleHits(); $("bible-hits").scrollTop = 0; };
+  $("bible-hits").addEventListener("scroll", () => {
+    const ol = $("bible-hits"), more = ol.querySelector(".more");
+    if (more && ol.scrollTop + ol.clientHeight > ol.scrollHeight - 300) more.onclick();
+  }, { passive: true });
+}
+
 // ---------------------------------------------------------------- selection (verses & paragraphs)
 /** Tap once: that verse. Tap another: the range between them. Tap the single selected one: clear. */
 function tapItem(ctx, n) {
@@ -1718,10 +1913,10 @@ function renderList() {
     if (isNote(it)) {
       body.append(el("div", "note-text", noteText(it.text) || "Empty note"));
       if (onScreen(it)) body.append(el("div", "screen-tag", "On the screen, as text"));
-      body.onclick = () => inAllNotes(it) || editListNote(it);
+      body.onclick = () => inAllNotes(it, true) || editListNote(it);
     } else {
       body.append(el("div", "label", itemLabel(it)), el("div", "snip", itemSnippet(it) || "\u00a0"));  // still to come: its line is there already
-      if (it.note) body.append(noteLine(it.note, () => inAllNotes(it) || editListNote(it)));
+      if (it.note) body.append(noteLine(it.note, () => inAllNotes(it, true) || editListNote(it)));
       body.onclick = () => showItem(it);
       buttons.push(formatButton(it, () => openFormat({ item: it, save: (fmt) => { setFmt(it, fmt); saveLists(); renderList(); } })));
       const edit = el("button", "del note-btn", "✎");
@@ -2223,7 +2418,7 @@ function openNoteEditor(s) {
         const heading = lp ? lp.label + (/ · study only$/.test(n.heading) ? " · study only" : "") : n.heading;
         const sub = lp && lp.paras && lp.paras.length ? lp.paras[0][1] : n.sub;
         const h = el("div", "all-ref"), ref = el("span", "ref", heading);
-        h.append(ref, n.passage ? passageFold(n.passage, sub, (conn.info ? "" : `${currentList().id} `) + n.place, n.itemId) : el("span", "sub", n.sub || ""));
+        h.append(ref, n.passage ? passageFold(n.passage, sub, (conn.info ? "" : `${currentList().id} `) + n.place, n.itemId, n.itemId || n.target) : el("span", "sub", n.sub || ""));
         h._place = n.place;
         h._key = n.itemId || n.target;  // to find it again (the item tapped in the list, the one on the screen)
         if (ed && !inService()) h.onclick = () => placeCaretAtEnd(ed);
@@ -2254,18 +2449,22 @@ function openNoteEditor(s) {
   $("note-pane").classList.remove("hidden");
   setMode("browse");  // phones: the editor is on the left side
   body.scrollTop = 0;
-  if (s.all && s.scrollTo) scrollNotesTo(s.scrollTo, false);
+  if (s.all && s.scrollTo) scrollNotesTo(s.scrollTo, false, s.toNote);
   if (s.focus) placeCaretAtEnd(body.querySelector(".note-editor"));
   paintNotesButtons();
+  paintRefs();
+  findInNotes();
   renderList();       // marks the note that is open
 }
-/** All notes is open: go to this item there (true), instead of opening its note on its own. */
-const inAllNotes = (key) => !!(noteSession && noteSession.all && scrollNotesTo(key));
-/** All notes: scroll to a passage's heading or a note of its own (key: the list item, or the laptop's item id). */
+/** All notes is open: go to this item there (true), instead of opening its note on its own. note: its note was tapped. */
+const inAllNotes = (key, note = false) => !!(noteSession && noteSession.all && (chooseInNotes(key), scrollNotesTo(key, true, note)));
+/** All notes: scroll to a passage's heading or a note of its own (key: the list item, or the laptop's item id).
+    note: to the note under the passage, not to its heading. */
 let notesScrolled = null;  // {key, at}: the last passage scrolled to (asked again right after: not scrolled twice)
-function scrollNotesTo(key, smooth = true) {
+function scrollNotesTo(key, smooth = true, note = false) {
   const h = [...$("note-body").querySelectorAll(".all-ref, .note-editor.free")].find((x) => x._key === key || (x._key && key && x._key === key.id));
   if (!h) return false;
+  if (note) return scrollToNoteOf(h, smooth);
   if (smooth && notesScrolled && notesScrolled.key === h._key && Date.now() - notesScrolled.at < 1500) return true;
   notesScrolled = { key: h._key, at: Date.now() };
   const body = $("note-body");
@@ -2275,11 +2474,28 @@ function scrollNotesTo(key, smooth = true) {
     const top = body.scrollTop + h.getBoundingClientRect().top - body.getBoundingClientRect().top - 6;
     glideTo(body, p ? spotIn(body, p, 0.25) : Math.max(0, Math.min(top, body.scrollHeight - body.clientHeight)), smooth);
   }
-  h.classList.remove("flash");
-  void h.offsetWidth;  // start the flash again
-  h.classList.add("flash");
-  setTimeout(() => h.classList.remove("flash"), 1600);
+  flashNote(h);
   return true;
+}
+/** The note of this passage (h: its heading in All notes; a note of its own: that note). With its reference at the top
+    when that is just above it, otherwise with the last lines of the passage. In sight already: it stays there. */
+function scrollToNoteOf(h, smooth) {
+  const body = $("note-body");
+  if (!body.clientHeight) setMode("browse");  // phones, with the list in front: a note is tapped to read it
+  const n = [...body.querySelectorAll(".note-editor")].find((x) => x._place === h._place) || h;
+  notesScrolled = { key: h._key, at: Date.now() };
+  const tall = n.getBoundingClientRect().height, above = n.getBoundingClientRect().top - h.getBoundingClientRect().top;
+  if (!smooth || !inSight(body, n, 0, Math.max(0, Math.min(tall - 60, body.clientHeight * 0.4)))) {
+    glideTo(body, above <= body.clientHeight * 0.3 ? Math.max(0, spotIn(body, h, 0) - 6) : spotIn(body, n, 0.2), smooth);
+  }
+  flashNote(n);
+  return true;
+}
+function flashNote(x) {
+  x.classList.remove("flash");
+  void x.offsetWidth;  // start the flash again
+  x.classList.add("flash");
+  setTimeout(() => x.classList.remove("flash"), 1600);
 }
 /** Scroll a box to a place in one even movement (a new target takes over from where it is; a touch stops it). */
 function glideTo(box, target, smooth = true) {
@@ -2334,6 +2550,234 @@ function watchStuckScroll(box) {
 function inSight(box, node, above = 0, below = 0) {
   const b = box.getBoundingClientRect(), r = node.getBoundingClientRect(), d = box._to == null ? 0 : box.scrollTop - box._to;
   return r.height > 0 && r.top + d >= b.top + above && Math.min(r.bottom, r.top + 60) + d <= b.bottom - below;
+}
+
+// ---------------------------------------------------------------- in the notes: references as links, and Find
+/* Both only colour the text (CSS highlights): nothing in the note itself changes, so what is saved, copied and undone
+   stays plain text. A browser without them (before iPadOS 17.2) shows no links; Find still goes to the word. */
+const canHighlight = typeof Highlight === "function" && !!(window.CSS && CSS.highlights);
+const noteEditors = () => [...$("note-body").querySelectorAll(".note-editor")];
+/** A note's text as one string (a new line for every block), and the range for a part of it. */
+function noteChars(ed) {
+  const pieces = [], walk = document.createTreeWalker(ed, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  let text = "", last = null;
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    if (n.nodeType === 1) { if (n.tagName === "BR") text += "\n"; continue; }
+    const block = n.parentElement.closest("div, p, h1, h2, h3, li");
+    if (last && block !== last && !text.endsWith("\n")) text += "\n";
+    last = block;
+    pieces.push([n, text.length]);
+    text += n.data;
+  }
+  const range = (s, e) => {
+    const r = document.createRange(), a = pieces.findLast(([, at]) => at <= s), z = pieces.findLast(([, at]) => at < e);
+    r.setStart(a[0], s - a[1]);
+    r.setEnd(z[0], e - z[1]);
+    return r;
+  };
+  return { text, range };
+}
+function paintRefs(only = null) {
+  if (!canHighlight) return;
+  for (const ed of only ? [only] : noteEditors()) {
+    const { text, range } = noteChars(ed);
+    ed._refs = /\d/.test(text) ? findRefs(text).map((r) => ({ ...r, range: range(r.s, r.e) })) : [];
+  }
+  CSS.highlights.set("note-ref", new Highlight(...noteEditors().flatMap((ed) => (ed._refs || []).map((r) => r.range))));
+}
+/** The reference under a finger or the mouse. */
+function refAt(target, x, y) {
+  const ed = target.closest && target.closest(".note-editor");
+  return (ed && ed._refs || []).find((r) => [...r.range.getClientRects()].some((q) =>
+    x >= q.left - 3 && x <= q.right + 3 && y >= q.top - 4 && y <= q.bottom + 4)) || null;
+}
+let refCard = null;  // {box, key}
+const refKey2 = (r) => [r.b, r.c, r.v1, r.v2, Math.round(r.range.getBoundingClientRect().top)].join(":");
+function closeRefCard() { if (refCard) refCard.box.remove(); refCard = null; }
+/** A reference in a note, tapped: its text, and what to do with it. It only is on the list or the screen after a button here. */
+function openRefCard(r, ed) {
+  closeRefCard();
+  const box = el("div", "ref-card"), it = { kind: "bible", b: r.b, c: r.c, v1: r.v1, v2: r.v2 };
+  const head = el("div", "ref-card-head"), close = el("button", "ghost small", "✕");
+  close.setAttribute("aria-label", "Close");
+  close.onclick = closeRefCard;
+  head.append(el("b", "", itemLabel(it)), el("span", "", state.bibleId), close);
+  const text = el("div", "ref-card-text scroll");
+  for (let v = r.v1; v <= r.v2; v++) {
+    const p = el("p");
+    if (r.v1 !== r.v2) p.append(el("span", "n", v), " ");
+    p.append(verseText(r.b, r.c, v));
+    text.append(p);
+  }
+  const row = el("div", "ref-card-row");
+  const btn = (label, cls, fn) => { const b = el("button", cls, label); b.onclick = () => { closeRefCard(); fn(); }; row.append(b); };
+  btn("Open in the Bible", "ghost", () => {
+    const h = ed.previousElementSibling, all = noteSession && noteSession.all;
+    showPassageFromNotes(it, { _key: all ? ed._key || (h && h._place === ed._place ? h._key : null) : null });
+  });
+  btn(conn.info ? "＋ Add to service list" : "＋ Add to list", "ghost", () => addFromNote(it, ed));
+  if (conn.info) btn("● Go live", "live", () => {
+    if (!canControl()) return;
+    cmd("present", { ref: { kind: "bible", b: it.b, c: it.c, v1: it.v1 } });
+    toast(`Live: ${itemLabel({ ...it, v2: it.v1 })}`);
+  });
+  box.append(head, text, row);
+  document.body.append(box);
+  const q = r.range.getClientRects()[0], pane = $("note-pane").getBoundingClientRect(), vv = window.visualViewport;
+  const width = Math.min(460, pane.width - 16), bottom = vv ? vv.offsetTop + vv.height : innerHeight;
+  box.style.width = `${width}px`;
+  box.style.left = `${Math.max(pane.left + 8, Math.min(q.left - 20, pane.right - width - 8))}px`;
+  const below = bottom - q.bottom - 16, above = q.top - Math.max(pane.top, 0) - 16, h = box.offsetHeight;
+  if (below >= h || below >= above) { box.style.top = `${q.bottom + 8}px`; box.style.maxHeight = `${Math.max(140, below)}px`; }
+  else { box.style.maxHeight = `${Math.max(140, above)}px`; box.style.top = `${q.top - 8 - Math.min(h, Math.max(140, above))}px`; }
+  refCard = { box, key: refKey2(r) };
+}
+/** Preparing: the verse comes right after the note (or its passage) it is in. Presenting: on the laptop's list, at the end. */
+function addFromNote(it, ed) {
+  if (conn.info) return addItem(it);
+  const list = currentList(), at = list.items.indexOf(ed._note && ed._note.target);
+  list.items.splice(at < 0 ? list.items.length : at + 1, 0, it);
+  saveLists();
+  renderList();
+  if (noteSession && noteSession.all) reopenAllNotes();
+  toast(`Added ${itemLabel(it)}${at < 0 ? "" : ", after this note"}`);
+}
+function initNoteLinks() {
+  const body = $("note-body");
+  let t = null, touched = 0;
+  const tap = (e, x, y) => {  // true: the tap was for the link (no cursor, no keyboard)
+    const r = refAt(e.target, x, y);
+    if (!r) return false;
+    if (refCard && refCard.key === refKey2(r)) { closeRefCard(); return false; }  // once more: the cursor goes there
+    openRefCard(r, e.target.closest(".note-editor"));
+    return true;
+  };
+  body.addEventListener("touchstart", (e) => {
+    const p = e.touches[0];
+    t = e.touches.length === 1 ? { x: p.clientX, y: p.clientY, at: Date.now(), top: body.scrollTop } : null;
+  }, { passive: true });
+  body.addEventListener("touchend", (e) => {
+    const s = t, p = e.changedTouches[0];
+    t = null;
+    if (!s || Date.now() - s.at > 450 || Math.hypot(p.clientX - s.x, p.clientY - s.y) > 10 || body.scrollTop !== s.top) return;
+    touched = Date.now();
+    if (tap(e, p.clientX, p.clientY)) e.preventDefault();
+  });
+  body.addEventListener("click", (e) => {  // a mouse (a finger was handled above)
+    if (Date.now() - touched > 900 && getSelection().isCollapsed) tap(e, e.clientX, e.clientY);
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (!refCard || refCard.box.contains(e.target)) return;
+    const r = $("note-body").contains(e.target) && refAt(e.target, e.clientX, e.clientY);
+    if (!r || refKey2(r) !== refCard.key) closeRefCard();
+  });
+  body.addEventListener("scroll", closeRefCard, { passive: true });
+  body.addEventListener("input", closeRefCard);
+  addEventListener("resize", closeRefCard);
+  addEventListener("keydown", (e) => { if (e.key === "Escape") closeRefCard(); });
+}
+
+/* Find (the magnifying glass above the notes): in all notes of the list when they are shown, else in the open note. */
+let noteFind = null;  // {hits: [{ed, range}], at}
+/** Lower case without accents, and for each character where it was. */
+function foldMap(text) {
+  let folded = "";
+  const at = [];
+  for (let i = 0; i < text.length; i++) {
+    const f = fold(text[i]);
+    for (let k = 0; k < f.length; k++) at.push(i);
+    folded += f;
+  }
+  return { folded, at };
+}
+function toggleNoteFind(on = !noteFind) {
+  $("note-find").classList.toggle("hidden", !on);
+  for (const id of ["note-find-btn", "note-find-btn2"]) $(id).classList.toggle("on", on);
+  if (on) {
+    noteFind = noteFind || { hits: [], at: -1 };
+    findInNotes(true);
+    $("note-find-text").focus();
+    $("note-find-text").select();
+  } else {
+    noteFind = null;
+    if (canHighlight) for (const k of ["note-find", "note-find-on"]) CSS.highlights.delete(k);
+  }
+}
+/** go: to the first one from where you are; otherwise only marked again (the notes changed). */
+function findInNotes(go = false) {
+  if (!noteFind) return;
+  const q = fold($("note-find-text").value.replace(/\s+/g, " ")), hits = [];
+  if (q.trim()) for (const ed of noteEditors()) {
+    const { text, range } = noteChars(ed), { folded, at } = foldMap(text);
+    for (let i = folded.indexOf(q); i >= 0; i = folded.indexOf(q, i + q.length)) hits.push({ ed, range: range(at[i], at[i + q.length - 1] + 1) });
+  }
+  noteFind.hits = hits;
+  if (go) {
+    const top = $("note-body").getBoundingClientRect().top;
+    noteFind.at = Math.max(0, hits.findIndex((h) => h.range.getBoundingClientRect().top >= top - 2));
+  } else noteFind.at = Math.max(0, Math.min(noteFind.at, hits.length - 1));
+  paintNoteFind(go);
+}
+function paintNoteFind(go) {
+  const { hits, at } = noteFind, hit = hits[at], q = $("note-find-text").value.trim();
+  $("note-find-count").textContent = !q ? "" : hits.length ? `${at + 1} of ${hits.length}` : "not found";
+  for (const id of ["note-find-prev", "note-find-next", "note-replace-one", "note-replace-all"]) $(id).disabled = !hits.length;
+  if (canHighlight) {
+    CSS.highlights.set("note-find", new Highlight(...hits.filter((h) => h !== hit).map((h) => h.range)));
+    const on = new Highlight(...(hit ? [hit.range] : []));
+    on.priority = 2;
+    CSS.highlights.set("note-find-on", on);
+  }
+  if (!go || !hit) return;
+  const body = $("note-body"), r = hit.range.getBoundingClientRect(), b = body.getBoundingClientRect();
+  if (r.top < b.top + 10 || r.bottom > b.bottom - 40) {
+    glideTo(body, Math.max(0, Math.min(body.scrollTop + r.top - b.top - body.clientHeight * 0.3, body.scrollHeight - body.clientHeight)));
+  }
+}
+function stepNoteFind(d) {
+  if (!noteFind || !noteFind.hits.length) return;
+  noteFind.at = (noteFind.at + d + noteFind.hits.length) % noteFind.hits.length;
+  paintNoteFind(true);
+}
+function replaceInNotes(all) {
+  if (!noteFind || !noteFind.hits.length || inService()) return;
+  const hits = all ? noteFind.hits : [noteFind.hits[noteFind.at]], value = $("note-replace-text").value;
+  const before = new Map(hits.map((h) => [h.ed, h.ed.innerHTML]));
+  for (const { range } of [...hits].reverse()) {  // from the end: the places before it stay right
+    const n = range.startContainer, s = range.startOffset;
+    if (range.endContainer === n) n.replaceData(s, range.endOffset - s, value);
+    else { range.deleteContents(); n.insertData(s, value); }
+  }
+  for (const ed of before.keys()) { noteChanged(ed); paintRefs(ed); }
+  findInNotes();
+  paintNoteFind(true);
+  toastUndo(hits.length === 1 ? "Replaced once" : `Replaced ${hits.length} times`, () => {
+    for (const [was, html] of before) {
+      const ed = was.isConnected ? was : noteEditors().find((x) => x._note && x._note.target === was._note.target);  // drawn again since
+      if (!ed) { was._note.save(cleanNote(html)); renderList(); continue; }
+      ed.innerHTML = html;
+      noteChanged(ed);
+      paintRefs(ed);
+    }
+    findInNotes();
+  });
+}
+function initNoteFind() {
+  let timer = 0;
+  for (const id of ["note-find-btn", "note-find-btn2"]) $(id).onclick = () => toggleNoteFind();
+  $("note-find-close").onclick = () => toggleNoteFind(false);
+  $("note-find-text").addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(() => findInNotes(true), 150); });
+  $("note-find-text").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); stepNoteFind(e.shiftKey ? -1 : 1); }
+    if (e.key === "Escape") toggleNoteFind(false);
+  });
+  for (const [id, d] of [["note-find-prev", -1], ["note-find-next", 1]]) {
+    $(id).addEventListener("pointerdown", (e) => e.preventDefault());  // the keyboard stays as it is
+    $(id).onclick = () => stepNoteFind(d);
+  }
+  $("note-replace-one").onclick = () => replaceInNotes(false);
+  $("note-replace-all").onclick = () => replaceInNotes(true);
+  $("note-body").addEventListener("input", () => { if (noteFind) { clearTimeout(timer); timer = setTimeout(() => findInNotes(), 300); } });
 }
 
 /* All notes is drawn again when the list changes, when going from the display view to the edit view, in another
@@ -2468,6 +2912,8 @@ function closeNoteEditor(switching) {
   if (document.activeElement) document.activeElement.blur();
   $("note-body").innerHTML = "";
   lastEditor = null;
+  closeRefCard();
+  if (!switching) toggleNoteFind(false);
   if (!switching) { setMode(s.backMode || "browse"); renderList(); }
   paintNotesButtons();
 }
@@ -2488,6 +2934,8 @@ function noteChanged(ed) {
   renumberHeadings();
   clearTimeout(noteRender);
   noteRender = setTimeout(renderList, 400);  // the preview in the list
+  clearTimeout(ed._refsLater);
+  ed._refsLater = setTimeout(() => { if (ed.isConnected) paintRefs(ed); }, 350);
 }
 /** A note on a passage: the passage's text stays visible above the note. */
 function showNotePassage(s) {
@@ -3626,7 +4074,10 @@ const HELP = [
     <ul><li>Choose a book, a chapter and a verse. Tap a second verse to select the verses in between; tap the selected verse again to clear it.</li>
     <li><b>Copy</b> in the bar at the bottom copies the selected verses (or sermon paragraphs) with the reference, to paste in another app.</li>
     <li>Or type in <b>Go to…</b>: <code>joh 3:16-18</code>, <code>ps 23</code>, <code>1 kor 13</code>. Dutch, English and French book names work.</li>
-    <li>The box next to it switches the Bible (SV, KJV, LSG). That is only for reading on the iPad.</li>
+    <li><b>Search the Bible text</b>: type words you remember. Verses with the words together come first, then verses with all the words,
+        then (when there are few) with all but one. <i>hart</i> also finds <i>harten</i>. The box above the results limits it to a Testament or a book.
+        Tap a verse to open its chapter next to the results; × closes the search. It searches the Bible in the box at the top, and works without internet.</li>
+    <li>The box next to <b>Go to…</b> switches the Bible (SV, KJV, LSG). That is only for reading on the iPad.</li>
     <li>Another Bible, such as the HSV, can be added: see <i>Adding a Bible (e.g. the HSV)</i> below.</li></ul>
     <p class="note-box"><b>Two languages on the screen?</b> That happens on the laptop, by itself: Bible Present shows every passage
        in the laptop's two Bibles (for example Dutch on top, English below), whichever Bible you read on the iPad.
@@ -3732,6 +4183,10 @@ const HELP = [
     <li>In the notes, tap a passage's <b>reference</b> (dotted underline): the notes close and that passage opens on the left,
         selected (a sermon at its paragraph). <b>Show notes</b> opens them again at that passage. While the notes are open, tapping an item in the list
         (a passage, a note, or the note under a passage) goes to it there, with a short glow.</li>
+    <li><b>Bible references are links</b>: type <code>Joh 3:16</code>, <code>1 Kor. 13:4-7</code> or <code>Psalm 23</code> in a note and it turns blue. Tap it to read the verse,
+        open it in the Bible, or add it to the list (right after that note); in presenter mode also to put it on the screen. The link itself is only text in your note:
+        nothing goes to the list or the screen until you tap one of those buttons. Tap the reference once more to change it.</li>
+    <li><b>Find</b> (the magnifying glass) finds a word in all your notes of the list and jumps to it with ‹ and ›. <b>Replace</b> changes one, <b>All</b> changes all of them; <b>Undo</b> takes it back.</li>
     <li><b>A− / A+</b> at the top make the text of the notes smaller or larger (this device).</li>
     <li>The toolbar: Title, Heading, Subheading and Body; <b>B</b> <i>I</i> <u>U</u> <s>S</s>; the marker (tap <b>A</b>: the colours stay open, so you can select other words and tap a colour again; ✕ removes it; <b>A</b> closes them);
         <b>Aa</b> for the colour of the text and the font (Serif, Rounded, Typewriter, Handwriting); bullets, numbers and a checklist (tap the circle to tick it off).
@@ -4715,7 +5170,8 @@ function startDrag(e, li, grip, onDrop) {
   schedule();
 }
 function showItem(it) {
-  if (noteSession && noteSession.all && scrollNotesTo(it)) return;  // All notes open: go to this passage there
+  if (inAllNotes(it)) return;  // All notes open: go to this passage there
+  foldOthers(it);
   closeNoteEditor();
   setMode("browse");
   if (it.kind === "sermon") { setTab("sermons"); openSermon(it.code, it.v1, it.lang); }
@@ -5092,14 +5548,19 @@ const wholeChapter = (it) => (it.kind === "sermon" ? { ...it, v1: 0, v2: Infinit
     with their formatting). Folded shut again with another tap. "chapter" / "sermon": the rest of the chapter or the sermon around it,
     in grey, with a button that stays in sight to go back. Presenting (itemId: the laptop's item): a verse or paragraph
     number, tapped, puts that verse on the screen. */
-function passageFold(it, sub, key, itemId = null) {
+function passageFold(it, sub, key, itemId = null, who = itemId) {
   const kept = foldState.get(key) || {};
   const bible = it.kind !== "sermon";
   let chapter = !!kept.chapter;  // the whole chapter, or the whole sermon
+  let auto = !!kept.auto;  // … opened by itself (Next past the end of the item): shut by itself too
+  let shut = !!kept.shut;  // … and the text was shut before that: shut again when another item is chosen
+  let hand = !!kept.hand;  // shut by hand while the screen is outside the item: it stays shut
+  const keep = () => foldState.set(key, { open: d.open, chapter, auto, shut, hand, who });
   const d = el("details", "passage-full");
   d._sermon = !bible;
   const sum = el("summary");
   sum.append(el("span", "snip", sub || ""), el("span", "more"));
+  sum.addEventListener("click", () => { auto = shut = false; hand = d.open; });  // by hand
   const box = el("div", "pf-text");
   d.append(sum, box);
   d.addEventListener("click", (e) => e.stopPropagation());  // not: put the cursor in the note below
@@ -5109,10 +5570,12 @@ function passageFold(it, sub, key, itemId = null) {
   const setChapter = (on) => {
     chapter = on;
     d.classList.toggle("whole", on);
-    foldState.set(key, { open: d.open, chapter });
+    keep();
   };
-  /** The chapter or only the passage; the text you were looking at stays in sight. */
-  const showChapter = (on) => {
+  const byHand = (on) => { auto = shut = false; hand = !on; showChapter(on); };
+  /** The chapter or only the passage; the text you were looking at stays in sight.
+      near: the verse on the screen, just outside the passage: then the verse of the passage next to it stays. */
+  const showChapter = (on, near = null) => {
     if (on && !bible && !passageParas(it)) {  // the sermon's text is not here yet ("Loading…", or why not): then
       d.open = true;
       loadSermonParas(it).then((ok) => { if (ok && passageParas(it) && d.isConnected && d.open) showChapter(true); });
@@ -5120,7 +5583,9 @@ function passageFold(it, sub, key, itemId = null) {
     }
     blog(`notes: ${on ? `whole ${bible ? "chapter" : "sermon"}` : "only the passage"} (${itemLabel(it)})`);
     const body = $("note-body"), top = () => body.getBoundingClientRect().top;
-    const anchor = () => box.querySelector("p.live-verse:not(.rest)") || box.querySelector("p:not(.rest)");
+    const own = () => [...box.querySelectorAll("p:not(.rest)")].filter((p) => p._at);
+    const anchor = () => (near !== null && own().reduce((a, p) => (!a || Math.abs(p._at.v - near) < Math.abs(a._at.v - near) ? p : a), null))
+      || box.querySelector("p.live-verse:not(.rest)") || box.querySelector("p:not(.rest)");
     const before = d.open && anchor() ? anchor().getBoundingClientRect().top - top() : -1;
     setChapter(on);
     if (!d.open) d.open = true;  // "toggle" fills it
@@ -5133,7 +5598,7 @@ function passageFold(it, sub, key, itemId = null) {
     body.scrollTop += p.getBoundingClientRect().top - top() - at;
     freshScroll(body);
   };
-  chBtn.onclick = (e) => { e.preventDefault(); e.stopPropagation(); showChapter(!chapter); };
+  chBtn.onclick = (e) => { e.preventDefault(); e.stopPropagation(); byHand(!chapter); };
   sum.append(chBtn);
   /** One verse / paragraph: is it in the passage, its number to tap, and where it is (for the live mark). */
   const place = (p, own, inside) => {
@@ -5167,7 +5632,7 @@ function passageFold(it, sub, key, itemId = null) {
       const bar = el("div", "pf-back"), back = el("button", "", `▴ Only ${bible ? `${it.c}:` : "¶"}${range(it.v1, it.v2)}`);
       back.type = "button";
       back.title = `Hide the rest of the ${bible ? "chapter" : "sermon"}`;
-      back.onclick = (e) => { e.stopPropagation(); showChapter(false); };
+      back.onclick = (e) => { e.stopPropagation(); byHand(false); };
       bar.append(back);
       box.append(bar);
     }
@@ -5211,7 +5676,7 @@ function passageFold(it, sub, key, itemId = null) {
   d.addEventListener("toggle", () => {
     if (!d.open && chapter) setChapter(false);
     if (!d.open) filled = false;  // opened again: drawn as it is then
-    foldState.set(key, { open: d.open, chapter });
+    keep();
     load();
   });
   d.classList.toggle("whole", chapter);
@@ -5219,8 +5684,74 @@ function passageFold(it, sub, key, itemId = null) {
   if (d.open) queueMicrotask(load);  // not every browser sends "toggle" for a box that starts open
   d._load = load;
   d._fill = fill;  // again when the KJV · Strong's switch changes
-  d._chapter = (on) => { if (chapter !== on) { setChapter(on); if (d.open) fill(); } };
+  d._chapter = (on) => { auto = shut = hand = false; if (chapter !== on) { setChapter(on); if (d.open) fill(); } };
+  d._who = who;
+  /** The screen went outside the passage: the chapter or sermon around it opens. True: it did, now. */
+  d._out = (pos) => {
+    if (chapter || hand) return false;
+    if (bible ? pos.kind !== "bible" || pos.b !== it.b || !pos.verses.some(([c]) => c === it.c) : pos.kind !== "sermon") return false;
+    if (!bible && !passageParas(it)) {  // its text is not here yet: when it is, if the screen is still outside then
+      loadSermonParas(it).then((ok) => {
+        const L = conn.remote && conn.remote.live;
+        if (ok && passageParas(it) && d.isConnected && L && L.pos && L.around === itemId && d._out(L.pos)) followInNotes(null, null, true);
+      });
+      return false;
+    }
+    auto = true;
+    if (!d.open) shut = true;
+    showChapter(true, bible ? pos.verses[0][1] : pos.num);
+    return true;
+  };
+  /** The screen is in the passage (again): what opened by itself goes back to the passage only. */
+  d._in = () => {
+    hand = false;
+    if (!auto) return keep();
+    auto = false;
+    if (chapter) showChapter(false); else keep();
+  };
+  d._isWhole = () => chapter || shut;
+  /** Another item was chosen: only the passage, or shut when it was shut before it opened by itself. */
+  d._back = () => {
+    const close = shut;
+    auto = shut = hand = false;
+    if (chapter) setChapter(false); else keep();
+    if (close) d.open = false; else if (d.open) fill();
+  };
+  keep();
   return d;
+}
+/** Another item is chosen or presented (who: see _key in openNoteEditor): every other whole chapter or sermon goes back
+    to its passage. stay: this verse, tapped, stays where it is on the screen. Also with the notes shut: for the next time. */
+function foldOthers(who, stay = null) {
+  const own = (w) => w === who || !!(w && who && w === who.id);
+  const open = noteSession && noteSession.all ? [...$("note-body").querySelectorAll("details.passage-full")].filter((d) => d._isWhole && d._isWhole() && !own(d._who)) : [];
+  if (open.length) {
+    const change = () => { for (const d of open) d._back(); }, body = $("note-body");
+    if (stay) {
+      const y = stay.getBoundingClientRect().top;
+      change();
+      body.scrollTop += stay.getBoundingClientRect().top - y;
+    } else keepNotesPlace(change);
+    blog(`notes: ${open.length} whole chapter(s) back to the passage (another item)`);
+  }
+  for (const [k, s] of foldState) if ((s.chapter || s.shut) && !own(s.who)) foldState.set(k, { ...s, chapter: false, auto: false, shut: false, hand: false, open: s.shut ? false : s.open });
+}
+/** An item is tapped in the list: its own chapter goes back too, when that had opened by itself. */
+function chooseInNotes(who) {
+  if (conn.info) conn.movedAt = 0;
+  foldOthers(who);
+  for (const d of $("note-body").querySelectorAll("details.passage-full")) if (d._in && d._who && (d._who === who || (who && d._who === who.id))) d._in();
+}
+/** This iPad moved the screen: outside the item it was in, the chapter around it opens; back in it, it shuts again. */
+function foldWithScreen(r) {
+  const L = r.live, who = L.item || L.around || null, body = $("note-body");
+  if (body.contains(document.activeElement)) return false;  // someone is writing there: nothing moves
+  if (conn.foldWho !== who) { conn.foldWho = who; foldOthers(who); }
+  if (!who || !L.pos) return false;
+  const d = noteSession && noteSession.all && [...body.querySelectorAll("details.passage-full")].find((x) => x._who === who);
+  if (d) return L.item ? (d._in(), false) : d._out(L.pos);
+  if (L.item) for (const [k, s] of foldState) if (s.who === who && s.auto) foldState.set(k, { ...s, chapter: false, auto: false });
+  return false;
 }
 /* A long sermon paragraph is on the screen in parts (a, b, c…): in the notes too, each with its letter to tap. */
 const partsOf = (code, num) => {
@@ -5298,6 +5829,7 @@ function presentFromNotes(p, part = 0, btn = null) {
   mark.classList.add("asked");
   setTimeout(() => mark.classList.remove("asked"), 4000);
   conn.noteItem = at.item;
+  foldOthers(at.item, p);
   followNext(at.item);
   cmd("present_in_item", { id: at.item, label: it.label, v: at.v, ...(at.c ? { c: at.c } : {}), ...(part ? { part } : {}) }).then((ok) => {
     followAnswered(ok);
@@ -6254,7 +6786,14 @@ async function onRefInput() {
   const m = text.match(SERMON_RE);
   if (m) { setTab("sermons"); openSermon(m[1], m[2] ? +m[2] : null); return; }
   const r = parsePassage(text);
-  if (!r) return toast(`Could not understand “${text}”`);
+  if (!r) {  // not a reference: these words in the Bible
+    if (bibleWords(text).join("").length < 2) return toast(`Could not understand “${text}”`);
+    setField("ref-input", "");
+    setField("bible-search", text);
+    $("ref-input").blur();
+    setTab("bible");
+    return onBibleSearch();
+  }
   const vc = verseCount(r.b, r.c);
   openChapter(r.b, r.c, { start: Math.min(r.v1, vc || 1), end: Math.min(r.v2 || vc || 1, vc || 1) });
   $("ref-input").blur();
@@ -6916,18 +7455,18 @@ function editConsoleNote(w) {
 }
 /** A note tapped in the console's list: there in All notes; in the display view never opened to edit. */
 function openConsoleNote(w, key) {
-  if (inAllNotes(key)) return;
+  if (inAllNotes(key, true)) return;
   if (!inService()) return editConsoleNote(w);
   notesReturn = key;
-  openAllConsoleNotes();
+  openAllConsoleNotes(true, true);
 }
-function openAllConsoleNotes(go = true) {  // go: false = drawn again, whoever asks keeps the place
+function openAllConsoleNotes(go = true, toNote = false) {  // go: false = drawn again, whoever asks keeps the place
   if (!conn.remote) return;
   // back at the passage whose reference was tapped, otherwise at what is on the screen
   const scrollTo = !go ? null : notesReturn || (conn.remote.live.on_air && conn.remote.live.item) || null;
   notesReturn = null;
   blog("All notes: open");
-  openNoteEditor({ all: true, title: "Notes", scrollTo, sessions: weave(conn.remote.service, consolePlan()).map(consoleNote),
+  openNoteEditor({ all: true, title: "Notes", scrollTo, toNote, sessions: weave(conn.remote.service, consolePlan()).map(consoleNote),
                    exportList: () => ({ name: (conn.retList && conn.retList.name) || "Service list",
                                         items: wovenItems(conn.remote.service, consolePlan()).map(fromPlan) }) });
 }
@@ -6995,12 +7534,14 @@ function renderRemote(fromLaptop = false) {
   watchListTouch();
   paintLive();
   // The iPad asked for this (item, Next, Previous): show it on the left too, once the laptop has moved
-  const f = conn.follow;
-  if (f && r.live.pos && (JSON.stringify(r.live.pos) !== f.before || Date.now() > f.until)) {
+  const f = conn.follow, moved = f && r.live.pos && (JSON.stringify(r.live.pos) !== f.before || Date.now() > f.until);
+  // (and for a moment after it: two quick taps on Next bring the news twice)
+  const opened = (moved || (!f && Date.now() - (conn.movedAt || 0) < 1500)) && foldWithScreen(r);
+  if (moved) {
     conn.follow = null;
     followLive(r.live.pos);
-    followInNotes(r.live.item, f.item || conn.noteItem);
-  }
+    followInNotes(r.live.item, f.item || conn.noteItem, opened);
+  } else if (opened) followInNotes(r.live.item, conn.noteItem, true);
   if (r.live.item) conn.noteItem = r.live.item;  // the item it is about, also while the screen is just outside it
   if (conn.pending && r.live.on_air && r.live.item === conn.pending.id) conn.pending = null;  // it is there
   paintConsoleBar(r);  // the live card and Stop / Present: also during a drag
@@ -7076,7 +7617,8 @@ function renderRemote(fromLaptop = false) {
     const num = i;
     onRowTap(li, (how) => {
       blog(`tap row ${num}: ${it.label}${how === "click" ? " (click)" : ""}`);
-      if (!inControl()) { if (noteSession && noteSession.all) scrollNotesTo(it.id); canControl(); return; }
+      if (!inControl()) { inAllNotes(it.id); canControl(); return; }
+      chooseInNotes(it.id);
       followNext(it.id);
       conn.pending = { id: it.id, at: Date.now() };
       li.classList.add("pending");
@@ -7426,6 +7968,10 @@ function paintConsoleBar(r) {
   for (const [id, to, other, word] of [["next-ref", r.next, r.prev, "end"], ["prev-ref", r.prev, r.next, "start"]]) {
     $(id).textContent = to || (L.ref && other ? `${word} of ${what}` : "");
     $(id).classList.toggle("none", !to);
+    // the step goes outside the item on the list: another colour
+    const out = !!(to && (L.item || L.around) && !(id === "next-ref" ? r.next_in_item : r.prev_in_item)), b = $(id).parentElement;
+    b.classList.toggle("edge", out);
+    b.title = out ? `Goes ${id === "next-ref" ? "past the end" : "before the start"} of your passage` : "";
   }
   blank.classList.toggle("on", !!L.blank);
   const seg = $("ctl-show"), showKey = JSON.stringify([r.show, r.show_labels]);
@@ -7475,7 +8021,7 @@ function followNext(item) {
 /** The laptop got the command (ok) or not: follow within 2 s (also when the screen did not change), or not at all. */
 function followAnswered(ok) {
   if (!conn.follow) return;
-  if (ok) conn.follow.until = Date.now() + 2000; else conn.follow = null;
+  if (ok) { conn.movedAt = Date.now(); conn.follow.until = conn.movedAt + 2000; } else conn.follow = null;
 }
 /** The list item tapped last, while the laptop has not shown it yet (for a few seconds at most). */
 const PENDING_MS = 8000;
@@ -7593,14 +8139,14 @@ function liveInNotes() {
 }
 /** This iPad moved the screen: All notes goes along, and only as far as needed. The verse that is live, if its text is
     open and it isn't in sight yet (in the edit view only when it is another item); otherwise the item's heading. */
-function followInNotes(item, was) {
+function followInNotes(item, was, opened = false) {
   const body = $("note-body"), other = !!item && item !== was;
   if (!noteSession || !noteSession.all || body.contains(document.activeElement) || Date.now() - notesTouched < 600) return;
   const whole = liveInNotes(), part = whole && whole.querySelector(".pt.on"), p = part || whole;
   const end = part ? [...whole.querySelectorAll(".pt-text.on")].pop() : whole;
   // a long paragraph (or part) that only just starts at the bottom isn't in sight yet
   const long = p ? Math.max(0, Math.min(end.getBoundingClientRect().bottom - p.getBoundingClientRect().top - 60, body.clientHeight * 0.3)) : 0;
-  if (p) { if ((other || inService()) && !inSight(body, p, 44, 20 + long)) glideTo(body, spotIn(body, p, long ? 0.15 : 0.3)); }
+  if (p) { if ((other || opened || inService()) && !inSight(body, p, 44, 20 + long)) glideTo(body, spotIn(body, p, long ? 0.15 : 0.3)); }
   else if (other) scrollNotesTo(item);
 }
 let notesTouched = 0;
@@ -7913,11 +8459,11 @@ async function init() {
   const bs = $("bible-select");
   for (const b of BIBLES) { const o = el("option", "", b.id); o.value = b.id; o.title = b.name; bs.appendChild(o); }
   bs.value = state.bibleId;
-  bs.onchange = async () => { await loadBible(bs.value); openChapter(state.book, state.chapter); renderList(); };
+  bs.onchange = async () => { await loadBible(bs.value); openChapter(state.book, state.chapter); renderList(); if (bibleHits) onBibleSearch(); };
   $("book-select").onchange = (e) => openChapter(+e.target.value, 1);
   $("chapter-select").onchange = (e) => openChapter(state.book, +e.target.value);
   $("ref-input").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); onRefInput(); } });
-  for (const id of ["ref-input", "sermon-find", "sermon-search", "para-find"]) addClearButton($(id));
+  for (const id of ["ref-input", "bible-search", "sermon-find", "sermon-search", "para-find", "note-find-text"]) addClearButton($(id));
   for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => setTab(b.dataset.tab);
   for (const b of document.querySelectorAll(".mode-switch button")) b.onclick = () => setMode(b.dataset.mode);
   $("addbar-add").onclick = addSelection;
@@ -7951,7 +8497,10 @@ async function init() {
   $("para-find").addEventListener("keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); $("para-find").blur(); firstParaMatch(); }
   });
+  initBibleSearch();
   initNoteEditor();
+  initNoteLinks();
+  initNoteFind();
   initFormatPane();
   initSplitters();
   $("list-select").onchange = (e) => { closeNoteEditor(); closeFormat(); state.current = e.target.value; saveLists(); renderList(); };
@@ -8010,7 +8559,7 @@ async function init() {
   $("ctl-blank").onclick = () => cmd("blank");
   initService();
   watchMark();
-  for (const id of ["note-body", "list-items", "verse-list", "para-list"]) watchStuckScroll($(id));
+  for (const id of ["note-body", "list-items", "verse-list", "para-list", "bible-hits"]) watchStuckScroll($(id));
   paintConn();
 
   await loadBible(state.bibleId);

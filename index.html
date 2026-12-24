@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=1.83">
+<link rel="stylesheet" href="style.css?v=1.87">
 <title>Bible Present Notetaker</title>
 <script>
 /* Opened to present, or back from presenting: covered until the page is complete (see cover() in app.js) */
@@ -59,6 +59,10 @@
                enterkeyhint="go" placeholder="Go to…  joh 3:16-18 · ps 23 · 56-0401M 12">
         <select id="bible-select" aria-label="Bible"></select>
       </div>
+      <form id="bible-search-form" class="row">
+        <input id="bible-search" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"
+               placeholder="Search the Bible text…  e.g. the Lord is my shepherd">
+      </form>
       <div class="narrow-pickers">
         <select id="book-select" aria-label="Book"></select>
         <select id="chapter-select" aria-label="Chapter"></select>
@@ -71,6 +75,11 @@
         <div class="col chapters">
           <div class="col-title">CHAPTER</div>
           <div id="chapter-grid" class="scroll grid"></div>
+        </div>
+        <div class="col bible-hits-col">
+          <div class="col-title"><span id="bible-hits-title">VERSES</span>
+            <select id="bible-hits-in" class="small" aria-label="Where to search"></select></div>
+          <ol id="bible-hits" class="scroll"></ol>
         </div>
         <div class="col verses">
           <div class="col-title" id="verse-title">VERSE</div>
@@ -158,9 +167,18 @@
           <option value="">As added</option><option value="nl">NL</option><option value="en">EN</option><option value="fr">FR</option>
         </select>
         <button id="note-fold" class="ghost small hidden" title="Show or hide the whole text of every passage">▾ Show texts</button>
+        <button id="note-find-btn" class="ghost small find-btn" title="Find in the notes" aria-label="Find in the notes"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6"/><path d="M13 13l5 5"/></svg></button>
         <button id="note-word" class="ghost small hidden">Word</button>
         <button id="note-pdf" class="ghost small hidden">PDF</button>
         <button id="note-done" class="primary small">Done</button>
+      </div>
+      <div class="note-find hidden" id="note-find">
+        <div class="row"><input id="note-find-text" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" placeholder="Find in your notes">
+          <span id="note-find-count" class="count-hint"></span>
+          <button id="note-find-prev" class="ghost small" aria-label="Previous one">‹</button><button id="note-find-next" class="ghost small" aria-label="Next one">›</button>
+          <button id="note-find-close" class="ghost small" aria-label="Close Find">✕</button></div>
+        <div class="row note-replace"><input id="note-replace-text" type="text" autocomplete="off" autocapitalize="off" placeholder="Replace with">
+          <button id="note-replace-one" class="ghost small">Replace</button><button id="note-replace-all" class="ghost small">All</button></div>
       </div>
       <details class="note-passage hidden" id="note-passage" open>
         <summary id="note-passage-ref"></summary>
@@ -186,6 +204,7 @@
         <button data-list="ul" aria-label="Bulleted list">• ≡</button>
         <button data-list="ol" aria-label="Numbered list">1. ≡</button>
         <button data-list="check" aria-label="Checklist">◯ ≡</button>
+        <button id="note-find-btn2" class="find-btn" title="Find in the notes" aria-label="Find in the notes"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6"/><path d="M13 13l5 5"/></svg></button>
         <span class="marker-colors hidden" id="marker-colors">
           <button data-marker="yellow" class="swatch m-yellow" aria-label="Yellow marker"></button>
           <button data-marker="green" class="swatch m-green" aria-label="Green marker"></button>
@@ -328,6 +347,6 @@
 <div id="overlay" class="overlay hidden"><div class="dialog" id="dialog"></div></div>
 <div id="toast" role="status"></div>
 <div id="lost-bar" class="lost-bar hidden" role="alert"></div>
-<script src="app.js?v=1.83"></script>
+<script src="app.js?v=1.87"></script>
 </body>
 </html>
