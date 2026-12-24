@@ -1100,3 +1100,11 @@ body.service .note-replace { display: none; }
 .tool-menu .active kbd { color: inherit; }
 @media (hover: none), (pointer: coarse) { .tool-menu kbd { display: none; } }
 @media (hover: hover) { #note-tools .tool-menu button:not(.active):hover { background: var(--hover); } }
+
+/* Ask: Sermons, Bible or Both, and verses in an answer */
+.ask-scope { flex: none; align-self: flex-start; margin-top: 8px; }
+.ask-scope button { flex: none; min-height: 32px; padding: 4px 16px; font-size: 14px; }
+.ask-a h4 { margin: 14px 0 4px; color: var(--title); font-size: 15px; }
+.ask-a h4:first-child { margin-top: 8px; }
+.ask-verse { display: block; margin: 6px 0 8px; padding: 2px 0 2px 12px; border-left: 3px solid var(--blue); }
+.ask-verse sup, .ask-pop-text sup { color: var(--muted); font-size: 11px; }

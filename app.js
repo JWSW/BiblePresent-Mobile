@@ -642,11 +642,10 @@ function findRefs(text) {
 const bibleFold = (t) => fold(t).replace(/œ/g, "oe").replace(/æ/g, "ae");
 const bibleWords = (t) => bibleFold(t).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 const bibleIndex = {};  // id → {at: [[b, c, v], …], text: [" in the beginning …", …]}
-function indexBible() {
-  const id = state.bibleId;
+function indexBible(id = state.bibleId) {
   if (bibleIndex[id]) return bibleIndex[id];
   const at = [], raw = [];
-  state.bible.books.forEach((chapters, b) => chapters.forEach((verses, c) => verses.forEach((t, v) => {
+  bibleCache[id].books.forEach((chapters, b) => chapters.forEach((verses, c) => verses.forEach((t, v) => {
     if (t) { at.push([b, c + 1, v + 1]); raw.push(t.replace(/\n/g, " ")); }
   })));
   const text = bibleFold(raw.join("\n")).replace(/[^\p{L}\p{N}\n]+/gu, " ").split("\n").map((t) => ` ${t}`);
@@ -4452,22 +4451,29 @@ const HELP = [
        (Open Scriptures), the lexicons from Tyndale House / STEPBible.org.</p>
     <img class="help-anim" data-src="help/strongs.webp" alt="The Greek word behind “loved” in John 3:16, with a meaning added to the note">`],
   ["Ask (AI, beta)", `
-    <p>The <b>Ask</b> tab (next to Bible and Sermons) is a chat about the sermons.</p>
-    <ol><li>Type a question (Dutch, English or French) and tap <b>↑</b>, or tap one of the example questions. The first time: the access
+    <p>The <b>Ask</b> tab (next to Bible and Sermons) is a chat about the sermons and the Bible.</p>
+    <ol><li>Choose above the question where to look: <b>Sermons</b>, <b>Bible</b> or <b>Both</b> (the answer then has two parts, so what
+        the Bible says and what was preached stay apart).</li>
+    <li>Type a question (Dutch, English or French) and tap <b>↑</b>, or tap one of the example questions. The first time: the access
         code of the Ask server, once on this device.</li>
     <li>The AI picks search words, the app searches the sermons at Message Hub (in this device's sermon languages), and the AI
         answers only from the best 12 paragraphs found. With a language's sermons on this device (Download all), every paragraph
         of them is searched and ranked here, which finds better paragraphs than the search at Message Hub.
         The sermon titles in the answer (like <i>The Seventh Seal ¶20</i>) are its sources: tap one to read that paragraph,
         then <b>Open paragraph</b> (it opens in the Sermons tab; tap <b>Ask</b> to go back) or <b>＋ Add to list</b>.
-        A reference crossed out was not among the paragraphs found: do not trust it.</li>
+        A reference crossed out was not among the paragraphs or verses found: do not trust it.</li>
+    <li><b>Bible:</b> the AI names passages and words, the app looks them up in the Bible on this device, and the AI answers only from
+        those verses. Tap a reference to read it, open it in its chapter or add it to the list. The verses are shown in the
+        Bible you have open, when it is in the language of the question: with the HSV open you read the HSV.</li>
     <li><b>Sources</b> under an answer lists all the paragraphs it was made from.</li>
     <li>Ask on in the same chat (“what does he mean by that?”), or tap a suggested follow-up question. <b>＋ New chat</b> starts over.</li>
     <li><b>＋ Add as note</b> puts the question and the answer in the list as a note; <b>Copy</b> copies them.</li>
     <li>The earlier chats on this device (the last 15): on the left when there is room, else under <b>Chats</b>. A tap opens one
         again, without asking again; ✕ forgets one.</li></ol>
     <ul><li>Check what it says: an AI can be wrong. Read the paragraphs themselves before you use a quote.</li>
-    <li>Sent to the AI: your question, the earlier questions and answers of the same chat, and the paragraphs found; nothing of your notes or lists.</li>
+    <li>Sent to the AI: your question, the earlier questions and answers of the same chat, and the paragraphs and verses found; nothing of your notes or lists.
+        Verses are always sent from the SV, KJV or LSG. The text of a Bible you added yourself, like the HSV, never leaves this device.</li>
+    <li>“All verses about …” gives the most important ones found, not surely every one. For every verse with a word: the search box in the Bible tab.</li>
     <li><b>NotebookLM ↗</b> at the bottom opens the shared NotebookLM notebook (Google account) in a new tab.</li></ul>`],
   ["Outline, Word and PDF", `
     <p><b>Outline</b> (under the list) shows the whole list as you will go through it: your notes, the references and the full texts.
@@ -4545,7 +4551,7 @@ const HELP = [
     <li>It also works as a backup: a new or reset iPad gets everything back by joining with the code (write it down somewhere safe).</li>
     <li>On a laptop, Chrome and Edge can install it as an app (the install icon in the address bar): its own window, and it works offline.</li></ul>`, "sync"],
 ];
-/* Ask (beta): a chat about the sermons, in the Ask tab. The AI (through the Ask server, ask-server/worker.js, which
+/* Ask (beta): a chat about the sermons and the Bible (see ASK_SCOPES), in the Ask tab. The AI (through the Ask server, ask-server/worker.js, which
    holds its key) suggests search words, the app finds paragraphs at Message Hub, and the AI answers only from those
    paragraphs, naming them; the names become numbered citations (tap: the paragraph). Sent: the question, the
    earlier questions and answers of the same chat (for follow-up questions) and the paragraphs; nothing of the notes.
@@ -4958,12 +4964,178 @@ function askPreciseShow() {
     : L.error ? "last question: it did not work, the device's own order was used" : "";
   $("ask-precise-info").title = L && L.error ? L.error : "";
 }
+/* Questions about the Bible (the choice above the question: Sermons, Bible or Both). The AI names places and words, the app
+   looks them up here (a place that does not exist drops out), and the AI answers from those verses only.
+   What is SHOWN is this device's own Bible for the question's language, also one added from a file (the HSV). What is SENT is
+   always the SV, KJV or LSG: the text of an added Bible never leaves the device, but it is searched here for the words.
+   Where an answer has a verse's words, the AI writes [TEXT Johannes 3:16] and the app fills in the shown Bible's text. */
+const ASK_SCOPES = {
+  sermons: { hint: "Ask about the sermons…", title: "Ask about the sermons",
+    text: "The answer comes only from paragraphs found in the sermons, with their sources: tap one to read the paragraph.",
+    starters: ["What is the seventh seal?", "What does it mean to be born again?", "Wat wordt er gezegd over het teken?", "Qu'est-ce que le baptême du Saint-Esprit ?"] },
+  bible: { hint: "Ask about the Bible…", title: "Ask about the Bible",
+    text: "The answer comes only from Bible verses found on this device, with their references: tap one to read the verse.",
+    starters: ["Welke teksten gaan over vergeving?", "Wat zegt de Bijbel over de Heilige Geest?", "What does Paul say about grace?", "Que dit la Bible sur la prière ?"] },
+  both: { hint: "Ask about the Bible and the sermons…", title: "Ask about the Bible and the sermons",
+    text: "The answer has two parts: what the Bible says, and what is preached about it. Tap a reference to read the verse or the paragraph.",
+    starters: ["What is the seventh seal?", "Wat is het teken van de profeet Jona?", "What is said about divine healing?", "Que signifie naître de nouveau ?"] },
+};
+const askScope = () => { const s = store.get("askScope", "sermons"); return ASK_SCOPES[s] ? s : "sermons"; };
+/** The verses [[c, v], …] in Bible `to` of verses in Bible `from`, in one chapter. */
+function askVersesIn(from, to, b, c, v1, v2) {
+  let out = [];
+  if (from === to) { for (let v = v1; v <= v2; v++) if ((to.books[b][c - 1] || [])[v - 1]) out.push([c, v]); }
+  else out = convertVerses(from, to, b, c, v1, v2);
+  return out.filter(([x]) => x === out[0][0]);
+}
+/** A place as the AI gives it: "John 3:16-18" (the English numbering) → {b, c, v1, v2}, at most 15 verses. */
+function askPlaceOf(ref) {
+  const r = parsePassage(String(ref).replace(/[-–]\s*\d+\s*:\s*\d+.*$/, "").replace(/:(\d+)\s*,\s*(\d+)$/, (all, a, z) => (+z === +a + 1 ? `:${a}-${z}` : `:${a}`)).replace(/[;,].*$/, ""));
+  if (!r) return null;
+  if (r.v2 === null && (verseTables.eng[r.b] || []).length === 1 && r.c > 1) return { b: r.b, c: 1, v1: r.c, v2: r.c };  // "Jude 5"
+  return { b: r.b, c: r.c, v1: r.v1, v2: Math.min(r.v2 === null ? 999 : r.v2, r.v1 + 14) };
+}
+/** The verses with these words in a Bible, the best first: rare words count more; a phrase counts as its words together;
+    a short verse, and one in a book the AI named (books), a little more. */
+function askBibleWords(id, words, books) {
+  const ix = indexBible(id), N = ix.text.length, score = new Map();
+  for (const t of words) {
+    const ws = bibleWords(t);
+    if (!ws.length) continue;
+    const short = ws.length === 1 && ws[0].length < 4, find = ` ${ws.join(" ")}`, near = [], apart = [];
+    ix.text.forEach((x, i) => {
+      if (short ? `${x} `.includes(`${find} `) : x.includes(find)) near.push(i);
+      else if (ws.length > 1 && ws.every((w) => x.includes(` ${w}`))) apart.push(i);
+    });
+    for (const [list, part] of [[near, 1], [apart, 0.5]]) {
+      if (!list.length || list.length > N * 0.03) continue;  // in very many verses: it says little
+      const w = Math.log(N / list.length) * part;
+      for (const i of list) score.set(i, (score.get(i) || 0) + w);
+    }
+  }
+  for (const [i, sc] of score) score.set(i, sc * (books.has(ix.at[i][0]) ? 1.2 : 1) / (0.8 + 0.2 * ix.text[i].length / 130));
+  return [...score].sort((x, y) => y[1] - x[1] || x[0] - y[0]).slice(0, 80).map(([i, sc]) => ({ at: ix.at[i], score: sc }));
+}
+/** The Bible passages for a question: [{source (shown), text (sent)}], the AI's places first, then verses found by the words. */
+async function askBible(refs, words, lang, max, wide) {
+  const read = BIBLES.find((x) => x.lang === lang && BUILT_IN.has(x.id)) || BIBLES.find((x) => BUILT_IN.has(x.id));
+  if (!read) throw new Error("Questions about the Bible need the SV, KJV or LSG (on the laptop: Bibles → Download).");
+  let own = bibleFor(read.lang) || read;
+  const [sent, mine] = await Promise.all([loadBibleData(read.id), loadBibleData(own.id).catch(() => null), loadVerseTables()]);
+  if (!mine) own = read;
+  const shown = mine || sent;
+  const english = { books: Array.from({ length: 66 }, (_, b) => (verseTables.eng[b] || []).map((n) => ({ length: n }))) };  // only its numbering
+  const out = [], had = new Set();
+  const add = (from, b, c, v1, v2) => {
+    const s = askVersesIn(from, sent, b, c, v1, v2), key = ([x, v]) => `${b}.${x}.${v}`;
+    if (!s.length || s.every((x) => had.has(key(x)))) return;
+    let m = askVersesIn(from, shown, b, c, v1, v2), of = own, books = shown;
+    if (!m.length) { m = s; of = read; books = sent; }  // not in the added Bible: as in the SV
+    s.forEach((x) => had.add(key(x)));
+    const ch = m[0][0], a = m[0][1], z = m[m.length - 1][1];
+    const text = s.map(([x, v], i) => `${s.length > 1 ? `${s.length === m.length ? m[i][1] : v} ` : ""}${sent.books[b][x - 1][v - 1]}`).join(" ");
+    out.push({ text, source: { kind: "bible", ref: `${bookName(b, of.lang)} ${ch}:${range(a, z)}`, src: of.id, read: read.id, lang: of.lang,
+                               b, c: ch, v1: a, v2: z, verses: m.map(([x, v]) => [v, books.books[b][x - 1][v - 1].replace(/\s+/g, " ").trim()]) } });
+  };
+  const places = refs.flatMap((r) => {  // "Colossians 1:14; 3:13": two places
+    const [first, ...more] = String(r).split(";").map((x) => x.trim()), book = (first.match(/^[1-3]?\s*[^\d]+/) || [""])[0];
+    return [first, ...more.filter(Boolean).map((x) => (/\p{L}/u.test(x) ? x : book + x))];
+  }).map(askPlaceOf).filter(Boolean);
+  const books = new Set(places.map((p) => p.b));
+  // the words, in the Bible that is sent and in the one that is shown (another translation: other words)
+  const found = new Map();
+  for (const id of new Set([read.id, own.id])) {
+    const list = askBibleWords(id, words, books), best = list.length ? list[0].score : 1;
+    for (const x of list) {
+      const [b, c, v] = x.at, k = askVersesIn(bibleCache[id], sent, b, c, v, v)[0];
+      if (k && x.score > best * 0.3) found.set(`${b}.${k[0]}.${k[1]}`, Math.max(found.get(`${b}.${k[0]}.${k[1]}`) || 0, x.score / best));
+    }
+  }
+  // each next verse of the same book counts a little less: not ten times Leviticus because it comes first
+  const inBook = new Map();
+  const byWord = [...found].sort((x, y) => y[1] - x[1]).map(([k, sc]) => {
+    const at = k.split(".").map(Number), n = inBook.get(at[0]) || 0;
+    inBook.set(at[0], n + 1);
+    return [at, sc * 0.8 ** n];
+  }).sort((x, y) => y[1] - x[1]).map(([at]) => at);
+  const room = Math.min(byWord.length, Math.ceil(max / (wide ? 3 : 4)));  // kept free for them
+  for (const p of places) {
+    if (out.length >= max - room) break;
+    add(english, p.b, p.c, p.v1, p.v2);
+  }
+  const most = wide ? max : Math.min(max, out.length ? out.length + room : max);
+  for (const [b, c, v] of byWord) { if (out.length >= most) break; add(sent, b, c, v, v); }
+  return out;
+}
+/** A place in an answer ("Johannes 3:16-18", "Joh 3:16, 18; 4:2") → [{i: which source, v1, v2, text}]; null: not a place. */
+function askPlaces(text, sources) {
+  const out = [];
+  let b = null, c = 0;
+  for (const piece of text.split(/[;,]/).map((x) => x.trim()).filter(Boolean)) {
+    let m, v1 = 0, v2 = 0;
+    if ((m = piece.match(/^([1-3]?\s*[^\d:]+?)\s*(\d+)\s*[:.]\s*(\d+)(?:\s*[-–]\s*(\d+))?$/))) { b = findBook(m[1]); c = +m[2]; v1 = +m[3]; v2 = +m[4] || v1; }
+    else if ((m = piece.match(/^(\d+)\s*[:.]\s*(\d+)(?:\s*[-–]\s*(\d+))?$/))) { c = +m[1]; v1 = +m[2]; v2 = +m[3] || v1; }
+    else if (c && (m = piece.match(/^(\d+)(?:\s*[-–]\s*(\d+))?$/))) { v1 = +m[1]; v2 = +m[2] || v1; }
+    else if ((m = piece.match(/^([1-3]?\s*[^\d:]+?)\s*(\d+)$/))) { b = findBook(m[1]); c = +m[2]; v1 = 1; v2 = 999; }  // a whole chapter
+    else return null;
+    if (b === null) return null;
+    const fits = (s) => s.kind === "bible" && s.b === b && s.c === c;
+    let i = sources.findIndex((s) => fits(s) && v1 >= s.v1 && v2 <= s.v2);
+    if (i < 0) i = sources.findIndex((s) => fits(s) && v1 <= s.v2 && v2 >= s.v1);
+    if (i < 0 && v2 === 999) return null;
+    out.push(i < 0 ? { i, text: piece } : { i, v1: Math.max(v1, sources[i].v1), v2: Math.min(v2, sources[i].v2) });
+  }
+  return out.length ? out : null;
+}
+const askPlaceLabel = (s, p) => `${bookName(s.b, s.lang)} ${s.c}:${range(p.v1, p.v2)}`;
+const askPlaceVerses = (s, p) => s.verses.filter(([v]) => v >= p.v1 && v <= p.v2);
+/** [TEXT Johannes 3:16], without quotation marks around it or the same reference once more after it. */
+const ASK_TEXT = /["“”„«]?\[TEXT:?\s+([^\]\n]+)\]["“”»]?(?:[ \t]*\[\1\])?/gi;
+/** An answer as plain text, with the verses filled in (Copy, ＋ Add as note). */
+const askFilled = (x) => x.text.replace(ASK_TEXT, (all, ref) => {
+  const ps = askPlaces(ref, x.sources);
+  if (!ps || ps.some((p) => p.i < 0)) return ref;
+  return ps.map((p) => { const s = x.sources[p.i]; return `“${askPlaceVerses(s, p).map((v) => v[1]).join(" ")}” (${askPlaceLabel(s, p)}, ${s.src})`; }).join(" ");
+});
+/** What goes along of an earlier answer with a follow-up question: only what the AI wrote itself (no verse of the shown Bible). */
+const askSaid = (t) => t.text.replace(/\s*\[[^\]]*¶[^\]]*\]/g, "").replace(/\[(?:TEXT:?\s+)?([^\]\n]*\d)\]/gi, "($1)");
+/** The place of a source in the Bible that is open (which may count its verses differently). */
+async function askOpenPlace(s) {
+  if (s.src !== state.bibleId) {
+    try {
+      const [from] = await Promise.all([loadBibleData(s.src), loadVerseTables()]);
+      const at = askVersesIn(from, state.bible, s.b, s.c, s.v1, s.v2);
+      if (at.length) return { b: s.b, c: at[0][0], v1: at[0][1], v2: at[at.length - 1][1] };
+    } catch { /* that Bible is gone: the same numbers */ }
+  }
+  return { b: s.b, c: s.c, v1: s.v1, v2: s.v2 };
+}
+const askAdd = async (s) => addItem(s.kind === "bible" ? { kind: "bible", ...await askOpenPlace(s) }
+  : { kind: "sermon", code: s.code, v1: s.n, v2: s.n, lang: s.lang });
+const askKey = (s) => (s.kind === "bible" ? `${s.src}/${s.b}.${s.c}.${s.v1}-${s.v2}` : `${s.code}/${s.n}`);
+const askVerseHtml = (verses) => (verses.length > 1 ? verses.map(([v, t]) => `<sup>${v}</sup> ${esc(t)}`).join(" ") : esc((verses[0] || [0, ""])[1]));
+
 /** The answer as html: paragraphs, **bold**, and [47-0412 ¶14] as numbered citations (the number of the source). */
 /** References as [47-0412 ¶14]: some models write them as 【47-0412 ¶14】 (and other brackets). */
 const askBrackets = (text) => String(text || "").replace(/[【〔［]([^】〕］\n]*¶[^】〕］\n]*)[】〕］]/g, "[$1]");
-function askHtml(answer, sources) {
+function askHtml(answer, sources, scope = "sermons") {
   const idx = new Map(sources.map((s, i) => [`${String(s.code).toUpperCase()}/${s.n}`, i]));
-  return esc(askBrackets(answer)).split(/\n{2,}/).map((p) => `<p>${p.replace(/\n/g, "<br>")
+  if (scope !== "sermons") {  // the verses' own words, and headings on a line of their own
+    answer = answer.replace(ASK_TEXT, "[TEXT $1]").replace(/^#{1,4}\s*(?:\*\*)?(.+?)(?:\*\*)?\s*$/gm, "**$1**")
+      .replace(/^(\*\*[^*\n]+\*\*:?)[ \t]*$/gm, "\n\n$1\n\n").trim();
+  }
+  const places = (all, inner) => {
+    const words = inner.match(/^TEXT:?\s+(.*)$/i), ps = askPlaces(words ? words[1] : inner, sources);
+    if (!ps) return words ? words[1] : all;
+    return ps.map((p) => {
+      if (p.i < 0) return `<span class="ask-bad" title="Not one of the verses found: check it">${p.text}</span>`;
+      const s = sources[p.i], cite = `<button class="cite" data-i="${p.i}" title="${esc(s.ref)}">${esc(askPlaceLabel(s, p))}</button>`;
+      return words ? `<span class="ask-verse">${askVerseHtml(askPlaceVerses(s, p))} ${cite}</span>` : cite;
+    }).join("");
+  };
+  return esc(askBrackets(answer)).split(/\n{2,}/).map((p) => (scope !== "sermons" && /^\*\*[^*]+\*\*:?$/.test(p)
+    ? `<h4>${p.replace(/\*\*/g, "")}</h4>` : `<p>${(scope === "sermons" ? p : p.replace(/\[([^\][]*\d)\]/g, (all, inner) => (/\d{2}-\d{4}|CAB-\d/i.test(inner) ? all : places(all, inner))))
+    .replace(/\n/g, "<br>").replace(/(?:<br>)?\s*(<span class="ask-verse">.*?<\/span>)\s*(?:<br>)?/g, "$1")
     .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
     .replace(/\[([^\]]*(?:\d{2}-\d{4}|CAB-\d+)[^\]]*)\]/gi, (all, inner) => {
       const refs = [...inner.matchAll(/(\d{2}-\d{4}[A-Za-z]?|CAB-\d+)\s*¶\s*(\d+)/gi)];
@@ -4973,12 +5145,18 @@ function askHtml(answer, sources) {
         return i == null ? `<span class="ask-bad" title="Not one of the paragraphs found: check it">${m}</span>`
                          : `<button class="cite" data-i="${i}" title="${sources[i].ref}">${esc(sources[i].title || sources[i].code)} ¶${sources[i].n}</button>`;
       }).join("");
-    })}</p>`).join("");
+    })}</p>`)).join("");
 }
-/** A paragraph from an answer: it opens in the Sermons tab (the Ask tab keeps the chat: tap Ask to go back). */
+/** A paragraph or verse from an answer: it opens in the Sermons or Bible tab (the Ask tab keeps the chat: tap Ask to go back). */
 async function askOpen(s) {
   askPopClose();
   setMode("browse");
+  if (s.kind === "bible") {
+    const p = await askOpenPlace(s);
+    if ($("bible-search").value) { setField("bible-search", ""); onBibleSearch(); }
+    setTab("bible");
+    return openChapter(p.b, p.c, { start: p.v1, end: p.v2 });
+  }
   setTab("sermons");
   await openSermon(s.code, s.n, s.lang);
 }
@@ -4988,8 +5166,9 @@ let askPending = null;   // {question, status, error}: the question being answer
 const askChats = () => store.get("askChats", []);
 function askSaveChat() {
   if (!askChat || !askChat.turns.length) return;
-  const slim = { id: askChat.id, t: Date.now(), turns: askChat.turns.map((x) => ({ question: x.question, text: x.text, followups: x.followups || [], model: x.model || "", took: x.took,
-    sources: x.sources.map(({ ref, code, n, lang, title, text }) => ({ ref, code, n, lang, title, text: String(text || "").slice(0, 500) })) })) };
+  const slim = { id: askChat.id, t: Date.now(), turns: askChat.turns.map((x) => ({ question: x.question, text: x.text, followups: x.followups || [], model: x.model || "", took: x.took, ...(x.scope && x.scope !== "sermons" ? { scope: x.scope } : {}),
+    sources: x.sources.map((s) => (s.kind === "bible" ? s : slimSource(s))) })) };
+  function slimSource({ ref, code, n, lang, title, text }) { return { ref, code, n, lang, title, text: String(text || "").slice(0, 500) }; }
   // the last 30 chats; fewer when the device's storage for the app is full (the oldest go first)
   const all = [slim, ...askChats().filter((c) => c.id !== slim.id)].slice(0, 30);
   for (let n = all.length; n >= 1; n = n > 5 ? n - 5 : n - 1) {
@@ -4997,9 +5176,7 @@ function askSaveChat() {
   }
 }
 const askNoteHtml = (x) => [`<div><b>${esc(x.question)}</b></div>`,
-  ...x.text.split(/\n{2,}/).map((p) => `<div>${esc(p).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>")}</div>`)].join("");
-const ASK_STARTERS = ["What is the seventh seal?", "What does it mean to be born again?",
-                      "Wat wordt er gezegd over het teken?", "Qu'est-ce que le baptême du Saint-Esprit ?"];
+  ...askFilled(x).split(/\n{2,}/).map((p) => `<div>${esc(p).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>")}</div>`)].join("");
 
 /* The popup of a citation: the paragraph (as found), Open and ＋ list. A tap (or click) shows it, a second one closes it;
    with a mouse it also shows while the pointer rests on the reference (a click then keeps it open). */
@@ -5019,7 +5196,7 @@ function askHover(btn, s, i) {
   btn.addEventListener("mouseleave", () => { if (askMouse.matches) askHoverEnd(); });
 }
 function askCite(btn, s, i, hover = false) {
-  const had = document.querySelector(`.ask-pop[data-for="${s.code}/${s.n}"]`);
+  const had = document.querySelector(`.ask-pop[data-for="${askKey(s)}"]`);
   if (had) {
     if (hover) return;
     if (!had.dataset.pinned && askMouse.matches) { had.dataset.pinned = "1"; return; }  // shown by the mouse: a click keeps it
@@ -5028,16 +5205,17 @@ function askCite(btn, s, i, hover = false) {
   }
   askPopClose();
   const pop = el("div", "ask-pop");
-  pop.dataset.for = `${s.code}/${s.n}`;
+  pop.dataset.for = askKey(s);
   if (!hover) pop.dataset.pinned = "1";
   pop.addEventListener("mouseenter", () => clearTimeout(askHoverTimer));
   pop.addEventListener("mouseleave", askHoverEnd);
-  pop.innerHTML = `<div class="ask-pop-head"><b>${esc(s.title || s.code)} ¶${s.n}</b>
+  pop.innerHTML = s.kind === "bible" ? `<div class="ask-pop-head"><b>${esc(s.ref)}</b><span class="name"></span><span class="tag">${esc(s.src)}</span></div>
+    <div class="ask-pop-text">${askVerseHtml(s.verses)}</div>` : `<div class="ask-pop-head"><b>${esc(s.title || s.code)} ¶${s.n}</b>
     <span class="name">${s.code}</span><span class="tag">${langTag(s.lang)}</span></div>
     <div class="ask-pop-text">${esc(s.text || "")}${(s.text || "").length >= 500 ? "…" : ""}</div>`;
-  const bar = el("div", "ask-bar"), open = el("button", "primary small", "Open paragraph"), add = el("button", "ghost small", "＋ Add to list");
+  const bar = el("div", "ask-bar"), open = el("button", "primary small", s.kind === "bible" ? "Open in the Bible" : "Open paragraph"), add = el("button", "ghost small", "＋ Add to list");
   open.onclick = () => askOpen(s);
-  add.onclick = () => { addItem({ kind: "sermon", code: s.code, v1: s.n, v2: s.n, lang: s.lang }); askPopClose(); };
+  add.onclick = () => { askAdd(s); askPopClose(); };
   bar.append(open, add);
   pop.append(bar);
   document.body.append(pop);
@@ -5054,14 +5232,14 @@ function askTurnEl(x, last) {
   wrap.append(el("div", "ask-user", x.question));
   const card = el("div", "ask-card");
   const a = el("div", "ask-a");
-  a.innerHTML = askHtml(x.text, x.sources);
+  a.innerHTML = askHtml(x.text, x.sources, x.scope);
   for (const b of a.querySelectorAll(".cite")) {
     b.onclick = () => askCite(b, x.sources[+b.dataset.i], +b.dataset.i);
     askHover(b, x.sources[+b.dataset.i], +b.dataset.i);
   }
   const bar = el("div", "ask-bar");
   const copy = el("button", "ghost small", "Copy"), add = el("button", "ghost small", "＋ Add as note");
-  copy.onclick = () => navigator.clipboard.writeText(`${x.question}\n\n${x.text}`).then(() => toast("Copied"), () => toast("Could not copy"));
+  copy.onclick = () => navigator.clipboard.writeText(`${x.question}\n\n${askFilled(x)}`).then(() => toast("Copied"), () => toast("Could not copy"));
   add.title = "The question and the answer as a note in the list (with its references)";
   add.onclick = () => addItem({ kind: "note", text: askNoteHtml(x) });
   bar.append(copy, add);
@@ -5069,15 +5247,17 @@ function askTurnEl(x, last) {
   const sec = (ms) => `${(ms / 1000).toFixed(1)} s`;
   const took = x.took && x.took.answer ? ` · ${sec(x.took.terms + x.took.search + x.took.answer)} (search words ${sec(x.took.terms)}, searching ${sec(x.took.search)}, answer ${sec(x.took.answer)})` : "";
   src.append(el("summary", "", `Sources · ${x.sources.length}${x.model ? ` · answered by ${x.model}` : ""}${took}`));
+  const verse = x.sources.find((s) => s.kind === "bible");
+  if (verse && verse.src !== verse.read) src.append(el("p", "hint", `The verses are shown from the ${verse.src} on this device. The AI read them in the ${verse.read}.`));
   x.sources.forEach((s, i) => {
     const row = el("div", "ask-src-row");
-    row.innerHTML = `<a class="ask-ref name">${esc(s.title || s.code)} ¶${s.n}</a>
+    row.innerHTML = s.kind === "bible" ? `<a class="ask-ref name">${esc(s.ref)}</a><span class="tag">${esc(s.src)}</span>` : `<a class="ask-ref name">${esc(s.title || s.code)} ¶${s.n}</a>
       <span class="code">${s.code}</span><span class="tag">${langTag(s.lang)}</span>`;
     row.querySelector(".ask-ref").onclick = () => askOpen(s);
     askHover(row.querySelector(".ask-ref"), s, i);
     const plus = el("button", "ghost small ask-add", "＋");
-    plus.title = "Add this paragraph to the list";
-    plus.onclick = () => addItem({ kind: "sermon", code: s.code, v1: s.n, v2: s.n, lang: s.lang });
+    plus.title = s.kind === "bible" ? "Add this passage to the list" : "Add this paragraph to the list";
+    plus.onclick = () => askAdd(s);
     row.append(plus);
     src.append(row);
   });
@@ -5090,22 +5270,34 @@ function askTurnEl(x, last) {
   }
   return wrap;
 }
+/** The choice above the question: Sermons, Bible or Both. */
+function renderAskScope() {
+  const scope = askScope();
+  for (const b of $("ask-scope").querySelectorAll("button")) {
+    b.classList.toggle("active", b.dataset.scope === scope);
+    b.setAttribute("aria-pressed", b.dataset.scope === scope);
+  }
+  $("ask-q").placeholder = ASK_SCOPES[scope].hint;
+  for (const id of ["ask-precise-box", "ask-precise-info"]) $(id).classList.toggle("hidden", scope === "bible");  // about the sermons
+}
 function renderAsk() {
   askPopClose();
+  renderAskScope();
   const ready = !!store.get("askCode", "");
   $("ask-code-box").classList.toggle("hidden", ready);
   $("ask-form").classList.toggle("hidden", !ready);
+  $("ask-scope").classList.toggle("hidden", !ready);
   $("ask-new").disabled = !(askChat && askChat.turns.length) && !askPending;
   renderAskChats($("ask-side-list"));
   const out = $("ask-out");
   out.innerHTML = "";
   const turns = askChat ? askChat.turns : [];
   if (!turns.length && !askPending) {
-    const w = el("div", "ask-welcome");
-    w.innerHTML = `<h3>Ask about the sermons</h3><p class="hint">Ask in your own words, in Dutch, English or French. The answer comes only
-      from paragraphs found in the sermons, with numbered sources: tap a number to read the paragraph. Ask a follow-up question in the same chat.</p>`;
+    const w = el("div", "ask-welcome"), about = ASK_SCOPES[askScope()];
+    w.innerHTML = `<h3>${about.title}</h3><p class="hint">Ask in your own words, in Dutch, English or French. ${about.text}
+      Ask a follow-up question in the same chat.</p>`;
     const chips = el("div", "ask-chips");
-    for (const q of ASK_STARTERS) { const c = el("button", "chip", q); c.onclick = () => askQuestion(q); chips.append(c); }
+    for (const q of about.starters) { const c = el("button", "chip", q); c.onclick = () => askQuestion(q); chips.append(c); }
     w.append(chips);
     out.append(w);
   }
@@ -5118,7 +5310,8 @@ function renderAsk() {
       card.append(el("p", "ask-err", askPending.error));
       const bar = el("div", "ask-bar"), again = el("button", "ghost small", "Try again"), drop = el("button", "ghost small", "Dismiss");
       const q = askPending.question;
-      again.onclick = () => { askPending = null; askQuestion(q); };
+      const scope = askPending.scope;
+      again.onclick = () => { askPending = null; askQuestion(q, scope); };
       drop.onclick = () => { askPending = null; $("ask-q").value = q; renderAsk(); };
       bar.append(again, drop);
       card.append(bar);
@@ -5132,7 +5325,7 @@ function askScroll() {
   const out = $("ask-out"), t = out.querySelector(".ask-turn:last-child");
   out.scrollTop = t ? t.offsetTop - out.offsetTop - 6 : 0;
 }
-async function askQuestion(qIn) {
+async function askQuestion(qIn, scope = askScope()) {
   const question = (typeof qIn === "string" ? qIn : $("ask-q").value).trim();
   if (!question || (askPending && !askPending.error)) return;
   if (!store.get("askCode", "")) { renderAsk(); return toast("First enter the access code."); }
@@ -5140,41 +5333,54 @@ async function askQuestion(qIn) {
   if (!askChat) askChat = { id: Date.now().toString(36), turns: [] };
   $("ask-q").value = "";
   askGrow();
-  askPending = { question, status: "Choosing what to search for…" };
+  askPending = { question, scope, status: "Choosing what to search for…" };
   const step = (s) => { askPending.status = s; renderAsk(); askScroll(); };
   step(askPending.status);
   // the last questions and answers of this chat: for a follow-up question ("what does he mean by that?")
   // (the server uses the last 4, each answer up to 4,000 characters; with Groq's free plan 2 and 1,200)
-  const history = askChat.turns.slice(-4).map((t) => ({ q: t.question, a: t.text.replace(/\s*\[[^\]]*¶[^\]]*\]/g, "").slice(0, 4000) }));
+  const history = askChat.turns.slice(-4).map((t) => ({ q: t.question, a: askSaid(t).slice(0, 4000) }));
   const t0 = performance.now(), took = {};
   try {
     const langs = SERMON_LANGS.slice(0, 3);  // the languages searched (this device's sermon languages)
     // meaning search alongside (a follow-up question with the one before it: "what does he mean by that?")
-    const byMeaning = askMeaning(history.length ? `${history[history.length - 1].q}\n${question}` : question)
+    const byMeaning = scope === "bible" ? [] : askMeaning(history.length ? `${history[history.length - 1].q}\n${question}` : question)
       .catch((e) => { console.warn("Ask: meaning search:", e); return []; });
-    const got = await askPost({ op: "terms", question, langs, history });
+    const got = await askPost({ op: "terms", scope, question, langs, history });
+    if (scope !== "sermons" && got.scope !== scope) {
+      throw new Error("The Ask server does not know questions about the Bible yet: paste the new worker.js at Cloudflare (ask-server/SETUP.md). Questions about the sermons work as before.");
+    }
     took.terms = performance.now() - t0;
     const terms = got.terms || {};
     if (langs.includes(got.lang)) langs.sort((x, y) => (y === got.lang) - (x === got.lang));  // the question's language first
-    const own = askOwnWords(question);
-    if (!langs.some((l) => (terms[l] || []).length)) {  // the AI gave no search words: the question's own words, in every language
+    const own = askOwnWords(question), wide = ["list", "quotes", "overview"].includes(got.kind);
+    let verses = [], looked = [];
+    if (scope !== "sermons") {
+      const lang = got.lang === "fra" ? "fr" : NAMES[got.lang] ? got.lang : got.lang ? "en" : bibleLang();
+      looked = (got.bible || []).length ? got.bible : own;
+      step(`Searching the Bible: ${[...(got.refs || []).slice(0, 4), ...looked].join(", ")}…`);
+      verses = await askBible(got.refs || [], looked, lang, Math.min(+got.maxBible || 20, 60), wide);
+    }
+    if (scope === "bible") for (const l of langs) terms[l] = [];
+    else if (!langs.some((l) => (terms[l] || []).length)) {  // the AI gave no search words: the question's own words, in every language
       if (got.raw) console.warn("Ask: no search words from the AI:", got.raw);
       for (const l of langs) terms[l] = own;
     } else terms[langs[0]] = [...new Set([...(terms[langs[0]] || []), ...own])];  // and its own words, in its language
     const shown = [...new Set(langs.flatMap((l) => terms[l] || []))];
     const here = langs.filter((l) => isComplete(l));
-    step(`Searching the sermons${here.length ? ` (${here.map(langTag).join(", ")}: every paragraph, on this device)` : ""}: ${shown.join(", ")}…`);
+    if (scope !== "bible") step(`Searching the sermons${here.length ? ` (${here.map(langTag).join(", ")}: every paragraph, on this device)` : ""}: ${shown.join(", ")}…`);
     // a list, quotes or an overview: more paragraphs (the server may use fewer: Groq's free plan 8)
-    const wide = ["list", "quotes", "overview"].includes(got.kind);
     const most = +got.maxSources || (wide ? ASK_WIDE : ASK_MAX);  // what the server reads (a few more: some may lack a text)
-    const sources = await askSources(terms, langs, await byMeaning, Math.min(wide ? ASK_WIDE : ASK_MAX, Math.max(most, 8)));
+    const sources = scope === "bible" ? [] : await askSources(terms, langs, await byMeaning, Math.min(wide ? ASK_WIDE : ASK_MAX, Math.max(most, 8)));
     took.search = performance.now() - t0 - took.terms;
     askPreciseShow();
-    if (!sources.length) throw new Error(`Nothing was found in the sermons for: ${shown.map((w) => `“${w}”`).join(", ") || "(no search words)"}. Try other words.`);
-    step(`Reading ${sources.length} paragraphs and writing the answer…`);
-    const { answer, used, followups, model } = await askPost({ op: "answer", question, history, lang: got.lang, wide,
+    const where = { sermons: "the sermons", bible: "the Bible", both: "the Bible and the sermons" }[scope];
+    if (!sources.length && !verses.length) throw new Error(`Nothing was found in ${where} for: ${[...new Set([...looked, ...shown])].map((w) => `“${w}”`).join(", ") || "(no search words)"}. Try other words.`);
+    step(`Reading ${[verses.length && `${verses.length} Bible passages`, sources.length && `${sources.length} paragraphs`].filter(Boolean).join(" and ")} and writing the answer…`);
+    const { answer, used, usedBible, followups, model } = await askPost({ op: "answer", scope, question, history, lang: got.lang, wide,
+      ...(scope === "sermons" ? {} : { bible: verses.map((x) => ({ ref: x.source.ref, text: x.text })) }),
       sources: sources.map(({ ref, title, text }) => ({ ref, title, text })) });
-    askChat.turns.push({ question, text: askBrackets(answer), sources: sources.slice(0, used || sources.length),  // the server may use only the best ones
+    askChat.turns.push({ question, text: askBrackets(answer), scope,  // the server may use only the best ones
+                         sources: [...verses.slice(0, usedBible ?? verses.length).map((x) => x.source), ...sources.slice(0, used || sources.length)],
                          followups: Array.isArray(followups) ? followups.filter((f) => typeof f === "string").slice(0, 3) : [],
                          model: typeof model === "string" ? model.slice(0, 80) : "",
                          took: { ...took, answer: performance.now() - t0 - took.terms - took.search } });
@@ -5219,6 +5425,10 @@ function initAsk() {
     try { localStorage.removeItem("bp.askHistory"); } catch { }
   }
   $("ask-go").onclick = () => askQuestion();
+  for (const b of $("ask-scope").querySelectorAll("button")) b.onclick = () => {
+    store.set("askScope", b.dataset.scope);
+    if (askPending || (askChat && askChat.turns.length)) renderAskScope(); else renderAsk();  // the examples go along
+  };
   $("ask-q").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); askQuestion(); } });
   $("ask-q").addEventListener("input", askGrow);
   $("ask-code-ok").onclick = () => {
@@ -7299,6 +7509,9 @@ function askCode(prefill, error) {
         conn.fresh = true;
         closeDialog();
         startConnected();
+      } else if (res && res.status === 429) {  // too many wrong codes (laptop 1.9.0 and newer)
+        const min = Math.max(1, Math.ceil(((await res.json().catch(() => ({}))).wait || 300) / 60));
+        askCode("", `Too many wrong codes. Wait ${min} minute${min === 1 ? "" : "s"}, or tap New code on the laptop (Bible Present → iPad) and enter that one.`);
       } else askCode("", res ? "That code is not right. Look at the laptop: Bible Present → iPad." : "The laptop does not answer.");
     };
     d.querySelector("#pin-ok").onclick = go;

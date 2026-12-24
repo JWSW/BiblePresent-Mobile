@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=1.91">
+<link rel="stylesheet" href="style.css?v=1.92">
 <title>Bible Present Notetaker</title>
 <script>
 /* Opened to present, or back from presenting: covered until the page is complete (see cover() in app.js) */
@@ -50,7 +50,7 @@
     <nav class="tabs">
       <button data-tab="bible" class="active">Bible</button>
       <button data-tab="sermons">Sermons</button>
-      <button data-tab="ask" title="Ask an AI about the sermons (beta)">Ask</button>
+      <button data-tab="ask" title="Ask an AI about the sermons or the Bible (beta)">Ask</button>
     </nav>
 
     <div id="bible-pane" class="tabpane">
@@ -122,7 +122,7 @@
       </div>
     </div>
 
-    <!-- Ask (beta): a chat about the sermons, answered from paragraphs found at Message Hub -->
+    <!-- Ask (beta): a chat about the sermons and the Bible, answered from the paragraphs and verses found -->
     <div id="ask-pane" class="tabpane hidden">
      <div class="ask-wrap">
       <aside class="ask-side"><div class="col-title">CHATS</div><div id="ask-side-list" class="ask-side-list"></div></aside>
@@ -140,16 +140,19 @@
         <p class="hint">Asking needs the access code of the Ask server (once on this device).</p>
         <div class="row"><input type="password" id="ask-code" placeholder="Access code" autocomplete="off"><button id="ask-code-ok" class="primary small">Save</button></div>
       </div>
+      <div id="ask-scope" class="seg ask-scope" role="group" aria-label="Where to look">
+        <button type="button" data-scope="sermons">Sermons</button><button type="button" data-scope="bible">Bible</button><button type="button" data-scope="both">Both</button>
+      </div>
       <div id="ask-form" class="ask-form">
         <textarea id="ask-q" rows="1" placeholder="Ask about the sermons…" enterkeyhint="send"></textarea>
         <button id="ask-go" class="primary" title="Ask" aria-label="Ask">↑</button>
       </div>
       <div class="ask-opts">
-        <label class="switch" title="On: the best 200 paragraphs of meaning search are checked once more at the Ask server, with the full fingerprints (about 0.3 s). Off: the device's own order."><input type="checkbox" id="ask-precise" role="switch" checked><span class="switch-ui"></span>Precise meaning search</label>
+        <label id="ask-precise-box" class="switch" title="On: the best 200 paragraphs of meaning search are checked once more at the Ask server, with the full fingerprints (about 0.3 s). Off: the device's own order."><input type="checkbox" id="ask-precise" role="switch" checked><span class="switch-ui"></span>Precise meaning search</label>
         <span id="ask-precise-info" class="ask-opt-info"></span>
         <label id="ask-model-box" class="ask-model hidden">Model <select id="ask-model" class="small"></select></label>
       </div>
-      <p class="hint ask-foot">An AI can be wrong: check the sources. Sent: your question, the earlier ones of this chat and the paragraphs found.
+      <p class="hint ask-foot">An AI can be wrong: check the sources. Sent: your question, the earlier ones of this chat and the paragraphs and verses found.
         <a href="#" id="ask-recode">Access code…</a> · <a id="ask-nb" target="_blank" rel="noopener">NotebookLM ↗</a>
         <span id="ask-usage" class="ask-usage"></span> <span id="ask-meaning" class="ask-usage"></span></p>
       </div>
@@ -366,6 +369,6 @@
 <div id="overlay" class="overlay hidden"><div class="dialog" id="dialog"></div></div>
 <div id="toast" role="status"></div>
 <div id="lost-bar" class="lost-bar hidden" role="alert"></div>
-<script src="app.js?v=1.91"></script>
+<script src="app.js?v=1.92"></script>
 </body>
 </html>
