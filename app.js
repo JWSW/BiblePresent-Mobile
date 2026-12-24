@@ -2901,8 +2901,20 @@ function replaceInNotes(all) {
     findInNotes();
   });
 }
+/** Are the notes what you see (not under a dialog, or behind the list on a phone)? */
+function notesInFront() {
+  const pane = $("note-pane"), r = pane.getBoundingClientRect();
+  return !!noteSession && r.width > 0 && pane.contains(document.elementFromPoint(r.left + 24, r.top + 24));
+}
 function initNoteFind() {
   let timer = 0;
+  addEventListener("keydown", (e) => {  // Ctrl+F (Cmd+F): this Find when the notes are open, else the browser's own
+    if (e.key.toLowerCase() !== "f" || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || !notesInFront()) return;
+    e.preventDefault();
+    if (!noteFind) return toggleNoteFind(true);
+    $("note-find-text").focus();  // already open: you stay at the one you were at
+    $("note-find-text").select();
+  });
   for (const id of ["note-find-btn", "note-find-btn2"]) $(id).onclick = () => toggleNoteFind();
   $("note-find-close").onclick = () => toggleNoteFind(false);
   $("note-find-text").addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(() => findInNotes(true), 150); });
