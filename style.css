@@ -317,7 +317,6 @@ body.sel-on.addbar-at-top .browse .scroll { padding-top: var(--addbar-space, 80p
 .note-tools { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; flex: none; }
 .note-tools button { min-height: 36px; padding: 4px 10px; font-weight: 600; }
 .note-tools button.active:not(.swatch) { background: var(--blue); border-color: var(--blue); color: #fff; }  /* a colour keeps its colour: a ring shows it is chosen */
-.note-tools .sep { width: 1px; align-self: stretch; background: var(--border); margin: 0 4px; }
 .note-body { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-bottom: 40vh; }
 /* the iPad's keyboard is open (fitToKeyboard): little room, so the extras get smaller */
 html.kb .note-body { padding-bottom: 24px; }
@@ -1063,10 +1062,6 @@ html.uncover[data-cover]::after { opacity: 0; transition: opacity .24s ease-out;
 body.service .note-replace { display: none; }
 
 /* outlines: levels in lists, folding what is under a heading */
-.note-tools .lvl { display: inline-flex; align-items: center; justify-content: center; padding: 4px 8px; }
-@media (max-width: 900px) {  /* an upright iPad: two rows */
-  .note-tools .lvl, .note-tools [data-list], .note-tools .find-btn { padding: 4px 6px; }
-}
 .note-doc :is(ul, ol) :is(ul, ol) { margin: 0; }
 .note-doc ol ol { list-style-type: lower-alpha; } .note-doc ol ol ol { list-style-type: lower-roman; }
 .note-doc ol ol ol ol { list-style-type: decimal; } .note-doc ol ol ol ol ol { list-style-type: lower-alpha; }
@@ -1078,3 +1073,30 @@ body.service .note-replace { display: none; }
   text-align: right; padding-right: 8px; box-sizing: border-box; color: var(--muted); cursor: pointer; white-space: nowrap;
   user-select: none; -webkit-user-select: none; }
 .note-editor > .can-fold[data-fold]::after { color: var(--blue); font-size: 15px; line-height: 1.8; height: auto; }
+
+/* the note toolbar: buttons that belong together joined, text styles and lists in a menu */
+#note-tools { position: relative; gap: 8px 10px; }
+#note-tools button { display: inline-flex; align-items: center; justify-content: center; }
+.ic { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.grp { display: inline-flex; }
+#note-tools .grp button { min-width: 38px; border-radius: 0; padding: 4px 8px; }
+#note-tools .grp button + button { margin-left: -1px; }
+#note-tools .grp button:first-child { border-radius: 10px 0 0 10px; }
+#note-tools .grp button:last-child { border-radius: 0 10px 10px 0; }
+#note-tools .grp button.active { position: relative; }  /* its border over that of its neighbours */
+#note-tools .menu-btn { gap: 4px; }
+#note-tools #style-btn { min-width: 122px; justify-content: space-between; }
+#note-find-btn2 { margin-left: auto; }
+.tool-menu { position: absolute; z-index: 8; display: flex; flex-direction: column; min-width: 190px; overflow-y: auto; box-sizing: border-box; padding: 5px;
+             background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 10px 34px rgba(0, 0, 0, .28); }
+#note-tools .tool-menu button { justify-content: flex-start; gap: 10px; min-height: 42px; flex: none; padding: 4px 12px; border: none; border-radius: 8px;
+                                background: none; font-weight: 500; text-align: left; white-space: nowrap; }
+#note-tools .tool-menu .t-h1 { font-size: 22px; font-weight: 800; } #note-tools .tool-menu .t-h2 { font-size: 19px; font-weight: 700; }
+#note-tools .tool-menu .t-h3 { font-weight: 700; }
+#note-tools .tool-menu .apart { margin-top: 11px; position: relative; overflow: visible; }
+.tool-menu .apart::before { content: ""; position: absolute; left: 6px; right: 6px; top: -6px; border-top: 1px solid var(--border); }
+#note-tools .tool-menu button.active { background: var(--blue); color: #fff; }
+.tool-menu kbd { margin-left: auto; padding-left: 22px; font: 500 12px system-ui, sans-serif; color: var(--muted); }
+.tool-menu .active kbd { color: inherit; }
+@media (hover: none), (pointer: coarse) { .tool-menu kbd { display: none; } }
+@media (hover: hover) { #note-tools .tool-menu button:not(.active):hover { background: var(--hover); } }

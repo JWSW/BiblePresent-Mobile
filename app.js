@@ -3057,6 +3057,7 @@ function closeNoteEditor(switching) {
   if (!s) return;
   blog(s.all ? "All notes: closed" : "note closed");
   noteSession = null;
+  closeToolMenu();
   scheduleSync(500);  // what other devices changed meanwhile comes in now
   for (const ed of $("note-body").querySelectorAll(".note-editor")) if (!noteText(ed.innerHTML) && ed._note && ed._note.remove) ed._note.remove();
   $("note-pane").classList.add("hidden");
@@ -3183,6 +3184,47 @@ function applyBlock(tag) {
   const same = block && block.tagName === tag.toUpperCase();
   document.execCommand("formatBlock", false, `<${same ? "div" : tag}>`);
 }
+/** The menus of the toolbar (text styles, lists): under their button, over the text, so nothing moves. */
+let toolMenu = null;  // the button of the menu that is open
+function closeToolMenu() {
+  if (!toolMenu) return;
+  $(toolMenu.dataset.menu).classList.add("hidden");
+  toolMenu.setAttribute("aria-expanded", "false");
+  toolMenu = null;
+}
+function toggleToolMenu(b) {
+  const again = toolMenu === b;
+  closeToolMenu();
+  if (again) return;
+  const menu = $(b.dataset.menu), bar = $("note-tools").getBoundingClientRect(), r = b.getBoundingClientRect();
+  menu.classList.remove("hidden");
+  menu.style.left = Math.max(0, Math.min(r.left - bar.left, bar.width - menu.offsetWidth)) + "px";
+  menu.style.top = r.bottom - bar.top + 4 + "px";
+  menu.style.maxHeight = Math.max(120, $("note-pane").getBoundingClientRect().bottom - r.bottom - 12) + "px";
+  b.setAttribute("aria-expanded", "true");
+  toolMenu = b;
+}
+/** Ctrl+Alt+1, 2, 3 and 0 (Mac, iPad: Cmd+Option): the text style. The Alt Gr key (right Alt) keeps typing its own signs, such as @ and #. */
+let rightAlt = false;
+function styleKey(e) {
+  const tag = { Digit1: "h1", Digit2: "h2", Digit3: "h3", Digit0: "div" }[e.code];
+  const ctrlAlt = (e.ctrlKey && e.altKey) || (e.getModifierState && e.getModifierState("AltGraph"));
+  return tag && !e.shiftKey && ((e.metaKey && e.altKey) || (ctrlAlt && !rightAlt)) ? tag : null;
+}
+function initToolMenus() {
+  if (/Mac|iPad|iPhone/.test(navigator.platform)) {
+    for (const k of $("style-menu").querySelectorAll("kbd")) k.textContent = k.textContent.replace("Ctrl+Alt+", "\u2325\u2318");
+    for (const b of document.querySelectorAll("#note-tools [title*='Ctrl+'], .find-btn")) b.title = b.title.replace("Ctrl+Y", "Shift+Cmd+Z").replace("Ctrl+", "Cmd+");
+  }
+  for (const m of document.querySelectorAll(".tool-menu")) m.addEventListener("pointerdown", (e) => e.preventDefault());
+  document.addEventListener("pointerdown", (e) => {  // a tap anywhere else shuts it
+    if (toolMenu && !toolMenu.contains(e.target) && !$(toolMenu.dataset.menu).contains(e.target)) closeToolMenu();
+  }, true);
+  addEventListener("keydown", (e) => { if (e.code === "AltRight") rightAlt = true; else if (!/^(Alt|Control|Shift|Meta)/.test(e.key)) closeToolMenu(); }, true);
+  addEventListener("keyup", (e) => { if (e.code === "AltRight") rightAlt = false; }, true);
+  addEventListener("blur", () => { rightAlt = false; });
+  addEventListener("resize", closeToolMenu);
+}
 function updateToolbar() {
   if (!noteSession) return;
   const { block, list } = editorBlock();
@@ -3192,7 +3234,7 @@ function updateToolbar() {
     let on = false;
     if (b.id === "note-num") on = numberedHeadings();
     else if (b.dataset.cmd === "hilite") on = !!marker;
-    else if (b.dataset.cmd === "textstyle") on = !!(color || font);
+    else if (b.dataset.cmd === "textstyle") on = !!(color || font || document.queryCommandState("strikeThrough"));
     else if (b.dataset.marker) on = b.dataset.marker === (marker || "none");
     else if (b.dataset.color !== undefined) on = b.dataset.color === (color || "");
     else if (b.dataset.font !== undefined) on = b.dataset.font === (font || "");
@@ -3200,11 +3242,14 @@ function updateToolbar() {
     else if (b.dataset.block === "div") on = !list && /^(DIV|P|)$/.test(tag);
     else if (b.dataset.block) on = tag === b.dataset.block.toUpperCase();
     else if (b.dataset.list) {
-      on = !!list && (b.dataset.list === "check" ? list.classList.contains("checklist")
-        : b.dataset.list === "ol" ? list.tagName === "OL" : list.tagName === "UL" && !list.classList.contains("checklist"));
+      on = !!list && b.dataset.list === listKind(list);
     }
     b.classList.toggle("active", on);
   }
+  $("style-now").textContent = { H1: "Title", H2: "Heading", H3: "Subheading" }[tag] || "Body";
+  $("list-btn").classList.toggle("active", !!list);  // and the kind of list the cursor is in
+  $("list-btn").querySelector("use").setAttribute("href", "#i-" + (list ? listKind(list) : "ul"));
+  $("list-none").classList.toggle("hidden", !list);
 }
 /** "- " or "* " starts a bullet list, "1. " a numbered list and "[] " a checklist, as in Notes. */
 function autoList(e) {
@@ -3345,6 +3390,14 @@ function initNoteEditor() {
   body.addEventListener("input", (e) => { autoList(e); noteChanged(e.target.closest(".note-editor")); updateToolbar(); });
   body.addEventListener("focusin", (e) => { if (e.target.classList.contains("note-editor")) lastEditor = e.target; });
   body.addEventListener("beforeinput", beforeFoldEdit);
+  body.addEventListener("keydown", (e) => {
+    const tag = e.target.isContentEditable && editorBlock().ed && styleKey(e);
+    if (!tag) return;
+    e.preventDefault();
+    applyBlock(tag);
+    noteChanged(editorBlock().ed);
+    updateToolbar();
+  });
   body.addEventListener("keydown", (e) => {  // a keyboard: Tab and Shift+Tab in a list
     if (e.key !== "Tab" || e.ctrlKey || e.altKey || e.metaKey || !editorBlock().list) return;
     e.preventDefault();
@@ -3362,9 +3415,12 @@ function initNoteEditor() {
   });
   document.addEventListener("selectionchange", updateToolbar);
   paintMarkerButton();
+  initToolMenus();
   for (const b of $("note-tools").querySelectorAll("button")) {
     b.addEventListener("pointerdown", (e) => e.preventDefault());  // keep the cursor (and keyboard) in the note
     b.onclick = () => {
+      if (b.dataset.menu) return toggleToolMenu(b);
+      closeToolMenu();
       if (b.id === "note-num") {  // numbered headings on / off: saved with the list (synced)
         const l = noteSession && noteSession.numList;
         if (l && l.id) { l.numbered = !l.numbered; if (!l.numbered) delete l.numbered; saveLists(); }
@@ -3393,7 +3449,8 @@ function initNoteEditor() {
       else if (b.dataset.cmd) document.execCommand(b.dataset.cmd);
       else if (b.dataset.block) applyBlock(b.dataset.block);
       else if (b.dataset.level) moveLevel(+b.dataset.level);
-      else applyList(b.dataset.list);
+      else if (b.dataset.list !== "none") applyList(b.dataset.list);
+      else for (let i = 0, l; i < 6 && (l = editorBlock().list); i++) applyList(listKind(l));  // out of every level
       noteChanged(editorBlock().ed || ed);
       updateToolbar();
     };
@@ -4358,14 +4415,15 @@ const HELP = [
     <li><b>Outlines</b>: the two arrows in the toolbar move a line of a list one level in or out (keyboard: Tab, Shift+Tab). The <b>▾</b> at the right of a heading folds up
         everything under it, <b>▸</b> opens it again. Nothing is removed: folding is only how this device shows your notes.</li>
     <li><b>A− / A+</b> at the top make the text of the notes smaller or larger (this device).</li>
-    <li>The toolbar: Title, Heading, Subheading and Body; <b>B</b> <i>I</i> <u>U</u> <s>S</s>; the marker (tap <b>A</b>: the colours stay open, so you can select other words and tap a colour again; ✕ removes it; <b>A</b> closes them);
-        <b>Aa</b> for the colour of the text and the font (Serif, Rounded, Typewriter, Handwriting); bullets, numbers and a checklist (tap the circle to tick it off).
+    <li>The toolbar: the button that says <b>Body</b> (or the style the cursor is in) opens Title, Heading, Subheading and Body, with a keyboard also Ctrl+Alt+1, 2, 3 and 0
+        (Mac, iPad: Cmd+Option); <b>B</b> <i>I</i> <u>U</u>; the marker (tap <b>A</b>: the colours stay open, so you can select other words and tap a colour again; ✕ removes it; <b>A</b> closes them);
+        <b>Aa</b> for the colour of the text, the font (Serif, Rounded, Typewriter, Handwriting) and <s>strikethrough</s>; the list button for bullets, numbers and a checklist (tap the circle to tick it off).
         Select text first, or choose before you type.
-        <b>1.1</b> numbers the headings (Heading 1., 2. …, Subheading 1.1, 1.2 …) through all notes of the list in its order, so a single note,
+        <b>1.1 Number the headings</b>, under the text styles, numbers them (Heading 1., 2. …, Subheading 1.1, 1.2 …) through all notes of the list in its order, so a single note,
         all notes together and the Word / PDF have the same numbers. The Title is not numbered. It is saved with the list, so
         your other devices show the numbers too.</li>
     <li>Quicker: start a line with <code>- </code> for bullets, <code>1. </code> for numbers or <code>[] </code> for a checklist. Return on an empty line ends the list.</li>
-    <li><b>Undo</b>: ↶ and ↷ in the toolbar, the undo key above the keyboard, or swipe left with three fingers (right to redo).</li>
+    <li><b>Undo</b> and redo: the two curved arrows at the left of the toolbar, the undo key above the keyboard, or swipe left with three fingers (right to redo).</li>
     <li><b>KJV · Strong's</b> above a note on a Bible text: the Greek and Hebrew behind the words (see <i>Greek and Hebrew words</i>).</li></ul>
     <img class="help-anim" data-src="help/note.webp" alt="Writing a note on John 3:16 to 18 with a title, bullets, a checklist and a green marker">
     <img class="help-anim" data-src="help/all-notes.webp" alt="All notes of the list as one document, and writing under Hebrews 11:1">`],
