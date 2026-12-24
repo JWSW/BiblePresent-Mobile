@@ -1741,7 +1741,7 @@ function noteScreen(html) {
       if (tag === "MARK" || (mk && MARKERS[mk])) g.m = mk && MARKERS[mk] ? mk : "yellow";
       const block = /^(DIV|P|H1|H2|H3|H4|LI|UL|OL|BLOCKQUOTE)$/.test(tag);
       if (block) add("\r", {});  // a block starts and ends on a line of its own (an empty line only where written)
-      if (tag === "LI") add("• ", {});
+      if (tag === "LI") add(listDepth(c) ? "– " : "• ", {});
       walk(c, g);
       if (block) add("\r", {});
     }
@@ -2355,11 +2355,10 @@ function noteText(s) {
       if (c.tagName === "BR") { flush(); continue; }
       if (c.tagName === "LI") {
         if (cur) flush();
-        const list = c.parentElement;
-        cur = list.classList.contains("checklist") ? (c.classList.contains("checked") ? "☑ " : "☐ ")
-          : list.tagName === "OL" ? `${[...list.children].indexOf(c) + 1}. ` : "• ";
+        cur = `${"   ".repeat(listDepth(c))}${listMark(c)} `;
+        const n = out.length;
         walk(c);
-        flush();
+        if (cur || out.length === n) flush();
         continue;
       }
       const block = /^(DIV|P|H1|H2|H3|UL|OL)$/.test(c.tagName);
@@ -2445,6 +2444,7 @@ function openNoteEditor(s) {
   }
   s.numStart = s.all || !s.before ? { h2: 0, h3: 0 } : headingCounts(s.before());
   renumberHeadings();
+  paintFolds(true);
   showNotePassage(s.all ? {} : s);
   $("note-pane").classList.remove("hidden");
   setMode("browse");  // phones: the editor is on the left side
@@ -2464,6 +2464,7 @@ let notesScrolled = null;  // {key, at}: the last passage scrolled to (asked aga
 function scrollNotesTo(key, smooth = true, note = false) {
   const h = [...$("note-body").querySelectorAll(".all-ref, .note-editor.free")].find((x) => x._key === key || (x._key && key && x._key === key.id));
   if (!h) return false;
+  unfoldFor(h);
   if (note) return scrollToNoteOf(h, smooth);
   if (smooth && notesScrolled && notesScrolled.key === h._key && Date.now() - notesScrolled.at < 1500) return true;
   notesScrolled = { key: h._key, at: Date.now() };
@@ -2550,6 +2551,141 @@ function watchStuckScroll(box) {
 function inSight(box, node, above = 0, below = 0) {
   const b = box.getBoundingClientRect(), r = node.getBoundingClientRect(), d = box._to == null ? 0 : box.scrollTop - box._to;
   return r.height > 0 && r.top + d >= b.top + above && Math.min(r.bottom, r.top + 60) + d <= b.bottom - below;
+}
+
+// ---------------------------------------------------------------- in the notes: outlines (levels in lists, folding)
+/* A level in a list is a list in the list: that is saved. What is folded is not: it only is how this device shows the
+   notes. A heading in a note of its own folds everything up to the next heading that is as high (the passages after it
+   too); a heading in the note on a passage only folds in that note. */
+const foldedHeads = new Set();  // to have them folded again when the notes are drawn again
+const headLevel = (x) => (/^H[123]$/.test(x.tagName) ? +x.tagName[1] : 0);
+/** The headings of the open notes, each with a key: the list, its text, and which one with that text. */
+function foldKeys() {
+  const n = {}, list = (noteSession && noteSession.numList && noteSession.numList.id) || "";
+  return noteEditors().flatMap((ed) => [...ed.children]).filter(headLevel).map((h) => {
+    const k = `${list} ${h.tagName} ${h.textContent.trim()}`;
+    n[k] = (n[k] || 0) + 1;
+    return [h, `${k} #${n[k]}`];
+  });
+}
+function paintFolds(drawn = false) {
+  if (!noteSession) return;
+  if (drawn) for (const [h, key] of foldKeys()) if (foldedHeads.has(key)) h.dataset.fold = "1";
+  const hide = (x, cut) => { x.classList.toggle("f-hide", !!cut); x._cut = cut ? cut.head : null; };
+  const under = new Map();  // heading → how many passages it hides
+  let across = null, before = null;  // the heading that is folded; the heading just before (does it have anything under it?)
+  const has = new Set();
+  const notes = (ed, state) => {
+    for (const c of ed.children) {
+      const level = headLevel(c), empty = !c.textContent.trim();
+      if (level && state.cut && level <= state.cut.level) state.cut = null;
+      if (!empty) { if (state.before && (!level || level > headLevel(state.before))) has.add(state.before); state.before = level ? c : null; }
+      hide(c, state.cut);
+      if (level && !state.cut && c.dataset.fold && !empty) state.cut = { level, head: c };
+    }
+  };
+  for (const x of $("note-body").children) {
+    const own = x.classList.contains("note-editor");
+    if (own && (x.classList.contains("free") || !noteSession.all)) {
+      const state = { cut: across, before }, was = across;
+      notes(x, state);
+      across = state.cut; before = state.before;
+      hide(x, was && [...x.children].every((c) => c._cut) ? was : null);  // nothing of it to be seen
+    } else {
+      if (before) { has.add(before); before = null; }
+      hide(x, across);
+      if (across && !own) under.set(across.head, (under.get(across.head) || 0) + 1);
+      if (own) notes(x, { cut: null, before: null });
+    }
+  }
+  for (const [h, key] of foldKeys()) {
+    h.classList.toggle("can-fold", has.has(h));
+    if (!has.has(h)) delete h.dataset.fold;  // nothing under it (any more)
+    const n = under.get(h) || 0, mark = h.dataset.fold ? `${n ? `${n} ${n === 1 ? "passage" : "passages"} ` : ""}▸` : "▾";
+    if (h.dataset.mark !== mark) h.dataset.mark = mark;
+    if (h.dataset.fold) foldedHeads.add(key); else foldedHeads.delete(key);
+  }
+}
+/** What must be seen now (gone to, found, being typed in) is not left folded away. */
+function unfoldFor(node) {
+  let x = node && (node.nodeType === 1 ? node : node.parentElement), any = false;
+  for (let i = 0; x && i < 8; i++) {
+    const hidden = x.closest(".f-hide");
+    if (!hidden || !hidden._cut) break;
+    delete hidden._cut.dataset.fold;
+    any = true;
+    paintFolds();
+  }
+  return any;
+}
+function toggleFold(h) {
+  if (h.dataset.fold) delete h.dataset.fold; else h.dataset.fold = "1";
+  const sel = getSelection(), body = $("note-body");
+  paintFolds();
+  // the cursor isn't left in what is folded now
+  if (h.dataset.fold && sel.rangeCount && sel.anchorNode && body.contains(sel.anchorNode)
+      && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement).closest(".f-hide")) {
+    if (document.activeElement) document.activeElement.blur();
+    sel.removeAllRanges();
+  }
+  if (!h.dataset.fold) freshScroll(body);  // much longer at once
+}
+/** Before the browser changes the text: nothing that is folded away may go with it unseen. */
+function beforeFoldEdit(e) {
+  const ed = e.target.closest && e.target.closest(".note-editor"), sel = getSelection();
+  if (!ed || !sel.rangeCount || !ed.querySelector(":scope > [data-fold]") || /^(format|history)/.test(e.inputType)) return;
+  const r = sel.getRangeAt(0), kids = [...ed.children];
+  if (!r.collapsed) {  // selected across it: first show what would go
+    const hidden = kids.find((c) => c._cut && r.intersectsNode(c));
+    if (hidden && unfoldFor(hidden)) { e.preventDefault(); toast("Part of this was folded. It is open now, so you see what you change."); }
+    return;
+  }
+  const top = kids.find((c) => c.contains(r.startContainer));
+  if (!top) return;
+  const side = (start) => { const x = document.createRange(); x.selectNodeContents(top); if (start) x.setEnd(r.startContainer, r.startOffset); else x.setStart(r.endContainer, r.endOffset); return !x.toString(); };
+  const back = /^delete.*Backward$/.test(e.inputType) && side(true) && top.previousElementSibling;
+  const on = /^delete.*Forward$/.test(e.inputType) && side(false) && top.nextElementSibling;
+  if (back && back._cut) { unfoldFor(back); e.preventDefault(); }
+  else if (on && on._cut) { unfoldFor(on); e.preventDefault(); }
+}
+/** The arrow at the right of a heading, under a finger or the mouse. */
+function foldAt(target, x) {
+  const h = target.closest && target.closest(".note-editor > .can-fold");
+  return h && x > h.getBoundingClientRect().right - (h.dataset.fold ? Math.max(48, h.dataset.mark.length * 9) : 48) ? h : null;
+}
+/** How deep a list item is: 0 is the first level. */
+function listDepth(li) {
+  let d = -1;
+  for (let n = li.parentElement; n; n = n.parentElement) if (/^(UL|OL)$/.test(n.tagName)) d++;
+  return Math.max(0, d);
+}
+const ROMAN = [[10, "x"], [9, "ix"], [5, "v"], [4, "iv"], [1, "i"]];
+/** What stands in front of a list item: ☐ / ☑, 1. → a. → i. (as in Word), or the bullet of its level. */
+function listMark(li, bullets = ["•"]) {
+  const list = li.parentElement;
+  if (list.classList.contains("checklist")) return li.classList.contains("checked") ? "☑" : "☐";
+  if (list.tagName !== "OL") return bullets[listDepth(li) % bullets.length];
+  let ols = 0, n = [...list.children].filter((x) => x.tagName === "LI").indexOf(li) + 1, t = "";
+  for (let p = list; p; p = p.parentElement) if (p.tagName === "OL") ols++;
+  if (ols % 3 === 1) return `${n}.`;
+  if (ols % 3 === 2) { for (; n > 0; n = Math.floor((n - 1) / 26)) t = String.fromCharCode(97 + ((n - 1) % 26)) + t; return `${t}.`; }
+  for (const [v, r] of ROMAN) while (n >= v) { t += r; n -= v; }
+  return `${t}.`;
+}
+/** A line of a list one level in (1) or out (-1). A line that isn't in a list becomes a bullet with "in". */
+function moveLevel(d) {
+  const { block, list, ed } = editorBlock();
+  if (!ed) return;
+  if (!list) { if (d > 0 && !(block && headLevel(block))) applyList("ul"); return; }
+  const sel = getSelection(), at = sel.getRangeAt(0).startContainer;
+  const li = (at.nodeType === 1 ? at : at.parentElement).closest("li"), kind = listKind(list);
+  if (!li) return;
+  if (d < 0) return void document.execCommand("outdent");
+  if (!li.previousElementSibling) return toast("The first line of a list has nothing above it to go under.");
+  if (listDepth(li) >= 4) return toast("Five levels is the most.");
+  document.execCommand("indent");
+  const now = editorBlock().list;
+  if (kind === "check" && now && now.tagName === "UL") now.classList.add("checklist");
 }
 
 // ---------------------------------------------------------------- in the notes: references as links, and Find
@@ -2645,7 +2781,9 @@ function addFromNote(it, ed) {
 function initNoteLinks() {
   const body = $("note-body");
   let t = null, touched = 0;
-  const tap = (e, x, y) => {  // true: the tap was for the link (no cursor, no keyboard)
+  const tap = (e, x, y) => {  // true: the tap was for the link or the arrow of a heading (no cursor, no keyboard)
+    const h = foldAt(e.target, x);
+    if (h) { closeRefCard(); toggleFold(h); return true; }
     const r = refAt(e.target, x, y);
     if (!r) return false;
     if (refCard && refCard.key === refKey2(r)) { closeRefCard(); return false; }  // once more: the cursor goes there
@@ -2729,6 +2867,7 @@ function paintNoteFind(go) {
     CSS.highlights.set("note-find-on", on);
   }
   if (!go || !hit) return;
+  unfoldFor(hit.range.startContainer);
   const body = $("note-body"), r = hit.range.getBoundingClientRect(), b = body.getBoundingClientRect();
   if (r.top < b.top + 10 || r.bottom > b.bottom - 40) {
     glideTo(body, Math.max(0, Math.min(body.scrollTop + r.top - b.top - body.clientHeight * 0.3, body.scrollHeight - body.clientHeight)));
@@ -2932,6 +3071,13 @@ function noteChanged(ed) {
   ed._note.save(cleanNote(ed.innerHTML));
   markEmpty(ed);
   renumberHeadings();
+  clearTimeout(ed._foldsLater);
+  ed._foldsLater = setTimeout(() => {  // once the cursor is where it goes: typing goes on in sight
+    if (!ed.isConnected) return;
+    const at = getSelection().anchorNode;
+    paintFolds();
+    if (at && ed.contains(at)) unfoldFor(at);
+  }, 0);
   clearTimeout(noteRender);
   noteRender = setTimeout(renderList, 400);  // the preview in the list
   clearTimeout(ed._refsLater);
@@ -3000,7 +3146,8 @@ function applyList(kind) {
 }
 function splitByKind(list, was, fresh) {
   const items = [...list.children];
-  const kinds = items.map((li) => was.get(li) || fresh);
+  const kinds = [];
+  for (const x of items) kinds.push(x.tagName === "LI" || !kinds.length ? was.get(x) || fresh : kinds[kinds.length - 1]);  // a list in it goes along
   if (new Set(kinds).size < 2) { if (kinds.length) list.classList.toggle("checklist", kinds[0] === "check"); return; }
   const sel = getSelection(), r = sel.rangeCount ? sel.getRangeAt(0) : null;
   const caret = r && [r.startContainer, r.startOffset];
@@ -3185,6 +3332,14 @@ function initNoteEditor() {
   try { document.execCommand("defaultParagraphSeparator", false, "div"); document.execCommand("styleWithCSS", false, false); } catch { }
   body.addEventListener("input", (e) => { autoList(e); noteChanged(e.target.closest(".note-editor")); updateToolbar(); });
   body.addEventListener("focusin", (e) => { if (e.target.classList.contains("note-editor")) lastEditor = e.target; });
+  body.addEventListener("beforeinput", beforeFoldEdit);
+  body.addEventListener("keydown", (e) => {  // a keyboard: Tab and Shift+Tab in a list
+    if (e.key !== "Tab" || e.ctrlKey || e.altKey || e.metaKey || !editorBlock().list) return;
+    e.preventDefault();
+    moveLevel(e.shiftKey ? -1 : 1);
+    noteChanged(editorBlock().ed);
+    updateToolbar();
+  });
   body.addEventListener("paste", (e) => {  // pasted text comes in as text (no fonts or colours from elsewhere)
     e.preventDefault();
     document.execCommand("insertText", false, (e.clipboardData || window.clipboardData).getData("text/plain"));
@@ -3225,6 +3380,7 @@ function initNoteEditor() {
       else if (b.dataset.font !== undefined) applyTextStyle("font", b.dataset.font, ed);
       else if (b.dataset.cmd) document.execCommand(b.dataset.cmd);
       else if (b.dataset.block) applyBlock(b.dataset.block);
+      else if (b.dataset.level) moveLevel(+b.dataset.level);
       else applyList(b.dataset.list);
       noteChanged(editorBlock().ed || ed);
       updateToolbar();
@@ -4187,6 +4343,8 @@ const HELP = [
         open it in the Bible, or add it to the list (right after that note); in presenter mode also to put it on the screen. The link itself is only text in your note:
         nothing goes to the list or the screen until you tap one of those buttons. Tap the reference once more to change it.</li>
     <li><b>Find</b> (the magnifying glass) finds a word in all your notes of the list and jumps to it with ‹ and ›. <b>Replace</b> changes one, <b>All</b> changes all of them; <b>Undo</b> takes it back.</li>
+    <li><b>Outlines</b>: the two arrows in the toolbar move a line of a list one level in or out (keyboard: Tab, Shift+Tab). The <b>▾</b> at the right of a heading folds up
+        everything under it, <b>▸</b> opens it again. Nothing is removed: folding is only how this device shows your notes.</li>
     <li><b>A− / A+</b> at the top make the text of the notes smaller or larger (this device).</li>
     <li>The toolbar: Title, Heading, Subheading and Body; <b>B</b> <i>I</i> <u>U</u> <s>S</s>; the marker (tap <b>A</b>: the colours stay open, so you can select other words and tap a colour again; ✕ removes it; <b>A</b> closes them);
         <b>Aa</b> for the colour of the text and the font (Serif, Rounded, Typewriter, Handwriting); bullets, numbers and a checklist (tap the circle to tick it off).
@@ -6481,9 +6639,11 @@ function noteParas(html, num = null) {
       }
       if (/^(DIV|P|H1|H2|H3)$/.test(tag)) { heading(tag); walk(c, fmt); cur = null; continue; }
       if (tag === "LI") {
-        const list = c.parentElement;
-        para("ListItem", list.classList.contains("checklist") ? (c.classList.contains("checked") ? "☑\t" : "☐\t")
-          : list.tagName === "OL" ? `${[...list.children].indexOf(c) + 1}.\t` : "•\t");
+        const list = c.parentElement, kind = listKind(list);
+        para("ListItem", `${listMark(c, ["•", "–"])}\t`);
+        cur.level = listDepth(c);
+        cur.list = kind === "check" && c.classList.contains("checked") ? "checked" : kind;
+        if (kind === "ol") { let top = list; for (let p = list; p; p = p.parentElement) if (p.tagName === "OL") top = p; cur.ol = top; }  // it counts on in there
         walk(c, fmt); cur = null; continue;
       }
       const f = { ...fmt };
@@ -6513,7 +6673,32 @@ function runXml(r) {
     .map((s) => (s ? `<w:t xml:space="preserve">${xml(s)}</w:t>` : "")).join("<w:tab/>")).join("<w:br/>");
   return `<w:r>${pr ? `<w:rPr>${pr}</w:rPr>` : ""}${body}</w:r>`;
 }
-const paraXml = (p) => `<w:p><w:pPr><w:pStyle w:val="${p.style}"/></w:pPr>${p.runs.map(runXml).join("")}</w:p>`;
+const paraXml = (p) => `<w:p><w:pPr><w:pStyle w:val="${p.style}"/>${p.numId ? `<w:numPr><w:ilvl w:val="${p.level}"/><w:numId w:val="${p.numId}"/></w:numPr>` : ""}</w:pPr>` +
+  `${p.runs.slice(p.numId ? 1 : 0).map(runXml).join("")}</w:p>`;
+/** Word's own lists, with levels (Tab and Shift+Tab work there). Gives the list items their list; returns numbering.xml. */
+function wordLists(paras, W) {
+  const levels = (mark) => [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => {
+    const [fmt, text, font] = mark(i);
+    return `<w:lvl w:ilvl="${i}"><w:start w:val="1"/><w:numFmt w:val="${fmt}"/><w:lvlText w:val="${text}"/><w:lvlJc w:val="left"/>` +
+      `<w:pPr><w:ind w:left="${567 + i * 425}" w:hanging="340"/></w:pPr>${font ? `<w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:eastAsia="${font}" w:cs="${font}" w:hint="default"/></w:rPr>` : ""}</w:lvl>`;
+  }).join("");
+  const kinds = [() => ["bullet", "•", "Calibri"], () => ["bullet", "☐", "Segoe UI Symbol"], () => ["bullet", "☑", "Segoe UI Symbol"]];
+  kinds[0] = (i) => ["bullet", ["•", "–"][i % 2], "Calibri"];
+  // numbers: 1. → a. → i., from the level the numbered list starts at
+  for (let from = 0; from < 5; from++) kinds.push((i) => [["decimal", "lowerLetter", "lowerRoman"][(i - from + 9) % 3], `%${i + 1}.`]);
+  const nums = [0, 1, 2], tops = new Map();
+  for (const p of paras) {
+    if (!p.list) continue;
+    p.level = Math.min(p.level, 8);
+    if (p.list !== "ol") { p.numId = { ul: 1, check: 2, checked: 3 }[p.list]; continue; }
+    if (!tops.has(p.ol)) { nums.push(3 + Math.min(p.level, 4)); tops.set(p.ol, nums.length); }  // every numbered list starts at 1
+    p.numId = tops.get(p.ol);
+  }
+  const restart = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => `<w:lvlOverride w:ilvl="${i}"><w:startOverride w:val="1"/></w:lvlOverride>`).join("");
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering ${W}>` +
+    kinds.map((k, i) => `<w:abstractNum w:abstractNumId="${i}"><w:multiLevelType w:val="hybridMultilevel"/>${levels(k)}</w:abstractNum>`).join("") +
+    nums.map((a, i) => `<w:num w:numId="${i + 1}"><w:abstractNumId w:val="${a}"/>${a > 2 ? restart : ""}</w:num>`).join("") + "</w:numbering>";
+}
 
 /** The outline as paragraphs [{style, runs}]: for Word and for the PDF. */
 function outlineParas(list) {
@@ -6539,6 +6724,7 @@ function outlineParas(list) {
 function outlineDocx(list) {
   const paras = outlineParas(list);
   const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+  const numbering = wordLists(paras, W);
   const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W}><w:body>${paras.map(paraXml).join("")}` +
     '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>';
   const style = (id, name, ppr, rpr, extra = "") => `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${name}"/>` +
@@ -6562,13 +6748,16 @@ function outlineDocx(list) {
     "[Content_Types].xml": '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
       '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' +
       '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
-      '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>',
+      '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>' +
+      '<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>',
     "_rels/.rels": '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
       '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
     "word/_rels/document.xml.rels": '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
-      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>',
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/></Relationships>',
     "word/document.xml": doc,
     "word/styles.xml": styles,
+    "word/numbering.xml": numbering,
   };
   const name = (list.name || "Outline").replace(/[\\/:*?"<>|]+/g, "-").trim();
   return new File([zipFiles(files)], `${name}.docx`, { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
@@ -6653,7 +6842,7 @@ function outlinePdf(list) {
       });
     }
     // into lines
-    const x0 = M + (st.indent || 0), avail = PW - M - x0, lines = [[]];
+    const x0 = M + (st.indent || 0) + (p.level || 0) * 18, avail = PW - M - x0, lines = [[]];
     let w = 0;
     for (const tk of toks) {
       let line = lines[lines.length - 1];

@@ -1061,3 +1061,20 @@ html.uncover[data-cover]::after { opacity: 0; transition: opacity .24s ease-out;
 .find-btn { display: inline-flex; align-items: center; justify-content: center; } body:not(.service) #note-find-btn { display: none; }  /* there: in the toolbar */
 .find-btn.on { color: var(--blue); border-color: var(--blue); }
 body.service .note-replace { display: none; }
+
+/* outlines: levels in lists, folding what is under a heading */
+.note-tools .lvl { display: inline-flex; align-items: center; justify-content: center; padding: 4px 8px; }
+@media (max-width: 900px) {  /* an upright iPad: two rows */
+  .note-tools .lvl, .note-tools [data-list], .note-tools .find-btn { padding: 4px 6px; }
+}
+.note-doc :is(ul, ol) :is(ul, ol) { margin: 0; }
+.note-doc ol ol { list-style-type: lower-alpha; } .note-doc ol ol ol { list-style-type: lower-roman; }
+.note-doc ol ol ol ol { list-style-type: decimal; } .note-doc ol ol ol ol ol { list-style-type: lower-alpha; }
+.note-doc :is(ul, ol) > ul.checklist { padding-left: 1.8em; }
+.note-editor .f-hide, .note-body > .f-hide { display: none; }
+.note-editor > .can-fold { position: relative; padding-right: 48px; }
+.note-editor > .can-fold[data-fold] { padding-right: 120px; }
+.note-editor > .can-fold::after { content: attr(data-mark); position: absolute; right: 0; top: 0; min-width: 40px; height: 1.3em; line-height: 1.3;
+  text-align: right; padding-right: 8px; box-sizing: border-box; color: var(--muted); cursor: pointer; white-space: nowrap;
+  user-select: none; -webkit-user-select: none; }
+.note-editor > .can-fold[data-fold]::after { color: var(--blue); font-size: 15px; line-height: 1.8; height: auto; }
