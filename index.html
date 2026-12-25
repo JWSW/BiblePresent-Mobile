@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=1.92">
+<link rel="stylesheet" href="style.css?v=1.93">
 <title>Bible Present Notetaker</title>
 <script>
 /* Opened to present, or back from presenting: covered until the page is complete (see cover() in app.js) */
@@ -140,6 +140,7 @@
         <p class="hint">Asking needs the access code of the Ask server (once on this device).</p>
         <div class="row"><input type="password" id="ask-code" placeholder="Access code" autocomplete="off"><button id="ask-code-ok" class="primary small">Save</button></div>
       </div>
+      <p id="ask-offline" class="ask-offline hidden" role="status"><b>No internet:</b> asking doesn't work now. You can still read your earlier chats.</p>
       <div id="ask-scope" class="seg ask-scope" role="group" aria-label="Where to look">
         <button type="button" data-scope="sermons">Sermons</button><button type="button" data-scope="bible">Bible</button><button type="button" data-scope="both">Both</button>
       </div>
@@ -369,6 +370,6 @@
 <div id="overlay" class="overlay hidden"><div class="dialog" id="dialog"></div></div>
 <div id="toast" role="status"></div>
 <div id="lost-bar" class="lost-bar hidden" role="alert"></div>
-<script src="app.js?v=1.92"></script>
+<script src="app.js?v=1.93"></script>
 </body>
 </html>

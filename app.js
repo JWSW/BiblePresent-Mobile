@@ -4470,7 +4470,8 @@ const HELP = [
     <li><b>＋ Add as note</b> puts the question and the answer in the list as a note; <b>Copy</b> copies them.</li>
     <li>The earlier chats on this device (the last 15): on the left when there is room, else under <b>Chats</b>. A tap opens one
         again, without asking again; ✕ forgets one.</li></ol>
-    <ul><li>Check what it says: an AI can be wrong. Read the paragraphs themselves before you use a quote.</li>
+    <ul><li>Asking needs internet. Without it, <b>↑</b> is grey; you can still read your earlier chats.</li>
+    <li>Check what it says: an AI can be wrong. Read the paragraphs themselves before you use a quote.</li>
     <li>Sent to the AI: your question, the earlier questions and answers of the same chat, and the paragraphs and verses found; nothing of your notes or lists.
         Verses are always sent from the SV, KJV or LSG. The text of a Bible you added yourself, like the HSV, never leaves this device.</li>
     <li>“All verses about …” gives the most important ones found, not surely every one. For every verse with a word: the search box in the Bible tab.</li>
@@ -4560,8 +4561,17 @@ const NOTEBOOK_URL = "https://notebook.google.com/notebook/c48021a1-6900-486f-8b
 const askUrl = () => store.get("askUrl", "") || SYNC_URL.replace("//bp-sync.", "//bp-ask.");
 async function askPost(body) {
   const model = store.get("askModel", "");  // chosen in the picker (otherwise the server's default)
-  const res = await fetch(`${askUrl()}/ask`, { method: "POST", headers: { "Content-Type": "application/json" },
-                                             body: JSON.stringify({ code: store.get("askCode", ""), ...(model ? { model } : {}), ...body }) });
+  // Wi-Fi without internet: the browser says it is online, and the request fails, or hangs (then: no longer than 40 s for
+  // the first, short step; an answer may take its time)
+  const stop = new AbortController(), timer = body.op === "terms" ? setTimeout(() => stop.abort(), 40000) : 0;
+  let res;
+  try {
+    res = await fetch(`${askUrl()}/ask`, { method: "POST", headers: { "Content-Type": "application/json" }, signal: stop.signal,
+                                           body: JSON.stringify({ code: store.get("askCode", ""), ...(model ? { model } : {}), ...body }) });
+  } catch (e) {
+    console.warn("Ask: no answer from the server:", e);
+    throw new Error(navigator.onLine ? "The Ask server can't be reached. Is there internet on this Wi-Fi?" : "The internet connection was lost. Try again when it is back.");
+  } finally { clearTimeout(timer); }
   const data = await res.json().catch(() => ({}));
   if (res.status === 403) { store.set("askCode", ""); throw new Error("The access code is not right. Enter it again."); }
   if (!res.ok) throw new Error(data.error || `The Ask server answered ${res.status}.`);
@@ -5280,6 +5290,12 @@ function renderAskScope() {
   $("ask-q").placeholder = ASK_SCOPES[scope].hint;
   for (const id of ["ask-precise-box", "ask-precise-info"]) $(id).classList.toggle("hidden", scope === "bible");  // about the sermons
 }
+/** Without a connection: said above the question, and what asks is grey. Earlier chats and typing go on. */
+function renderAskNet() {
+  const off = !navigator.onLine;
+  $("ask-offline").classList.toggle("hidden", !off);
+  for (const b of $("ask-pane").querySelectorAll("#ask-go, .chip, .ask-again")) b.disabled = off;
+}
 function renderAsk() {
   askPopClose();
   renderAskScope();
@@ -5308,7 +5324,7 @@ function renderAsk() {
     const card = el("div", "ask-card");
     if (askPending.error) {
       card.append(el("p", "ask-err", askPending.error));
-      const bar = el("div", "ask-bar"), again = el("button", "ghost small", "Try again"), drop = el("button", "ghost small", "Dismiss");
+      const bar = el("div", "ask-bar"), again = el("button", "ghost small ask-again", "Try again"), drop = el("button", "ghost small", "Dismiss");
       const q = askPending.question;
       const scope = askPending.scope;
       again.onclick = () => { askPending = null; askQuestion(q, scope); };
@@ -5319,6 +5335,7 @@ function renderAsk() {
     wrap.append(card);
     out.append(wrap);
   }
+  renderAskNet();
 }
 /** The last question at the top of the view (like a chat). */
 function askScroll() {
@@ -5329,7 +5346,7 @@ async function askQuestion(qIn, scope = askScope()) {
   const question = (typeof qIn === "string" ? qIn : $("ask-q").value).trim();
   if (!question || (askPending && !askPending.error)) return;
   if (!store.get("askCode", "")) { renderAsk(); return toast("First enter the access code."); }
-  if (!navigator.onLine) return toast("Asking needs internet.");
+  if (!navigator.onLine) return toast("No internet: asking doesn't work now.");
   if (!askChat) askChat = { id: Date.now().toString(36), turns: [] };
   $("ask-q").value = "";
   askGrow();
@@ -5425,6 +5442,8 @@ function initAsk() {
     try { localStorage.removeItem("bp.askHistory"); } catch { }
   }
   $("ask-go").onclick = () => askQuestion();
+  addEventListener("offline", renderAskNet);
+  addEventListener("online", () => { renderAskNet(); if (state.tab === "ask") { askUsageAt = 0; askUsageRefresh(); } });
   for (const b of $("ask-scope").querySelectorAll("button")) b.onclick = () => {
     store.set("askScope", b.dataset.scope);
     if (askPending || (askChat && askChat.turns.length)) renderAskScope(); else renderAsk();  // the examples go along
@@ -8782,6 +8801,7 @@ function setTab(tab) {
   $("ask-pane").classList.toggle("hidden", tab !== "ask");
   document.body.classList.toggle("tab-ask", tab === "ask");  // the bar of a selected passage: not over Ask
   if (tab === "ask") {
+    renderAskNet();
     askUsageRefresh();
     if (store.get("askCode", "") && navigator.onLine && "caches" in window) meaningLoad().catch(() => {});  // downloaded once, in the background
     meaningShow();

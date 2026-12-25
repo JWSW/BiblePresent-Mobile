@@ -1108,3 +1108,5 @@ body.service .note-replace { display: none; }
 .ask-a h4:first-child { margin-top: 8px; }
 .ask-verse { display: block; margin: 6px 0 8px; padding: 2px 0 2px 12px; border-left: 3px solid var(--blue); }
 .ask-verse sup, .ask-pop-text sup { color: var(--muted); font-size: 11px; }
+.ask-offline { margin: 8px 0 0; padding: 8px 12px; border-left: 3px solid var(--coral); border-radius: 6px; background: var(--field); font-size: 14px; }
+#ask-go:disabled, #ask-pane .chip:disabled, .ask-again:disabled { opacity: .4; cursor: default; }
