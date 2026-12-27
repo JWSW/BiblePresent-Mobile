@@ -454,6 +454,14 @@ function el(tag, cls, text) {
   if (text !== undefined) e.textContent = text;
   return e;
 }
+/** In front of a row, instead of its number: not on the screen (a note, a study-only passage). A crossed-out eye. */
+const HIDDEN_ICON = `<svg class="ic" width="18" height="18" aria-hidden="true"><use href="#i-hidden"/></svg>`;
+function hiddenMark(num) {
+  num.innerHTML = HIDDEN_ICON;
+  num.classList.add("off");
+  num.setAttribute("role", "button");
+  num.setAttribute("aria-label", "Not on the screen. Tap to show it");
+}
 const bibleLang = () => (BIBLES.find((b) => b.id === state.bibleId) || BIBLES[0]).lang;
 const bookName = (b, lang) => NAMES[lang || bibleLang()][b];
 const range = (v1, v2) => (v2 && v2 !== v1 ? `${v1}-${v2}` : `${v1}`);
@@ -1972,7 +1980,9 @@ function renderList() {
         if (noteSession && noteSession.all) reopenAllNotes();
       });
     };
-    const numEl = el("span", "num", isNote(it) ? (onScreen(it) ? ++num : "—") : it.study ? "—" : ++num);
+    const shown = isNote(it) ? onScreen(it) : !it.study;
+    const numEl = el("span", "num", shown ? ++num : "");
+    if (!shown) hiddenMark(numEl);
     if (isNote(it)) {
       numEl.classList.add("num-toggle", "note-toggle");
       numEl.title = onScreen(it) ? "Shown on the screen as text. Tap to keep it as a note only"
@@ -1982,7 +1992,7 @@ function renderList() {
         if (!it.screen && !noteText(it.text)) return toast("Write the note first: then it can be shown on the screen.");
         if (it.screen) delete it.screen; else { it.screen = true; it.tid = it.tid || newTid(); }
         saveLists(); renderList();
-        toast(it.screen ? "This note is shown on the screen as text (tap its number to change)" : "This note is a note only again: not on the screen (tap — to change)");
+        toast(it.screen ? "This note is shown on the screen as text (tap its number to change)" : "This note is a note only again: not on the screen (tap the crossed-out eye to change)");
       };
     } else {
       numEl.classList.add("num-toggle");
@@ -1992,7 +2002,7 @@ function renderList() {
         e.stopPropagation();
         if (it.study) delete it.study; else it.study = true;
         saveLists(); renderList();
-        toast(it.study ? `Study only: ${itemLabel(it)} is not shown on the screen (tap — to change)` : `${itemLabel(it)} is shown on the screen again`);
+        toast(it.study ? `Study only: ${itemLabel(it)} is not shown on the screen (tap the crossed-out eye to change)` : `${itemLabel(it)} is shown on the screen again`);
       };
     }
     li.append(grip, numEl, body, ...buttons, del);
@@ -4780,10 +4790,10 @@ const HELP = [
     <li><b>My lists</b> shows all of them, the last changed first, with their passages and the start of the notes.
         Find one by its name, a passage or words from a note, and tap it to continue with it. The box at the top switches quickly too.</li>
     <li><b>Delete</b> deletes the list shown; <b>Undo</b> brings it back, and ⋯ → Recently deleted keeps it for 30 days.</li>
-    <li><b>Study only</b>: tap a passage's <b>number</b> to keep it in the list and your notes, but not on the laptop's screen (it shows —).
-        It does not go to the laptop's service list (nor in the file or text for the laptop), and comes back with your list. Tap — to show it on the screen again.</li>
+    <li><b>Study only</b>: tap a passage's <b>number</b> to keep it in the list and your notes, but not on the laptop's screen (it shows ${HIDDEN_ICON}).
+        It does not go to the laptop's service list (nor in the file or text for the laptop), and comes back with your list. Tap the crossed-out eye to show it on the screen again.</li>
     <li><b>A note on the screen</b>: a note between the passages (＋ Note) can be shown on the laptop's screen as text, e.g. a welcome or the
-        songs. A note shows <b>—</b> in front of it, like a study-only passage; tap it and the note gets a number and goes to the laptop like a passage (“Text · …”).
+        songs. A note shows ${HIDDEN_ICON} in front of it, like a study-only passage; tap it and the note gets a number and goes to the laptop like a passage (“Text · …”).
         Its bold, italic, underline, text colours and marker go along (headings show as normal text). A long note is shown in parts, like a long paragraph.
         Tap the number to make it only a note again.</li>
     <li><b>The dividers</b> between the parts (e.g. between the sermons and their paragraphs, and before the list) can be dragged
@@ -4938,7 +4948,7 @@ const HELP = [
         With the notes open, tapping an item to present it goes to that passage in the notes,
         and so does tapping a study-only item.</li>
     <li>During presenting you can still change what goes on the screen: tap an item's <b>number</b> to take it off the laptop's list
-        (it stays in your notes as study only, —); tap <b>—</b> to put it back in its place, or to show a note as text.
+        (it stays in your notes as study only, ${HIDDEN_ICON}); tap the crossed-out eye to put it back in its place, or to show a note as text.
         <b>✎</b> at a note on the screen changes its text; the laptop shows the change straight away.
         Every row can be dragged by <b>⠿</b>, the notes and study-only passages too.</li>
     <li><b>‹ Back to notetaker</b> (at the top left) brings the list back, with the changes and your notes.</li>
@@ -8666,7 +8676,8 @@ function renderRemote(fromLaptop = false) {
       body.append(el("div", "label", itemLabel(w.note)), el("div", "snip", "Study only: not on the screen"));
       if (w.note.note) body.append(noteLine(w.note.note, () => openConsoleNote(w, w.note)));
       body.onclick = () => showItem(w.note);  // on the left (or there in All notes)
-      const n = el("span", "num num-toggle", "—");
+      const n = el("span", "num num-toggle");
+      hiddenMark(n);
       n.title = "Study only: not on the laptop's screen. Tap to add it to the laptop's list here";
       n.onclick = (e) => { e.stopPropagation(); consoleOnScreen(w); };
       li.append(consoleGrip(li, ul), n, body, consoleDel(w));
@@ -8681,7 +8692,7 @@ function renderRemote(fromLaptop = false) {
       body.onclick = () => openConsoleNote(w, w.note);
       const n = el("span", "num", "");
       if (!w.orphan) {
-        n.textContent = "—";
+        hiddenMark(n);
         n.classList.add("num-toggle", "note-toggle");
         n.title = "Tap to show this note on the laptop's screen, as text";
         n.onclick = (e) => { e.stopPropagation(); consoleOnScreen(w); };

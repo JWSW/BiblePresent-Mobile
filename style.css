@@ -293,7 +293,10 @@ body.sel-on.addbar-at-top .browse .scroll { padding-top: var(--addbar-space, 80p
 #list-items li.study { background: repeating-linear-gradient(135deg, transparent 0 10px, var(--field) 10px 20px); }
 #list-items li.study .num { color: var(--muted); }
 #list-items li.study .label { color: var(--muted); }
-#list-items .num.note-toggle { color: var(--muted); font-weight: 400; opacity: .55; }
+#list-items .num.note-toggle { color: var(--muted); font-weight: 400; opacity: .8; }
+#list-items .num.off { display: grid; place-items: center; align-self: center; min-width: 18px; padding-left: 0; padding-right: 0; }
+body:not(.service) #list-items .num.off svg { width: 16px; height: 16px; margin-right: 3px; }
+body.service #list-items .num.off { min-width: 40px; }
 #list-items li.note.screen { box-shadow: inset 3px 0 0 var(--coral); }
 #list-items li.note.screen .num { color: var(--coral); font-weight: 800; opacity: 1; }
 #list-items .screen-tag { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--coral); margin-top: 2px; }
