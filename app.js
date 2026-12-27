@@ -1926,10 +1926,14 @@ function showMyLists() {
     d.querySelector("#ml-close").onclick = closeDialog;
   });
 }
-function renderList() {
+let listTop = 0;  // where the list was scrolled to (on a phone it can be drawn again while Browse is open)
+/** at: the row whose number was tapped. The row you look at stays where it is; another list starts at its top. */
+function renderList(at = null) {
   if (conn.info) return renderRemote();
   if (dragging) return;  // redrawn when the drag ends
-  const list = currentList(), ul = $("list-items");
+  const list = currentList(), ul = $("list-items"), same = ul._list === list.id;
+  const back = same ? listPlace(at) : () => { ul.scrollTop = listTop = 0; };
+  ul._list = list.id;
   ul.innerHTML = "";
   let num = 0;
   list.items.forEach((it, i) => {
@@ -1938,6 +1942,7 @@ function renderList() {
       fillSnippet(it);
     }
     const li = el("li", isNote(it) ? (onScreen(it) ? "note screen" : "note") : it.study ? "study" : "");
+    li._it = it;
     li.classList.toggle("editing", (!!noteSession && noteSession.target === it) || (!!fmtSession && fmtSession.item === it));
     const grip = el("span", "grip", "⠿");
     grip.title = "Drag to change the order";
@@ -1991,7 +1996,7 @@ function renderList() {
         e.stopPropagation();
         if (!it.screen && !noteText(it.text)) return toast("Write the note first: then it can be shown on the screen.");
         if (it.screen) delete it.screen; else { it.screen = true; it.tid = it.tid || newTid(); }
-        saveLists(); renderList();
+        saveLists(); renderList(i);
         toast(it.screen ? "This note is shown on the screen as text (tap its number to change)" : "This note is a note only again: not on the screen (tap the crossed-out eye to change)");
       };
     } else {
@@ -2001,7 +2006,7 @@ function renderList() {
       numEl.onclick = (e) => {
         e.stopPropagation();
         if (it.study) delete it.study; else it.study = true;
-        saveLists(); renderList();
+        saveLists(); renderList(i);
         toast(it.study ? `Study only: ${itemLabel(it)} is not shown on the screen (tap the crossed-out eye to change)` : `${itemLabel(it)} is shown on the screen again`);
       };
     }
@@ -2009,6 +2014,7 @@ function renderList() {
     ul.appendChild(li);
   });
   $("list-empty").classList.toggle("hidden", list.items.length > 0);
+  back();
   $("mode-count").textContent = num || "";
   renderLists();
 }
@@ -6046,8 +6052,11 @@ function startDrag(e, li, grip, onDrop) {
       li.classList.remove("dragging");
       ul.classList.remove("sorting");
       dragging = false;
+      const top = ul.scrollTop;  // exactly there: not along with the row that was dragged
       if (to !== from) onDrop(from, to);
       renderList();
+      listTouch.own = Date.now();
+      ul.scrollTop = top;
     }, 190);
   };
   window.addEventListener("pointermove", move, { passive: true });
@@ -8593,9 +8602,9 @@ function listPlace(n = null) {
   const tops = rows.map((li) => li.getBoundingClientRect()), seen = (i) => tops[i] && tops[i].bottom > b.top + 4 && tops[i].top < b.bottom - 4;
   let i = n !== null && seen(n) ? n : rows.findIndex((li, j) => li.classList.contains("live") && seen(j));
   if (i < 0) i = Math.max(0, tops.filter((r) => r.top <= b.top + b.height * 0.3).length - 1);
-  const y = tops[i].top, id = i === n ? null : rows[i].dataset.id;
+  const y = tops[i].top, id = i === n ? null : rows[i].dataset.id, it = rows[i]._it;  // _it: the notetaker's rows
   return () => {
-    const row = (id && [...ul.children].find((li) => li.dataset.id === id)) || ul.children[i];
+    const row = (it && [...ul.children].find((li) => li._it === it)) || (id && [...ul.children].find((li) => li.dataset.id === id)) || ul.children[i];
     const by = row ? row.getBoundingClientRect().top - y : 0;
     if (Math.abs(by) >= 1) { listTouch.own = Date.now(); ul.scrollTop += by; }
   };
@@ -9423,7 +9432,9 @@ function setTab(tab) {
   paintSelection();
 }
 function setMode(mode) {
+  const ul = $("list-items"), top = listTop;
   $("layout").dataset.mode = mode;
+  if (mode === "list" && !conn.info && Math.abs(ul.scrollTop - top) >= 1) ul.scrollTop = top;  // a phone: as you left it
   for (const b of document.querySelectorAll(".mode-switch button")) b.classList.toggle("active", b.dataset.mode === mode);
 }
 
@@ -9608,6 +9619,7 @@ async function init() {
   initNoteFind();
   initFormatPane();
   initSplitters();
+  $("list-items").addEventListener("scroll", (e) => { if (e.target.clientHeight) listTop = e.target.scrollTop; }, { passive: true });
   $("list-select").onchange = (e) => { closeNoteEditor(); closeFormat(); state.current = e.target.value; saveLists(); renderList(); };
   $("list-name").addEventListener("input", (e) => { currentList().name = e.target.value; saveLists(); renderLists(); });
   $("list-new").onclick = () => { closeNoteEditor(); const l = newList(); state.lists.push(l); state.current = l.id; saveLists(); renderList(); $("list-name").focus(); };
