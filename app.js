@@ -885,12 +885,36 @@ function cleanText(t) {
 }
 function sermonTitle(code, lang) {
   const info = state.sermonIndex[code] || {};
-  return ((lang && info[lang]) || sermonInfo(info) || [""])[0];
+  return ((lang && (info[lang] || (moreTitles[lang] || {})[code])) || sermonInfo(info) || [""])[0];
 }
 /** [title, place, date] of an index entry: in the language last chosen, else the first language shown that has it. */
 function sermonInfo(info, lang = state.sermonLang) {
   return info[lang] || SERMON_LANGS.map((l) => info[l]).find(Boolean) || Object.values(info)[0];
 }
+/** The titles of the sermons in one more language (All notes or an outline in French, say, while the laptop or this device
+    only has the lists in Dutch and English). Kept for a month, so they are also there without internet. */
+const titlesTried = new Set();
+async function loadTitles(lang) {
+  if (titlesTried.has(lang)) return false;
+  titlesTried.add(lang);
+  const key = `titles.${lang}`, kept = store.get(key, null), had = kept && kept.data;
+  let data = had;
+  if (!had || Date.now() - kept.t > 30 * 24 * 3600 * 1000) {
+    try {
+      data = {};
+      for (const s of await api(`${lang}/sermons`)) data[s.dateCode.toUpperCase()] = [s.title, s.location, s.date];
+      store.set(key, { t: Date.now(), data });
+    } catch (e) {
+      blog(`titles of the sermons (${lang}): not loaded (${(e && e.message) || e})`);
+      if (!had) { setTimeout(() => titlesTried.delete(lang), 60000); return false; }
+      data = had;
+    }
+  }
+  if (conn.info && sermonIndexReady) await sermonIndexReady;  // it would take the place of this
+  moreTitles[lang] = data;
+  return true;
+}
+const moreTitles = {};  // language → {code: [title, place, date]}
 let sermonIndexReady = null;  // connected: done when the laptop's list of sermons is here (see loadSermonParas)
 function loadSermonIndex() {
   const job = readSermonIndex();
@@ -3430,6 +3454,8 @@ function notesLangNeeds(s, lang) {
   const bibles = [], sermons = [];
   const once = (key, job, into = bibles) => { if (!langTried.has(key)) { langTried.add(key); into.push(job()); } };
   if (!verseTables) once("tables", loadVerseTables);
+  const titles = mhLang(lang), sermonItems = s.sessions.map((n) => n.passage).filter((it) => it && it.kind === "sermon");
+  if (!moreTitles[titles] && !titlesTried.has(titles) && sermonItems.some((it) => !(state.sermonIndex[String(it.code).toUpperCase()] || {})[titles])) bibles.push(loadTitles(titles));
   for (const n of s.sessions) {
     const it = n.passage;
     if (!it) continue;
@@ -4893,7 +4919,7 @@ const HELP = [
        this device: tap <i>Not connected</i>.</li>
     <li><b>Connected or not?</b> The box at the top right says so, always in the same place: grey <i>Not connected</i>, green <i>Connected</i> with the laptop's name.</li>
     <li><b>Several iPads or phones:</b> one of them has control. Connecting while another one is presenting? You see its name, and choose
-       <b>Follow along</b> or <b>Take over</b>. After taking over, what the other one put on the screen stops (from Bible Present 1.9.0 on). (Without that question, a setting on the laptop, the last one that connects has control.) Who follows along (yellow) can always tap <b>Take control</b>.
+       <b>Follow along</b> or <b>Take over</b>. After taking over, what the other one put on the screen stops (from Bible Present 1.9.0 on). (Without that question, a setting on the laptop, the last one that connects has control.) Who follows along (yellow) can look around freely; <b>Go to live</b> at the top goes to what is on the screen now, and <b>Take control</b> takes over. When the list of the other one is another list than yours, your own list and notes are kept out of it; what you write meanwhile comes at the end of your list. The laptop shows the names of the connected devices: to change yours, tap the name of the laptop at the top.
        When another device put its list on the laptop, your own list stays as it is on your iPad.</li>
     <li><b>Display view</b>: for during the service; the iPad starts in it when you connect. Your notes on the left to read along, the list on the right: tap an item
        or a note to go there. Nothing can be removed, moved or changed by accident. <b>Hide notes</b> gives the Bible and the sermons,
@@ -6507,7 +6533,7 @@ function passageFold(it, sub, key, itemId = null, who = itemId) {
       const key2 = k || (bible ? `${w.c}:${n}` : String(n)), p = passageP("", it, src, n, t, key2, true);
       const at = !bible ? [null, +n] : own ? own.get(key2) : [w.c, +key2.split(":")[1]];
       place(p, at, at && within(at[1]));
-      if (!bible && conn.info && itemId !== null) markParts(p, t, partsOf(it.code, +n));
+      if (!bible && conn.info && itemId !== null) markParts(p, t, partsOf(it.code, +n), cutsOf(it.code, +n, src));
       box.append(p);
     }
     if (under) { const sw = el("div", "pf-strongs"); box.append(sw); strongsIn(sw); }
@@ -6613,7 +6639,13 @@ const partsOf = (code, num) => {
   const all = conn.parts || {}, k = Object.keys(all).find((x) => x.toUpperCase() === String(code).toUpperCase());
   return (k && all[k][num]) || 1;
 };
-/** Where the laptop cuts a text into parts: how many letters (without spaces) come before each cut. The same rule as
+/** The laptop's own cuts for a paragraph in this language (with two languages on the screen it cuts them together, so that
+    each part says the same); null: not known (yet), then partCuts below. */
+const cutsOf = (code, num, lang) => {
+  const all = conn.cuts || {}, k = Object.keys(all).find((x) => x.toUpperCase() === String(code).toUpperCase());
+  return (k && all[k][num] && all[k][num][lang]) || null;
+};
+/** Where the laptop cuts a text on its own into parts: how many letters (without spaces) come before each cut. The same rule as
     split_paragraph in sermons.py: at the end of a sentence near the even share, else after ; or :, else after a comma. */
 function partCuts(text, parts) {
   const words = text.match(/\S+\s*/g) || [], close = "[\"'”’»)\\]]*$";
@@ -6635,9 +6667,9 @@ function partCuts(text, parts) {
   }
   return cuts.map((c) => words.slice(0, c).join("").replace(/\s+/g, "").length);
 }
-function markParts(p, text, parts) {
+function markParts(p, text, parts, known = null) {
   if (parts < 2) return;
-  const body = p.lastElementChild, cuts = partCuts(text, parts), nodes = [];
+  const body = p.lastElementChild, cuts = known || partCuts(text, parts), nodes = [];
   const letter = (part) => {
     const b = el("button", "pt", "abcdefghijklmnopqrstuvwxyz"[part] || "·");
     b.type = "button";
@@ -7242,6 +7274,7 @@ async function prepareExport(list) {
   const lang = exportLang(), jobs = [];
   for (const it of passages(list.items)) {
     if (it.kind === "sermon") jobs.push(loadSermonParas(it), lang ? loadSermonParas(it, mhLang(lang)) : null);
+    if (it.kind === "sermon" && lang && !(state.sermonIndex[String(it.code).toUpperCase()] || {})[mhLang(lang)]) jobs.push(loadTitles(mhLang(lang)));
   }
   const target = lang && bibleFor(lang);
   exportWait = target && !bibleCache[target.id] ? `Loading the ${target.id} for ${EXPORT_LANGS[lang]}… until then the texts are as on this device.` : "";
@@ -7901,6 +7934,7 @@ async function initConnected(info) {
   try { again = sessionStorage.getItem("bp.here") === "1"; sessionStorage.setItem("bp.here", "1"); } catch { /* private mode */ }
   conn.fresh = !again || ["ret", "handoff", "pin"].some((k) => h.get(k));
   if (h.get("dev")) store.set("deviceName", h.get("dev").slice(0, 40));
+  conn.askName = !h.get("dev") && !realName(myName()) && !store.get("nameAsked", false);
   if (conn.fresh) store.set("serviceView", true);
   history.replaceState(null, "", location.pathname);  // keep the code etc. out of the address bar
   conn.token = store.get("token", null);
@@ -7959,6 +7993,7 @@ function applyState(s) {
   if (reloadAsked(s.reload)) return;
   if (s.web && appVersion() && s.web !== appVersion()) reloadWhenQuiet(s.web);
   if (conn.claiming && s.controller && s.controller.sid === deviceId()) conn.claiming = false;
+  checkForeign(s);
   paintControl();
   try {
     renderRemote(true);
@@ -7975,10 +8010,17 @@ function afterState(s) {
   else if (conn.asked && s.refused && s.refused.sid === me && s.refused.ask === conn.asked) {
     conn.asked = null;
     conn.claiming = false;
+    if (c) checkForeign(s);
     paintControl();
+    renderRemote(true);
     if (c) askTakeControl(true); else takeControl();  // the other one just left
   } else if (conn.asked && conn.askFailed) takeControl(false, true);
   if (conn.asked) return;
+  if (conn.askName && $("overlay").classList.contains("hidden") && !document.documentElement.dataset.cover) {
+    conn.askName = false;
+    store.set("nameAsked", true);
+    askName(true);
+  }
   if (conn.handoff) sendHandoff();
   if (!conn.handoff && !conn.sending && (!conn.sentList || s.list_from === me)) settle();
 }
@@ -7987,10 +8029,11 @@ async function loadParts(v) {
   conn.partsV = v;
   try {
     const res = await fetch("api/parts", { cache: "no-store", headers: { "X-BP-Token": conn.token || "" } });
-    const d = await res.json(), had = JSON.stringify(conn.parts || {});
+    const d = await res.json(), had = JSON.stringify([conn.parts || {}, conn.cuts || {}]);
     conn.partsV = d.v;
     conn.parts = d.parts || {};
-    if (JSON.stringify(conn.parts) === had || !noteSession) return;
+    conn.cuts = d.cuts || {};
+    if (JSON.stringify([conn.parts, conn.cuts]) === had || !noteSession) return;
     const open = [...$("note-body").querySelectorAll("details.passage-full[open]")].filter((x) => x._sermon);
     if (open.length) keepNotesPlace(() => { for (const x of open) x._fill(); });
   } catch { conn.partsV = null; }  // with the next news again
@@ -8074,7 +8117,7 @@ document.addEventListener("visibilitychange", () => {  // the time with the scre
 function openStream() {
   if (conn.events) conn.events.close();
   blog("live updates: (re)connecting");
-  conn.events = new EventSource(`api/events?token=${encodeURIComponent(conn.token)}`);
+  conn.events = new EventSource(`api/events?token=${encodeURIComponent(conn.token)}&sid=${encodeURIComponent(deviceId())}`);
   conn.events.onopen = () => blog("live updates: open");
   conn.events.onmessage = (e) => applyState(JSON.parse(e.data));
   conn.events.addEventListener("ping", (e) => {
@@ -8108,6 +8151,7 @@ function startConnected() {
   if (!conn.tapsWatched) { conn.tapsWatched = true; watchTaps(); watchDetail(); }
   autoSendLog();
   if (logDetail()) blog("detailed log: on");
+  sayHello();
   takeControl(!conn.fresh || !!conn.restore, true);  // someone else presenting: asked first (see afterState)
   openStream();
   refreshState();
@@ -8130,6 +8174,33 @@ function startConnected() {
   loadSermonIndex();
   if (conn.backup) sendBackup();
   if (conn.restore) showLaptopBackups();
+}
+
+/** The laptop shows which devices are connected: the name of this one. */
+function sayHello() {
+  fetch("api/hello", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json", "X-BP-Token": conn.token || "" },
+                       body: JSON.stringify({ sid: deviceId(), name: myName() }) }).catch(() => {});
+}
+/** The name of this device. A web app can't read the name from the iPhone's or iPad's own Settings, so it is asked: once,
+    when it came straight from the laptop's QR code (from the notetaker, the name is in the pop-up there). */
+function askName(first = false) {
+  showDialog(`<h2>${first ? "What is this device called?" : "Name of this device"}</h2>
+    <p>The laptop and the other devices show this name, for example “iPhone Tom”.
+      ${first ? "An app like this can't read the name in Settings." : ""}</p>
+    <input id="dn-name" type="text" autocomplete="off" maxlength="30" value="${esc(realName(myName()))}" placeholder="${esc(guessDevice())} …">
+    <div class="buttons"><button id="dn-cancel" class="ghost">${first ? "Not now" : "Cancel"}</button><button id="dn-ok" class="primary">Save</button></div>`, (d) => {
+    const input = d.querySelector("#dn-name");
+    const go = () => {
+      store.set("deviceName", input.value.trim().slice(0, 30));
+      closeDialog();
+      sayHello();
+      if (inControl() && theController()) takeControl(true);  // its new name for the others
+    };
+    d.querySelector("#dn-cancel").onclick = closeDialog;
+    d.querySelector("#dn-ok").onclick = go;
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+    if (!first) input.focus();
+  });
 }
 
 async function sendBackup() {
@@ -8275,7 +8346,7 @@ function askTakeControl(connecting = false) {
     }
     conn.handoff = null;
   }
-  const items = consolePlan().map(fromPlan), own = otherList() ? screenItems(items) : [];
+  const items = ownPlan().map(fromPlan), own = otherList() ? screenItems(items) : [];
   const c = theController() || {}, who = realName(c.name);
   const others = who || (c.name ? `Another device (${c.name})` : "Another device");
   showDialog(`<h2>${connecting ? `${esc(others)} is presenting` : who ? `Take control from ${esc(who)}?` : "Take control?"}</h2>
@@ -8295,10 +8366,48 @@ function paintControl() {
   const mine = inControl(), c = theController();
   document.body.classList.toggle("following", !mine);
   $("control-bar").classList.toggle("hidden", mine);
-  if (!mine) $("control-text").innerHTML = `<b>${esc(whoControls())} has control</b>You follow along.`;
+  if (!mine) $("control-text").innerHTML = `<b>${esc(whoControls())} has control</b>${isForeign() ? "You follow along. Your own list and notes are kept." : "You follow along."}`;
+  paintGoLive();
   if (conn.wasMine !== undefined && conn.wasMine !== mine) blog(mine ? "this device has control" : `${c.name} has control now`);
   conn.wasMine = mine;
   paintConn();
+}
+/** Following along: a button at the top to where the screen is now. */
+function paintGoLive() {
+  const L = conn.remote && conn.remote.live;
+  $("golive-btn").classList.toggle("hidden", inControl() || !L || !L.pos || !L.ref);
+  if (L && L.ref) $("golive-btn").title = `Go to what is on the screen: ${L.ref}`;
+}
+/** To the verse or paragraph (part) that is on the screen: in the notes when they are open, else in the Bible or Sermons; and
+    in the list. Once: after it you look around as before. */
+async function goToLive() {
+  const r = conn.remote, L = r && r.live;
+  if (!L || !L.pos) return toast("Nothing is on the screen.");
+  blog(`go to live: ${L.ref}`);
+  const row = $("list-items").querySelector(`li[data-id="${L.item || L.around}"]`);
+  if (row) { listTouch.own = Date.now(); scrollInList(row, "nearest"); flashNote(row); }
+  if ($("layout").dataset.mode === "list" && matchMedia("(max-width: 760px)").matches) return;  // a phone, looking at the list
+  const who = L.item || L.around, body = $("note-body");
+  if (noteSession && noteSession.all && who) {
+    if (document.activeElement && body.contains(document.activeElement)) document.activeElement.blur();
+    const d = [...body.querySelectorAll("details.passage-full")].find((x) => x._who === who);
+    if (!d) return void scrollNotesTo(who);  // a note shown as text
+    // outside the item: in the chapter around it, when that can open here; else on the left (below)
+    const elsewhere = () => { closeNoteEditor(); setMode("browse"); return followLive(L.pos); };
+    if (!L.item && !d._out(L.pos) && !d._isWhole()) return elsewhere();
+    if (!d.open) d.open = true;
+    for (let i = 0; i < 40; i++) {  // its text may still have to come
+      paintLive();
+      const p = [...d.querySelectorAll("p.live-verse")].find((x) => x.getBoundingClientRect().height);
+      if (p) { if (body._glideStop) body._glideStop(); return glideTo(body, spotIn(body, p.querySelector(".pt.on") || p, 0.25)); }
+      await new Promise((ok) => setTimeout(ok, 100));
+      if (!d.isConnected) return;
+    }
+    return L.item ? void scrollNotesTo(who) : elsewhere();
+  }
+  if (noteSession) closeNoteEditor();
+  if (L.pos.kind !== "text") setMode("browse");
+  followLive(L.pos);
 }
 /** At the top, always in the same place: is this device connected to a laptop? */
 function paintConn() {
@@ -8324,7 +8433,7 @@ function askBackToLists() {
 function backToLists() {
   const list = conn.retList || {};
   // another device (or the laptop) put another list there: that one must not take the place of this iPad's own list
-  const items = otherList() ? consolePlan() : wovenItems(conn.remote ? conn.remote.service : [], consolePlan());
+  const items = [...(otherList() || isForeign() ? ownPlan() : wovenItems(conn.remote ? conn.remote.service : [], ownPlan())), ...notesFromFollowing()];
   try {  // the other devices need not ask for control then
     fetch("api/cmd", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json", "X-BP-Token": conn.token || "" },
                        body: JSON.stringify({ action: "release_control", sid: deviceId(), seq: Date.now() }) }).catch(() => {});
@@ -8333,7 +8442,57 @@ function backToLists() {
                                                  backedUp: store.get("backedUp", 0) })}`,
           "Back to the notetaker…", navigator.onLine ? "" : "No internet: the notetaker did not open.");
 }
-const consolePlan = () => (conn.retList && conn.retList.plan) || [];
+const ownPlan = () => (conn.retList && conn.retList.plan) || [];
+/** Following along with a list that is not this device's own: its own list and notes stay out of it. What is written
+    meanwhile goes into a list of its own (retList.other.plan), and comes along at the end of this device's list. */
+const isForeign = () => !!(conn.retList && conn.retList.other && conn.retList.other.on);
+const consolePlan = () => (isForeign() ? conn.retList.other.plan : ownPlan());
+function setPlan(plan) {
+  if (isForeign()) conn.retList.other.plan = plan; else conn.retList.plan = plan;
+  store.set("returnList", conn.retList);
+}
+/** Mostly the same passages (the same list on two devices of one person, or a shared one)? Then the notes belong with it. */
+function sameList(service, plan) {
+  const own = plan.filter(onScreen).length, same = weave(service, plan).filter((w) => w.item && w.planned).length;
+  return same * 2 >= service.length || (own >= 3 && same * 2 >= own);
+}
+/** After each news: whose list is this? Decided when another device has control, and again when another list comes; it
+    stays so until this device has control itself. */
+function checkForeign(s) {
+  const c = s.controller, me = deviceId(), was = isForeign(), L = conn.retList, o = L && L.other;
+  if (conn.claiming || (c && c.sid === me)) {
+    if (o && o.on) { o.on = false; delete o.from; store.set("returnList", L); }
+  } else if (c && L && ownPlan().length && !(s.service || []).length && !o) return;  // no list there yet
+  else if (c && L && ownPlan().length) {
+    const from = `${s.list_from || ""} ${s.list_name || ""}`;
+    if (!o || o.from !== from) {
+      const on = (s.list_from !== me || !!L.notSent) && !sameList(s.service, ownPlan());
+      L.other = { plan: (o && o.plan) || [], name: s.list_name || "", from, on };
+      store.set("returnList", L);
+    }
+  }
+  if (isForeign()) {  // each passage of that list can have a note; what is there already stays the same object
+    const o = L.other, woven = weave(s.service, o.plan);
+    if (woven.some((w) => w.item && !w.planned) || woven.some((w) => w.orphan)) {
+      o.plan = woven.map((w) => (w.item ? w.planned || toPlan(fromService(w.item)) : w.note));
+      store.set("returnList", L);
+    }
+  }
+  if (isForeign() !== was) {
+    blog(isForeign() ? "following with another list: own notes are kept out of it" : "own list and notes again");
+    conn.listKey = null;
+    if (noteSession && noteSession.all && !$("note-body").contains(document.activeElement)) setTimeout(() => reopenAllNotes(), 0);
+  }
+}
+/** What was written while following with another list, as notes at the end of this device's own list. */
+function notesFromFollowing() {
+  const o = conn.retList && conn.retList.other;
+  const out = !o ? [] : o.plan.filter((n) => (isNote(n) ? !n.screen && noteText(n.text) : noteText(n.note || "")))
+    .map((n) => (isNote(n) ? planNote(n) : { kind: "note", text: `<h3>${esc(itemLabel(n))}</h3>${noteHtml(n.note)}` }));
+  if (out.length) out.unshift({ kind: "note", text: `<h2>${esc(`Notes while following${o.name ? `: ${o.name}` : ""}`)}</h2>` });
+  return out;
+}
+const listName = () => (isForeign() ? conn.retList.other.name : conn.retList && conn.retList.name) || "Service list";
 /** Notes in the console: edited here, kept on this iPad until going back to the lists. */
 function consoleNote(w) {
   if (w.item && w.item.kind === "text" && w.planned) {  // a note shown as text: the note itself is what is shown
@@ -8368,8 +8527,7 @@ function addConsoleNote() {
   if (!conn.remote) return;
   if (!conn.retList) conn.retList = { id: newList().id, name: "", plan: [] };  // connected without a list: the notes start one
   const n = { kind: "note", text: "" };
-  conn.retList.plan = consolePlan().concat(n);
-  store.set("returnList", conn.retList);
+  setPlan(consolePlan().concat(n));
   renderRemote();
   const w = weave(conn.remote.service, consolePlan()).find((x) => x.note === n);
   if (w) editConsoleNote(w);
@@ -8398,7 +8556,7 @@ function openAllConsoleNotes(go = true, toNote = false) {  // go: false = drawn 
   notesReturn = null;
   blog("All notes: open");
   openNoteEditor({ all: true, title: "Notes", scrollTo, toNote, sessions: weave(conn.remote.service, consolePlan()).map(consoleNote),
-                   exportList: () => ({ name: (conn.retList && conn.retList.name) || "Service list",
+                   exportList: () => ({ name: listName(),
                                         items: wovenItems(conn.remote.service, consolePlan()).map(fromPlan) }) });
 }
 
@@ -8475,6 +8633,7 @@ function renderRemote(fromLaptop = false) {
   } else if (opened) followInNotes(r.live.item, conn.noteItem, true);
   if (r.live.item) conn.noteItem = r.live.item;  // the item it is about, also while the screen is just outside it
   if (conn.pending && r.live.on_air && r.live.item === conn.pending.id) conn.pending = null;  // it is there
+  paintGoLive();
   paintConsoleBar(r);  // the live card and Stop / Present: also during a drag
   if (conn.liveRow !== r.live.item) {  // the list goes along with what this iPad presents, not with the laptop
     if (!conn.follow && f || conn.liveRow === undefined) setTimeout(showLiveRow, 0);
@@ -8701,6 +8860,7 @@ function showLiveRow() {
 function initService() {
   $("service-view").onclick = () => setService(!inService());
   $("take-control").onclick = () => askTakeControl();
+  $("golive-btn").onclick = goToLive;
   $("note-body").addEventListener("touchmove", () => { notesTouched = Date.now(); }, { passive: true });
   $("undo-btn").onclick = () => { const u = undos.pop(); paintUndo(); if (u) { blog(`undo: ${u.text}`); u.undo(); } };
   $("undo-close").onclick = () => { undos.length = 0; paintUndo(); };
@@ -8713,6 +8873,7 @@ function initService() {
 const LAPTOP_NEEDS = [
   // Bible Present 1.9.0 is not released yet: take the // away in the version that goes out with it
   // ["1.9.0", "Formatting (Aa) shows only in the language it was made in, not on the matching words of the other one."],
+  // ["1.9.0", "Following along: your own notes stand between the other one's list, and there is no Go to live."],
   // ["1.9.0", "What another iPad put on the screen stays there when you take over."],
   // ["1.9.0", "Another iPad or phone that connects takes over without asking."],
   // ["1.9.0", "The parts a, b, c of long sermon paragraphs don't show in the notes."],
@@ -8755,7 +8916,8 @@ function laptopMissing() {
 /** Before a service: is everything ready? (Tap the laptop's name at the top.) */
 async function showCheck() {
   showDialog(`<h2>Ready for the service?</h2><ul class="check-list" id="chk"><li class="wait"><i>…</i><div>Checking…</div></li></ul>
-    <div class="buttons">${conn.ret ? `<button id="chk-back" class="ghost">‹ Back to notetaker</button>` : ""}<button id="chk-again" class="ghost">Check again</button><button id="chk-close" class="primary">Close</button></div>`, (d) => {
+    <div class="buttons">${conn.ret ? `<button id="chk-back" class="ghost">‹ Back to notetaker</button>` : ""}<button id="chk-name" class="ghost">Name of this device</button><button id="chk-again" class="ghost">Check again</button><button id="chk-close" class="primary">Close</button></div>`, (d) => {
+    d.querySelector("#chk-name").onclick = () => askName();
     d.querySelector("#chk-close").onclick = closeDialog;
     d.querySelector("#chk-again").onclick = showCheck;
     const back = d.querySelector("#chk-back");
@@ -8968,9 +9130,8 @@ function consoleItems(w) {
   return { woven, items: wovenItems(conn.remote.service, consolePlan()), at };
 }
 function keepPlan(items) {
-  conn.retList.plan = items.map(toPlan);
-  store.set("returnList", conn.retList);
-  return conn.retList.plan;
+  setPlan(items.map(toPlan));
+  return consolePlan();
 }
 /** Console, the number tapped: a passage becomes study only (a note shown as text: a note only). It leaves the
     laptop's list and stays in its place in your notes. */
@@ -9445,7 +9606,7 @@ async function init() {
   $("list-all-notes").onclick = toggleAllNotes(openAllNotes);
   $("remote-notes").onclick = toggleAllNotes(openAllConsoleNotes);
   $("remote-note").onclick = addConsoleNote;
-  $("remote-outline").onclick = () => conn.remote && showOutline({ name: (conn.retList && conn.retList.name) || "Service list",
+  $("remote-outline").onclick = () => conn.remote && showOutline({ name: listName(),
     items: wovenItems(conn.remote.service, consolePlan()).map(fromPlan) });
   // text size of the notes (one note and All notes): this device
   const zoom = (z) => {

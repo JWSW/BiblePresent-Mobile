@@ -228,7 +228,8 @@ body mark.m-orange { background: rgba(255, 149, 0, .42); }
 #sermon-list li.active mark { color: #fff; text-decoration: underline; }
 #sermon-list li.more, #sermon-list li.info { text-align: center; color: var(--blue); font-weight: 600; }
 #sermon-list li.info { color: var(--muted); font-weight: 400; cursor: default; }
-.lang-toggle { display: flex; gap: 4px; }
+.lang-toggle { display: flex; gap: 4px; flex: none; }
+#para-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; margin-right: 8px; }  /* a long title: the languages stay in sight */
 .lang-toggle button { min-height: 26px; padding: 0 8px; font-size: 11px; font-weight: 800; }
 .lang-toggle button.active { background: var(--blue); border-color: var(--blue); color: #fff; }
 
@@ -974,6 +975,13 @@ body.service .ctl-row .blank, body.service .ctl-row .seg button { min-height: 54
 .conn[data-state="follow"] .dot { background: #E0A100; }
 .conn[data-state="lost"] .conn-pill { background: color-mix(in srgb, #B3261E 16%, var(--surface)); border-color: #B3261E; }
 .conn[data-state="lost"] .dot { background: #B3261E; }
+#golive-btn { background: var(--coral); border-color: var(--coral); color: #fff; white-space: nowrap; min-height: 40px; }
+#golive-btn i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #fff; margin-right: 7px; }
+#golive-btn b { display: none; font-weight: inherit; }
+@media (max-width: 520px) {  /* a phone: short, and beside it only the dot of "Following" */
+  #golive-btn span { display: none; } #golive-btn b { display: inline; } #golive-btn { padding: 0 11px; }
+  #golive-btn:not(.hidden) ~ .conn .conn-words { display: none; }
+}
 /* another device has control */
 .control-bar { display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 12px; border-radius: 12px; font-size: 13px;
                background: color-mix(in srgb, #E0A100 20%, var(--surface)); border: 1px solid #E0A100; }

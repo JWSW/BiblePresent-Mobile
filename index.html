@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=1.95">
+<link rel="stylesheet" href="style.css?v=1.97">
 <title>Bible Present Notetaker</title>
 <script>
 /* Opened to present, or back from presenting: covered until the page is complete (see cover() in app.js) */
@@ -33,6 +33,7 @@
     <span class="sub" id="brand-sub">NOTETAKER</span>
   </div>
   <button id="back-btn" class="ghost small hidden conn-only" title="Stop presenting from this iPad and go back to preparing, with the list as it is now">‹ Back<span> to notetaker</span></button>
+  <button id="golive-btn" class="small hidden conn-only"><i></i><span>Go to live</span><b>Live</b></button>
   <button id="connect-btn" class="small prep-only"><span>Start presenter mode</span><b>Present</b></button>
   <div class="conn" id="conn" data-state="off">
     <span class="conn-pill" id="conn-pill" role="button" title="Tap to choose the laptop to present with"><span class="dot"></span><span class="conn-words"><b id="conn-state">Not connected</b><span id="conn-name"></span></span></span>
@@ -371,6 +372,6 @@
 <div id="overlay" class="overlay hidden"><div class="dialog" id="dialog"></div></div>
 <div id="toast" role="status"></div>
 <div id="lost-bar" class="lost-bar hidden" role="alert"></div>
-<script src="app.js?v=1.95"></script>
+<script src="app.js?v=1.97"></script>
 </body>
 </html>
