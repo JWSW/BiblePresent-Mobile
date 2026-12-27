@@ -1,11 +1,12 @@
 /* Offline support: the app and the Bibles are kept on the device; sermons that were opened are
    remembered too. Bump VERSION when publishing a new version of the web app. */
-const VERSION = "bp-mobile-1.93";
+const VERSION = "bp-mobile-1.95";
 const SERMON_CACHE = "bp-lists-sermons";  // kept across versions
 const OWN_BIBLES = "bp-own-bibles";       // Bibles added from a file on this device: kept across versions
 const MEANING = "bp-meaning";             // meaning search (app.js keeps it itself): kept across versions
 const SHELL = ["./", "index.html", "style.css", "app.js", "manifest.webmanifest",
-               "icon-192.png", "icon-512.png", "apple-touch-icon.png", "data/sermons-index.json", "data/SV.json"];
+               "icon-192.png", "icon-512.png", "apple-touch-icon.png", "data/sermons-index.json", "data/SV.json",
+               "data/words-nl-en.txt", "data/words-nl-fr.txt", "data/words-en-fr.txt"];  // formatting in the other languages
 
 self.addEventListener("install", (e) => {
   // {cache: "reload"}: take the files from the server, never an older copy from the browser cache
@@ -47,7 +48,7 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(req.url);
   if (/\/data\/meaning-[^/]*\.bin$/.test(url.pathname)) return;  // big: app.js downloads and keeps it itself
   if (url.origin === location.origin) {
-    const isBible = /\/data\/[A-Za-z0-9_-]+\.json$/.test(url.pathname) && !url.pathname.endsWith("sermons-index.json");
+    const isBible = /\/data\/([A-Za-z0-9_-]+\.json|words-[a-z-]+\.txt)$/.test(url.pathname) && !url.pathname.endsWith("sermons-index.json");
     e.respondWith(isBible ? cacheFirst(VERSION, req) : networkFirst(req));
   } else if (url.hostname === "search.messagehub.info" && url.pathname.endsWith("/blocks")) {
     // sermon texts: keep the ones that were opened, so they also work offline

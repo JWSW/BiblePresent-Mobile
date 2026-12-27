@@ -1,7 +1,8 @@
 /* Presenter mode: brings the log to the laptop. A worker, so apart from the page: sending costs the page nothing,
    and when the page freezes this usually goes on: what happened up to then still reaches the laptop, and that
    it froze too. (When iPadOS stops the whole app, screen off for example, this stops as well.)
-   Every few seconds there is a sign of life, also without news: the laptop notes when it stays away.
+   Every few seconds there is a sign of life, also without news: the laptop notes when it stays away. While the page
+   is frozen it says so ("frozen"): the laptop then knows that the connection works and the page does not.
    From the page:  {hello: {url, token, device, head}}, {lines: [...]}, {beat: true, visible}, {flush: true}
    To the page:    {sent: n}   the laptop has the next n lines of the page */
 const EVERY = 3000, QUIET = 5000, BATCH = 1000, FROZEN_MS = 2500;
@@ -33,7 +34,6 @@ function own(text) {
 
 async function send() {
   if (busy || !to || (!queue.length && Date.now() - sentAt < QUIET)) return;
-  if (frozenSince && !queue.length) return;  // only the page itself gives a sign of life
   busy = true;
   const batch = queue.slice(0, BATCH);
   const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 8000);
@@ -41,7 +41,7 @@ async function send() {
   try {
     const res = await fetch(to.url, { method: "POST", cache: "no-store", signal: ctl.signal,
       headers: { "Content-Type": "application/json", "X-BP-Token": to.token },
-      body: JSON.stringify({ device: to.device, head: to.head, front: visible, lines: batch.map((x) => x.t) }) });
+      body: JSON.stringify({ device: to.device, head: to.head, front: visible, frozen: !!frozenSince, at: Date.now(), lines: batch.map((x) => x.t) }) });
     ok = res.ok;
   } catch { /* no laptop now: they stay in the queue */ }
   clearTimeout(timer);

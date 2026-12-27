@@ -374,7 +374,14 @@ button.on#list-all-notes, button.on#remote-notes { color: var(--blue); border-co
 .fmt-unclear { display: none; font-size: 12px; font-weight: 600; padding: 4px 6px; min-height: 0;
                background: none; border: 1px solid var(--border); border-radius: 8px; color: var(--muted); }
 .fmt-unit.formatted .fmt-unclear { display: block; }
-.fmt-text { flex: 1; background: var(--field); color: var(--text); border: 1px solid var(--border); border-radius: 10px;
+.fmt-box { flex: 1; min-width: 0; }
+.fmt-said { margin: 4px 2px 0; font-size: 13px; color: var(--muted); }
+.fmt-texts { display: flex; gap: 6px; margin-top: 8px; }
+.fmt-texts button { min-width: 64px; font-weight: 700; }
+.fmt-texts button.active { background: var(--blue); border-color: var(--blue); color: #fff; }
+.fmt-texts button.unseen::after { content: ""; display: inline-block; width: 8px; height: 8px; margin-left: 6px; border-radius: 50%;
+                                  background: var(--coral); vertical-align: middle; }
+.fmt-text { background: var(--field); color: var(--text); border: 1px solid var(--border); border-radius: 10px;
             padding: 10px 12px; font-size: 18px; line-height: 1.5; outline: none; cursor: text;
             -webkit-user-select: text; user-select: text; caret-color: #0A84FF; }  /* iPadOS tints the selection with this */
 .fmt-text:focus { border-color: var(--blue); }

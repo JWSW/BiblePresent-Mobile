@@ -247,9 +247,16 @@ function autoSendLog() {
     if (Date.now() - noted > 4000) { noted = Date.now(); store.set("alive", { at: noted, front: front() }); }
   };
   beat();
-  addEventListener("pagehide", () => store.set("alive", { at: Date.now(), front: false, closed: true }));
+  addEventListener("pagehide", () => { store.set("alive", { at: Date.now(), front: false, closed: true }); tellAway(false); });
   setInterval(beat, 1000);
-  document.addEventListener("visibilitychange", () => { noted = 0; beat(); w.postMessage({ flush: true }); });
+  document.addEventListener("visibilitychange", () => { noted = 0; tellAway(front()); beat(); w.postMessage({ flush: true }); });
+}
+/** To the background or screen off (or back): told at once, in a way that still goes out when iPadOS stops the app right
+    after. Then the laptop knows that the silence that follows is fine, and warns only when something is wrong. */
+function tellAway(front) {
+  if (!conn.token) return;
+  try { navigator.sendBeacon(`api/away?token=${encodeURIComponent(conn.token)}`, JSON.stringify({ device: deviceId(), front, at: Date.now() })); }
+  catch { /* the laptop then hears it from the log, or not */ }
 }
 /** Hold a finger on the laptop's name at the top for a second: "something went wrong just now" in the log,
     sent to the laptop at once. For whoever reads the log later: the moment to look at. */
@@ -1975,7 +1982,7 @@ function renderList() {
 /* Bold, italic, underline and colours for the text of one list item, as it will be shown on the
    laptop's screen (screen_format.py there). it.fmt = {src: Bible id or sermon language,
    units: {"3:16" or "14": html}}; the html only has <b> <i> <u> <span class="s-yellow"> <mark class="m-yellow"> <br>.
-   Only the formatting changes, never the words, so the laptop shows it only on that same text. */
+   Only the formatting changes, never the words. Other languages: see "formatting in the other languages" below. */
 const SCREEN_COLORS = { yellow: "#FFD60A", orange: "#FF9F0A", red: "#FF453A", green: "#30D158", blue: "#64D2FF", purple: "#BF5AF2" };
 // the same colours, darker, for the editor in light mode (bright yellow cannot be read on white)
 const SCREEN_COLORS_LIGHT = { yellow: "#A07800", orange: "#C25E00", red: "#D70015", green: "#1E7B34", blue: "#0067A3", purple: "#8944AB" };
@@ -2043,90 +2050,163 @@ function fmtHtml(segs, forEditor) {
 const fmtPlain = (segs) => segs.map((s) => s[0]).join("");
 const fmtFormatted = (segs) => segs.some((s) => s[1] || s[2] || s[3] || s[4] || s[5]);
 const normWs = (t) => String(t).split(/\s+/).filter(Boolean).join(" ");
-/** {src, title, hint, units: [[key, label, text]]} of an item: what is formatted (this device's Bible / the sermon language). */
-function fmtSource(it) {
+/** [[key, label, text]] of an item in a text (Bible id or sermon language); null: not here. */
+function fmtRows(it, text) {
   if (it.kind === "sermon") {
-    const lang = it.lang || sermonLang(it), paras = paraCache[`${lang}/${it.code}`];
-    if (!paras) return null;
-    const units = paras.filter(([n]) => n >= it.v1 && n <= (it.v2 || it.v1)).map(([n, t]) => [String(n), `¶${n}`, t]);
-    return { src: lang, units, hint: `Shown on the laptop when the screen shows the ${lang === "nl" ? "Dutch" : lang === "en" ? "English" : lang.toUpperCase()} text of this sermon.` };
+    const paras = paraCache[`${text}/${it.code}`];
+    return paras ? paras.filter(([n]) => n >= it.v1 && n <= (it.v2 || it.v1)).map(([n, t]) => [String(n), `¶${n}`, t]) : null;
   }
-  const units = [];
-  for (let v = it.v1; v <= (it.v2 || it.v1); v++) { const t = verseText(it.b, it.c, v); if (t) units.push([`${it.c}:${v}`, String(v), t]); }
-  return { src: state.bibleId, units, hint: `Shown on the laptop when its screen shows the ${state.bibleId} (Settings → Presentation → the top half's Bible).` };
+  const bible = bibleCache[text];
+  if (!bible) return null;
+  // the numbers of the list are those of this device's Bible
+  const refs = text === state.bibleId || !verseTables ? Array.from({ length: (it.v2 || it.v1) - it.v1 + 1 }, (_, k) => [it.c, it.v1 + k])
+    : convertVerses(state.bible, bible, it.b, it.c, it.v1, it.v2);
+  return refs.map(([c, v]) => [`${c}:${v}`, c === it.c ? String(v) : `${c}:${v}`, ((bible.books[it.b][c - 1] || [])[v - 1]) || ""]).filter((r) => r[2]);
+}
+/** The texts an item can be formatted in: this device's first, then the other languages (presenting: those on the screen). */
+function fmtTexts(it) {
+  const sermon = it.kind === "sermon", onScreen = conn.remote && conn.remote.texts && conn.remote.texts[sermon ? "sermon" : "bible"];
+  const main = sermon ? it.lang || sermonLang(it) : state.bibleId;
+  let others;
+  if (sermon) {
+    const has = state.sermonIndex[it.code];
+    others = (onScreen || SERMON_LANGS).filter((l) => ["nl", "en", "fr", "fra"].includes(l) && (!has || has[l]));
+  } else others = onScreen || [...new Set(BIBLES.map((b) => b.lang))].filter((l) => l !== bibleLang()).map((l) => bibleFor(l).id);
+  if (it.fmt && (sermon ? SERMON_LANGS.includes(it.fmt.src) : BIBLES.some((b) => b.id === it.fmt.src))) others = [it.fmt.src, ...others];
+  return [...new Set([main, ...others])];
 }
 
 /** The format pane over the left side: s = {item, label, save(fmt)}. */
 let fmtSession = null;
 async function openFormat(s) {
-  const it = s.item;
-  if (it.kind === "sermon" && !paraCache[`${it.lang || sermonLang(it)}/${it.code}`]) {
+  const it = s.item, main = fmtTexts(it)[0];
+  if (it.kind === "sermon" && !paraCache[`${main}/${it.code}`]) {
     toast("Loading the sermon…");
-    await loadSermonParas(it, it.lang || sermonLang(it));
+    await loadSermonParas(it, main);
   }
-  const source = fmtSource(it);
-  if (!source || !source.units.length) return toast("The text of this item is not here (offline?).");
+  if (!(fmtRows(it, main) || []).length) return toast("The text of this item is not here (offline?).");
   const back = noteSession ? noteSession.backMode : fmtSession ? fmtSession.backMode : $("layout").dataset.mode;
   closeNoteEditor(true);
   closeFormat(true);
-  fmtSession = { ...s, source, backMode: back };
+  fmtSession = { ...s, fmt: it.fmt || null, main, texts: fmtTexts(it), text: null, backMode: back };
   $("fmt-title").textContent = `Format · ${s.label || itemLabel(it)}`;
-  let hint = source.hint;
-  if (it.fmt && it.fmt.src !== source.src) hint += ` This item was formatted in ${it.fmt.src}; changes here replace that.`;
-  $("fmt-hint").textContent = hint;
-  const body = $("fmt-body");
+  $("fmt-pane").classList.remove("hidden");
+  $("fmt-colors").classList.add("hidden");
+  $("fmt-markers").classList.add("hidden");
+  setMode("browse");  // phones: the pane is on the left side
+  showFormatText(main);
+  renderList();       // marks the item that is open
+}
+/** The item in one of its texts, with its formatting (as made there, checked, or suggested). */
+async function showFormatText(text) {
+  const s = fmtSession, it = s.item;
+  leaveFormatText();
+  const sermonHere = () => it.kind !== "sermon" || paraCache[`${text}/${it.code}`];
+  const needs = carryNeeds({ ...it, fmt: s.fmt || { src: s.main, units: {} } }, text, true);  // also without formatting: the text itself
+  if (!sermonHere()) needs.push(loadSermonParas(it, text));
+  if (it.kind !== "sermon" && !bibleCache[text]) needs.push(loadBibleData(text).catch(() => null));
+  if (it.kind !== "sermon" && text !== s.main && !verseTables) needs.push(loadVerseTables());
+  s.text = null;
+  s.want = text;
+  $("fmt-body").innerHTML = "";
+  if (needs.length) {
+    paintFormatTabs();
+    $("fmt-hint").textContent = "Loading…";
+    await Promise.all(needs);
+    if (fmtSession !== s || s.want !== text) return;  // closed, or another language tapped meanwhile
+  }
+  s.text = text;
+  paintFormatTabs();
+  fillFormatText();
+}
+const fmtTextName = (it, text) => (it.kind === "sermon" ? langTag(text) : text);
+/** The languages above the text; a dot: suggested there, not looked at yet. */
+function paintFormatTabs() {
+  const s = fmtSession, box = $("fmt-texts");
+  box.innerHTML = "";
+  box.classList.toggle("hidden", s.texts.length < 2);
+  for (const t of s.texts) {
+    const b = el("button", t === (s.text || s.want) ? "active" : "", fmtTextName(s.item, t));
+    b.type = "button";
+    const open = s.fmt && s.fmt.src !== t && Object.keys(s.fmt.units).some((k) => fmtKeys(s.item, s.fmt.src, k, t).some((x) => fmtChecked(s.item, s.fmt, t, x) === null));
+    b.classList.toggle("unseen", !!open && t !== s.text);
+    b.setAttribute("aria-label", `${fmtTextName(s.item, t)}${open && t !== s.text ? ", suggested, not checked yet" : ""}`);
+    b.onclick = () => { if (t !== (s.text || s.want)) showFormatText(t); };
+    box.append(b);
+  }
+}
+function fillFormatText() {
+  const { item: it, text: dst, main, texts, fmt } = fmtSession, name = fmtTextName(it, dst), body = $("fmt-body");
+  const rows = fmtRows(it, dst) || [];
+  $("fmt-hint").textContent = !rows.length ? `The ${name} text is not here (offline?).`
+    : texts.length < 2 ? "Shown on the laptop's screen."
+    : dst === main ? `What you mark here is also shown on the matching words in the other languages. Tap ${texts.slice(1).map((t) => fmtTextName(it, t)).join(" or ")} to check it there.`
+    : `A change here stays in the ${name}.`;
   body.innerHTML = "";
-  const own = it.fmt && it.fmt.src === source.src ? it.fmt.units : {};
-  for (const [key, label, text] of source.units) {
+  for (const [key, label, text] of rows) {
     const row = el("div", "fmt-unit");
     const ed = el("div", "fmt-text");
     ed.contentEditable = "true";
     ed.setAttribute("inputmode", "none");  // no keyboard: only selecting and formatting
     ed.spellcheck = false;
-    const segs = own[key] ? fmtSegments(own[key]) : null;
-    ed.innerHTML = segs && normWs(fmtPlain(segs)) === normWs(text) ? fmtHtml(segs, true) : esc(text).replace(/\n/g, "<br>");
+    const [segs, state] = fmtUnit(it, fmt, dst, key, text);
+    ed.innerHTML = fmtHtml(segs, true);
     ed._unit = { key, text };
     const side = el("div", "fmt-n");
     const clear = el("button", "fmt-unclear", "Clear");  // this verse / paragraph back to plain text
     clear.type = "button";
     clear.setAttribute("aria-label", `Clear the formatting of ${label}`);
-    clear.onclick = () => { ed.innerHTML = esc(text).replace(/\n/g, "<br>"); saveFormat(true); };
+    clear.onclick = () => { ed.innerHTML = esc(text).replace(/\n/g, "<br>"); formatChanged(ed); };
     side.append(el("span", "", label), clear);
-    row.append(side, ed);
+    const box = el("div", "fmt-box");
+    box.append(ed);
+    if (state === "suggested") box.append(el("p", "fmt-said", "Suggested: is it on the right words?"));
+    if (state === "unsure") box.append(el("p", "fmt-said", "Not everything could be placed: mark it here yourself."));
+    row.append(side, box);
     body.append(row);
   }
   fmtMarkRows();
-  $("fmt-pane").classList.remove("hidden");
-  $("fmt-colors").classList.add("hidden");
-  setMode("browse");  // phones: the pane is on the left side
-  renderList();       // marks the item that is open
 }
-function fmtResult() {
-  const units = {};
+/** {verse: formatting or ""} as it is in the pane now. */
+function formatShown(only = null) {
+  const out = {};
   for (const ed of $("fmt-body").querySelectorAll(".fmt-text")) {
+    if (only && ed !== only) continue;
     const segs = fmtSegments(ed.innerHTML);
-    if (fmtFormatted(segs) && normWs(fmtPlain(segs)) === normWs(ed._unit.text)) units[ed._unit.key] = fmtHtml(segs, false);
+    if (normWs(fmtPlain(segs)) === normWs(ed._unit.text)) out[ed._unit.key] = fmtFormatted(segs) ? fmtHtml(segs, false) : "";
   }
-  return Object.keys(units).length ? { src: fmtSession.source.src, units } : null;
+  return out;
 }
-/** Saved only after a change here: just opening and closing never replaces formatting made elsewhere
-    (e.g. on the laptop, in a Bible this device does not show). */
-function saveFormat(changed) {
-  if (!fmtSession) return;
+/** Formatting was changed in this verse / paragraph: kept, and in the first text passed on to the other languages. */
+function formatChanged(ed) {
+  const s = fmtSession;
+  if (!s || !s.text || !ed) return;
   fmtMarkRows();
-  if (changed) fmtSession.changed = true;
-  if (fmtSession.changed) fmtSession.save(fmtResult());
+  const said = ed.parentElement.querySelector(".fmt-said");
+  if (said) said.remove();
+  s.fmt = fmtEdited(s.item, s.fmt, s.text, formatShown(s.text === s.main ? null : ed), [ed._unit.key], s.main);
+  s.save(s.fmt);
+  paintFormatTabs();
+}
+/** This language was looked at: what it shows is no longer only a suggestion. (Nothing is saved when nothing is new.) */
+function leaveFormatText() {
+  const s = fmtSession;
+  if (!s || !s.text || !s.fmt || s.fmt.src === s.text) return;
+  const shown = formatShown();
+  if (!Object.keys(shown).some((k) => fmtChecked(s.item, s.fmt, s.text, k) === null && Object.keys(fmtBasis(s.item, s.fmt, s.text, k)).length)) return;
+  s.fmt = fmtEdited(s.item, s.fmt, s.text, shown, [], s.main);
+  s.save(s.fmt);
 }
 /** The Clear button of a verse / paragraph only shows while it has formatting. */
 function fmtMarkRows() {
   for (const ed of $("fmt-body").querySelectorAll(".fmt-text")) {
-    ed.parentElement.classList.toggle("formatted", fmtFormatted(fmtSegments(ed.innerHTML)));
+    ed.closest(".fmt-unit").classList.toggle("formatted", fmtFormatted(fmtSegments(ed.innerHTML)));
   }
 }
 function closeFormat(switching) {
   const s = fmtSession;
   if (!s) return;
-  saveFormat();
+  leaveFormatText();
   fmtSession = null;
   scheduleSync(500);
   $("fmt-pane").classList.add("hidden");
@@ -2190,7 +2270,7 @@ function initFormatPane() {
   });
   body.addEventListener("paste", (e) => e.preventDefault());
   body.addEventListener("drop", (e) => e.preventDefault());
-  body.addEventListener("input", () => saveFormat(true));
+  body.addEventListener("input", (e) => formatChanged(e.target.closest(".fmt-text")));
   // a tap on a word selects that word (the handles then make the selection bigger)
   body.addEventListener("click", () => {
     const sel = getSelection();
@@ -2228,15 +2308,328 @@ function initFormatPane() {
         document.execCommand("foreColor", false, b.dataset.color ? editorColor(b.dataset.color) : getComputedStyle(body).color);
         document.execCommand("styleWithCSS", false, false);
       }
-      saveFormat(true);
+      const at = getSelection().anchorNode;
+      formatChanged(at && (at.nodeType === 1 ? at : at.parentElement).closest(".fmt-text"));
     };
   }
   $("fmt-clear").onclick = () => {
-    if (!confirm("Remove all formatting of this item?")) return;
-    for (const ed of body.querySelectorAll(".fmt-text")) ed.innerHTML = esc(ed._unit.text).replace(/\n/g, "<br>");
-    saveFormat(true);
+    if (!fmtSession || !confirm(`Remove all formatting of this item${fmtSession.texts.length > 1 ? ", in all languages" : ""}?`)) return;
+    fmtSession.fmt = null;
+    fmtSession.save(null);
+    if (fmtSession.text) { paintFormatTabs(); fillFormatText(); }
   };
   $("fmt-done").onclick = () => closeFormat();
+}
+
+// ---------------------------------------------------------------- formatting in the other languages
+/* What is marked in one text is shown on the matching words in every other Bible or sermon language. The same calculation
+   as format_carry.py on the laptop (explained there): change both together. The word lists (data/words-*.txt) say which
+   words belong together. it.fmt.other: what was checked or corrected in another text; it.fmt.lang: the language of src. */
+const CARRY_SURE = 0.33, CARRY_OTHERS = 0.8, CARRY_LOOSE = 0.06;
+const WORD_PAIRS = ["nl-en", "nl-fr", "en-fr"];
+const carryLists = {};  // "nl-en" → {to, back}: Map word → [[word, there, back]]; null: could not be loaded
+function readWords(text) {
+  const to = new Map(), back = new Map();
+  for (const line of text.split("\n")) {
+    const f = line.split(" "), row = [];
+    if (f.length < 4) continue;
+    for (let i = 1; i < f.length - 2; i += 3) {
+      const p = Number(f[i + 1]) / 100, q = Number(f[i + 2]) / 100;
+      row.push([f[i], p, q]);
+      if (!back.has(f[i])) back.set(f[i], []);
+      back.get(f[i]).push([f[0], q, p]);
+    }
+    to.set(f[0], row);
+  }
+  return { to, back };
+}
+/** The word lists needed from language a to b. */
+function wordPairs(a, b) {
+  if (!a || !b) return [];
+  if (a === b) b = a !== "en" ? "en" : "nl";  // two Bibles in one language: by way of another language
+  return WORD_PAIRS.filter((p) => p === `${a}-${b}` || p === `${b}-${a}`);
+}
+const loadWords = (pair) => loadWords[pair] || (loadWords[pair] = (async () => {
+  try {
+    const res = await fetch(`data/words-${pair}.txt`);
+    if (!res.ok) throw new Error(res.status);
+    carryLists[pair] = readWords(await res.text());
+  } catch { carryLists[pair] = null; delete loadWords[pair]; }
+})());
+/** (word) → [[word in language b, there, back]], or null when these languages can't be linked. */
+function wordRows(a, b) {
+  if (a === b) {
+    const other = a !== "en" ? "en" : "nl", there = wordRows(a, other), back = wordRows(other, a), known = new Map();
+    if (!there || !back) return () => [];
+    return (w) => {
+      if (!known.has(w)) {
+        const out = new Map();
+        for (const [x, p, q] of there(w)) for (const [y, r, s] of back(x)) {
+          const old = out.get(y) || [0, 0];
+          out.set(y, [old[0] + p * r, old[1] + s * q]);
+        }
+        known.set(w, [...out].map(([y, [p, q]]) => [y, p, q]));
+      }
+      return known.get(w);
+    };
+  }
+  for (const [pair, side] of [[`${a}-${b}`, "to"], [`${b}-${a}`, "back"]]) {
+    if (carryLists[pair]) { const table = carryLists[pair][side]; return (w) => table.get(w) || []; }
+  }
+  return null;
+}
+const carryTokens = (text) => [...text.matchAll(/[\p{L}\p{N}]+/gu)].map((m) =>
+  [m.index, m.index + m[0].length, fold(m[0]).replace(/œ/g, "oe").replace(/æ/g, "ae")]);
+/** [[i, j, 0-1]]: how surely word i of the one text is word j of the other. */
+function carryLinks(ta, tb, row) {
+  const n = ta.length, m = tb.length, at = new Map(), pairs = [];
+  tb.forEach(([, , w], j) => { if (!at.has(w)) at.set(w, []); at.get(w).push(j); });
+  ta.forEach(([, , w], i) => {
+    const known = row(w);
+    for (const [x, p, q] of known) for (const j of at.get(x) || []) pairs.push([i, j, p, q]);
+    if (!known.some(([x]) => x === w)) for (const j of at.get(w) || []) pairs.push([i, j, 0.9, 0.9]);  // a name, a number
+  });
+  const score = (near) => {
+    const a = new Array(n).fill(1e-3), b = new Array(m).fill(1e-3);
+    const out = pairs.map(([i, j, p, q]) => {
+      const w = near(i, j);
+      b[j] += p * w;
+      a[i] += q * w;
+      return [i, j, p * w, q * w];
+    });
+    return out.map(([i, j, p, q]) => [i, j, Math.sqrt((p / b[j]) * (q / a[i]))]);
+  };
+  const bestA = new Map(), bestB = new Map();
+  for (const [i, j, g] of score((i, j) => Math.exp(-5 * Math.abs((i + 0.5) / n - (j + 0.5) / m)))) {
+    if (g > (bestA.get(i) || [0, 0])[1]) bestA.set(i, [j, g]);
+    if (g > (bestB.get(j) || [0, 0])[1]) bestB.set(j, [i, g]);
+  }
+  const sure = [...bestA].filter(([i, [j, g]]) => g > 0.3 && bestB.get(j)[0] === i).sort((x, y) => x[0] - y[0]);
+  const place = ta.map((_, i) => {  // where word i should be, by the sure words around it
+    let total = 0.02, sum = 0.02 * ((i + 0.5) * m / n - 0.5);
+    for (const [k, [j, g]] of sure) if (k !== i) {
+      const w = g * g * Math.exp(-Math.abs(k - i) / 1.5);
+      total += w;
+      sum += w * (j + (i - k));
+    }
+    return sum / total;
+  });
+  return score((i, j) => Math.exp(-Math.abs(j - place[i]) / 3) + 0.02);
+}
+/** [first, last, how sure] of the words of the other text that belong to the words from–to (not included), or null. */
+function carryStretch(links, ta, m, from, to) {
+  const inn = new Array(m).fill(0), out = new Array(m).fill(0);
+  const mine = links.filter(([i]) => i >= from && i < to);
+  for (const [i, j, g] of links) { const l = i >= from && i < to ? inn : out; if (g > l[j]) l[j] = g; }
+  let best = 0, start = 0, total = 0, found = null;
+  for (let j = 0; j < m; j++) {  // the run of words with the highest sum
+    if (total <= 0) { start = j; total = 0; }
+    total += inn[j] - CARRY_OTHERS * out[j] - CARRY_LOOSE;
+    if (total > best + 1e-9) { best = total; found = [start, j]; }
+  }
+  if (!found) return null;
+  let sum = 0, all = 0;
+  for (let i = from; i < to; i++) {
+    const w = ta[i][2].length <= 3 ? 1 : 3;  // "de", "the": they say little
+    sum += w * Math.max(0, ...mine.filter(([k, j]) => k === i && j >= found[0] && j <= found[1]).map((l) => l[2]));
+    all += w;
+  }
+  return [...found, sum / all];
+}
+/** segs: the formatted text; dst: the plain other text; whole: the two are the same verses.
+    → [segments of dst, how many stretches could not be placed]. */
+function carryFormat(segs, dst, row, whole = true) {
+  const ta = carryTokens(fmtPlain(segs)), tb = carryTokens(dst);
+  if (!ta.length || !tb.length || !row) return [[[dst, false, false, false, null, null]], 1];
+  const style = [];
+  let pos = 0;
+  for (const s of segs) {  // the formatting of each word: that of its first letter
+    pos += s[0].length;
+    while (style.length < ta.length && ta[style.length][0] < pos) style.push(s.slice(1));
+  }
+  const marks = Array.from({ length: dst.length }, () => [false, false, false, null, null]);
+  let links = null, missed = 0;
+  for (let k = 0; k < 5; k++) {  // bold, italic, underline, colour, marker: each its own stretches
+    for (let i = 0, z; i < ta.length; i = z) {
+      const v = style[i][k];
+      z = i;
+      while (z < ta.length && style[z][k] === v) z++;
+      if (!v) continue;
+      let a = 0, b = dst.length;
+      if (!whole || z - i !== ta.length) {
+        links = links || carryLinks(ta, tb, row);
+        const to = carryStretch(links, ta, tb.length, i, z);
+        if (to && to[2] >= CARRY_SURE) { a = tb[to[0]][0]; b = tb[to[1]][1]; } else { b = 0; missed++; }
+      }
+      for (let c = a; c < b; c++) marks[c][k] = v;
+    }
+  }
+  return [carrySegments(dst, marks), missed];
+}
+/** What was corrected by hand (fix) while the formatting it was made for changed: only what is different between the
+    suggestion before and now changes in it. All but text: segments. */
+function carryMerge(text, before, now, fix, srcBefore, srcNow) {
+  const layers = (segs) => segs.flatMap((s) => Array.from({ length: s[0].length }, () => s.slice(1)));
+  const [a, b, f] = [before, now, fix].map(layers), n = text.length;
+  if (!n || [a, b, f].some((x) => x.length !== n)) return now;
+  for (let k = 0; k < 5; k++) {
+    const still = new Set(srcNow.map((s) => s[k + 1])), gone = new Set(srcBefore.map((s) => s[k + 1]).filter((v) => !still.has(v)));
+    for (let i = 0, z; i < n; i = z) {
+      const v = f[i][k];
+      z = i;
+      let away = gone.has(v);
+      while (z < n && f[z][k] === v) { if (a[z][k] === v && b[z][k] !== v) away = true; z++; }
+      if (v && away) for (let c = i; c < z; c++) f[c][k] = b[c][k];  // its mark was taken away
+    }
+    for (let c = 0; c < n; c++) if (a[c][k] !== b[c][k]) f[c][k] = b[c][k];
+  }
+  return carrySegments(text, f);
+}
+function carrySegments(text, marks) {
+  const out = [];
+  for (let c = 0; c < text.length; c++) {
+    const last = out[out.length - 1];
+    if (last && marks[c].every((v, k) => v === last[k + 1])) last[0] += text[c]; else out.push([text[c], ...marks[c]]);
+  }
+  return out;
+}
+/** A short mark for the formatting of a verse: the same for the same formatting (spaces don't count). */
+function fmtSign(html) {
+  const runs = [];
+  for (const [text, b, i, u, c, m] of fmtSegments(html)) {
+    const n = Array.from(text.replace(/\s+/g, "")).length, f = `${b ? "b" : ""}${i ? "i" : ""}${u ? "u" : ""}.${c || ""}.${m || ""}`;
+    if (n && runs.length && runs[runs.length - 1][1] === f) runs[runs.length - 1][0] += n; else if (n) runs.push([n, f]);
+  }
+  let h = 0x811C9DC5;  // FNV-1a
+  for (const ch of runs.map(([n, f]) => n + f).join("|")) h = Math.imul(h ^ ch.charCodeAt(0), 0x01000193) >>> 0;
+  return h.toString(16).padStart(8, "0");
+}
+/** The language of a text of an item: a Bible id or sermon language → "nl", "en", "fr"… or null. */
+function fmtLang(it, text) {
+  const own = it.kind === "sermon" ? (text === "fra" ? "fr" : text)
+    : (BIBLES.find((b) => b.id === text) || {}).lang || { HSV: "nl", SV: "nl", KJV: "en", LSG: "fr" }[text];
+  return own || (it.fmt && it.fmt.src === text && it.fmt.lang) || null;
+}
+/** The verses of text b that belong to verse `key` of text a (Bibles number some verses differently). */
+function fmtKeys(it, a, key, b) {
+  if (it.kind === "sermon" || a === b) return [key];
+  const from = bibleCache[a], to = bibleCache[b];
+  if (!from || !to || !verseTables) return it.b === 18 && fmtLang(it, a) !== fmtLang(it, b) ? [] : [key];  // a psalm: better none than the wrong verse
+  const [c, v] = key.split(":").map(Number);
+  return convertVerses(from, to, it.b, c, v, v).map((r) => r.join(":"));
+}
+/** The formatting that verse `key` of dst goes by: {verse in src: html}. */
+function fmtBasis(it, fmt, dst, key) {
+  return Object.fromEntries(fmtKeys(it, dst, key, fmt.src).filter((k) => fmt.units[k]).map((k) => [k, fmt.units[k]]));
+}
+/** What was checked by hand for this verse ("": no formatting), or null (nothing, or the formatting changed since). */
+function fmtChecked(it, fmt, dst, key) {
+  const fix = ((fmt.other || {})[dst] || {})[key];
+  if (!fix) return null;
+  const now = fmtBasis(it, fmt, dst, key), of = Object.entries(fix.of);
+  return of.every(([k, h]) => now[k] && fmtSign(now[k]) === fmtSign(h)) && (of.length || !Object.keys(now).length) ? fix.html : null;
+}
+/** One verse / paragraph of a text with the item's formatting: [segments, state]. state: "" (none), "own" (made in this
+    text), "checked", "suggested", or "unsure" (some of it could not be placed). */
+function fmtUnit(it, fmt, dst, key, text) {
+  const bare = [[text, false, false, false, null, null]], same = (segs) => normWs(fmtPlain(segs)) === normWs(text);
+  if (!fmt || !fmt.units) return [bare, ""];
+  if (fmt.src === dst) {
+    const segs = fmt.units[key] ? fmtSegments(fmt.units[key]) : null;
+    return segs && same(segs) ? [segs, "own"] : [bare, ""];
+  }
+  const item = { ...it, fmt }, lang = fmtLang(item, dst);
+  const carried = (html, a, whole) => {
+    const known = JSON.stringify([html, text, a, lang, whole, wordPairs(a, lang).every((p) => carryLists[p])]);
+    if (!carryKnown.has(known)) {
+      if (carryKnown.size > 400) carryKnown.clear();
+      carryKnown.set(known, carryFormat(fmtSegments(html), text, a && lang ? wordRows(a, lang) : null, whole));
+    }
+    return carryKnown.get(known);
+  };
+  const fix = ((fmt.other || {})[dst] || {})[key], fixed = fix && (fix.html ? fmtSegments(fix.html) : bare);
+  if (fix && same(fixed)) {
+    if (fmtChecked(it, fmt, dst, key) !== null) return [fixed, "checked"];
+    // corrected, and then the formatting changed: the difference on top of it
+    const count = fmtKeys(it, dst, key, fmt.src).length, a = fmtLang(item, fmt.src);
+    const was = Object.values(fix.of), will = Object.values(fmtBasis(it, fmt, dst, key));
+    const before = was.length ? carried(was.join(" "), a, was.length === count)[0] : bare;
+    const [after, missed] = will.length ? carried(will.join(" "), a, will.length === count) : [bare, 0];
+    const segs = carryMerge(text, before, after, fixed, fmtSegments(was.join(" ")), fmtSegments(will.join(" ")));
+    return [segs, missed ? "unsure" : will.length || fmtFormatted(segs) ? "suggested" : ""];
+  }
+  let src = fmt.src, units = fmt.units;
+  if (fmtLang(item, src) !== lang) {  // checked in another Bible of this language: that is nearer
+    for (const other of Object.keys(fmt.other || {})) {
+      if (other === dst || fmtLang(item, other) !== lang) continue;
+      const got = fmtKeys(it, dst, key, other).map((k) => [k, fmtChecked(it, fmt, other, k)]);
+      if (got.length && got.every(([, h]) => h !== null)) { src = other; units = Object.fromEntries(got.filter(([, h]) => h)); break; }
+    }
+  }
+  const keys = fmtKeys(it, dst, key, src), used = keys.filter((k) => units[k]).map((k) => units[k]);
+  if (!used.length) return [bare, ""];
+  const [segs, missed] = carried(used.join(" "), fmtLang(item, src), used.length === keys.length);
+  return [segs, missed ? "unsure" : "suggested"];
+}
+const carryKnown = new Map();
+/** The item's formatting after text dst was looked at or changed. shown: {verse: formatting or ""}; changed: the verses changed
+    just now; main: the text the others follow. A change in the main text goes on to the others; one in another stays there. */
+function fmtEdited(it, fmt, dst, shown, changed, main) {
+  fmt = fmt || { src: main, units: {} };
+  const old = fmt.other || {}, filled = Object.fromEntries(Object.entries(shown).filter(([, h]) => h));
+  let next, other = {};
+  if (fmt.src === dst || (dst === main && changed.length)) {
+    next = { src: dst, units: filled, other };
+    if (fmt.src === dst) {
+      next.units = { ...Object.fromEntries(Object.entries(fmt.units).filter(([k]) => !(k in shown))), ...filled };
+      other = { ...old };
+    } else {  // made in another text: from now on this one leads; what did not change stays as it was there
+      const texts = { };
+      for (const [t, kept] of Object.entries(old)) if (t !== dst) texts[t] = Object.fromEntries(Object.keys(kept).map((k) => [k, fmtChecked(it, fmt, t, k)]));
+      texts[fmt.src] = fmt.units;
+      for (const [t, kept] of Object.entries(texts)) for (const [k, html] of Object.entries(kept)) {
+        if (html === null || fmtKeys(it, t, k, dst).some((x) => changed.includes(x))) continue;
+        (other[t] = other[t] || {})[k] = { html, of: fmtBasis(it, next, t, k) };
+      }
+    }
+  } else {
+    next = { ...fmt };
+    const mine = { ...old[dst] };
+    for (const [k, html] of Object.entries(shown)) {
+      const of = fmtBasis(it, fmt, dst, k);
+      delete mine[k];
+      if (html || Object.keys(of).length) mine[k] = { html, of };
+    }
+    other = { ...old, [dst]: mine };
+  }
+  const lang = fmtLang({ ...it, fmt }, next.src);
+  if (lang) next.lang = lang;
+  next.other = Object.fromEntries(Object.entries(other).filter(([, kept]) => Object.keys(kept).length));
+  if (!Object.keys(next.other).length) delete next.other;
+  return Object.keys(next.units).length || Object.values(next.other || {}).some((kept) => Object.values(kept).some((x) => x.html)) ? next : null;
+}
+/** What must be loaded to show an item's formatting in text dst: promises (empty: all here). Each is tried once, until the
+    format pane asks again (again). */
+const carryTried = new Set();
+function carryNeeds(it, dst, again = false) {
+  const jobs = [], fmt = it.fmt;
+  if (!fmt || !fmt.units || fmt.src === dst || fmt.src === "text") return jobs;
+  const once = (key, job) => { if (again || !carryTried.has(key)) { carryTried.add(key); jobs.push(job()); } };
+  for (const p of wordPairs(fmtLang(it, fmt.src), fmtLang(it, dst))) if (!carryLists[p]) once(p, () => loadWords(p));
+  if (it.kind !== "sermon") {
+    if (!verseTables) once("tables", loadVerseTables);
+    for (const id of [fmt.src, dst]) if (!bibleCache[id] && BIBLES.some((b) => b.id === id)) once(id, () => loadBibleData(id).catch(() => null));
+  }
+  return jobs;
+}
+/** The formatting could not be shown yet: loaded now, then what is open is drawn once more. */
+function carryLater(jobs) {
+  Promise.all(jobs).then(() => {
+    clearTimeout(carryLater.timer);
+    carryLater.timer = setTimeout(() => {
+      if (noteSession && noteSession.all && !$("note-body").contains(document.activeElement)) reopenAllNotes();
+    }, 50);
+  });
 }
 
 /** The note on a passage, shown under it; tapping it opens the note. */
@@ -4379,9 +4772,12 @@ const HELP = [
         <b>Marker</b> (a coloured band behind the words, like a highlighter; ✕ there takes it off). Tap B, I or U again to undo it. <b>Clear selected</b> removes the formatting of the selected words,
         <b>Clear</b> under a verse number that of the whole verse (or paragraph), and <b>Clear all</b> that of the whole item.</li>
     <li>Only the formatting can be changed, not the words.</li>
-    <li>It goes along to the laptop with the list. The laptop shows it when that item is presented from the service list,
-        on the same text: the same Bible (for verses, the top half's Bible, e.g. HSV), or the same sermon language.
-        So format verses in the Bible the laptop shows.</li>
+    <li><b>The other languages</b> follow by themselves: the matching words get the same formatting in every other Bible and in the
+        other sermon languages (Dutch, English and French). Tap a language above the text (e.g. <b>KJV</b>) to look at it there. Is a word
+        missing or wrong, correct it there: that stays in that language. A dot: not looked at yet. This works without internet;
+        only a sermon that is not on this device yet has to be loaded.</li>
+    <li>It goes along to the laptop with the list. The laptop shows it when that item is presented from the service list.
+        (A laptop before Bible Present 1.9.0 shows it only in the Bible or sermon language it was made in.)</li>
     <li>In the console, <b>Aa</b> on an item of the laptop's service list changes it on the laptop right away.
         On the laptop itself: right-click an item in the service list → <b>Format text…</b></li>
     <li><b>Aa</b> in blue: the item has formatting.</li>
@@ -5985,9 +6381,11 @@ function itemIn(it, lang) {
 }
 /** The screen formatting of one verse / paragraph of an item, as segments; null when it has none for this text. */
 function fmtFor(it, src, key, text, always = false) {
-  if ((!always && !outlineFmt()) || !it.fmt || it.fmt.src !== src || !it.fmt.units || !it.fmt.units[key]) return null;
-  const segs = fmtSegments(it.fmt.units[key]);
-  return normWs(fmtPlain(segs)) === normWs(text) ? segs : null;
+  if ((!always && !outlineFmt()) || !it.fmt || !it.fmt.units) return null;
+  const jobs = carryNeeds(it, src);
+  if (jobs.length) { carryLater(jobs); return null; }  // drawn again when it is here
+  const [segs, state] = fmtUnit(it, it.fmt, src, key, text);
+  return state && fmtFormatted(segs) ? segs : null;
 }
 /** One verse / paragraph as a <p>: its number and the text, with its formatting. */
 function passageP(cls, it, src, n, t, key, always = false) {
@@ -6853,6 +7251,9 @@ async function prepareExport(list) {
       return null;
     }));
   }
+  for (const it of passages(list.items)) {
+    jobs.push(...carryNeeds(it, it.kind === "sermon" ? (lang ? mhLang(lang) : sermonLang(it)) : lang ? bibleForItem(it, lang).id : state.bibleId, true));
+  }
   await Promise.all(jobs);
   if (exportLang() === lang && (!target || bibleCache[target.id])) exportWait = "";
   if (exportLang() === lang && lang && !exportWait) {
@@ -7554,6 +7955,8 @@ function applyState(s) {
   conn.remote = s;
   conn.lastNews = Date.now();
   setLost(false);
+  setStuck(s.stuck);
+  if (reloadAsked(s.reload)) return;
   if (s.web && appVersion() && s.web !== appVersion()) reloadWhenQuiet(s.web);
   if (conn.claiming && s.controller && s.controller.sid === deviceId()) conn.claiming = false;
   paintControl();
@@ -7592,6 +7995,17 @@ async function loadParts(v) {
     if (open.length) keepNotesPlace(() => { for (const x of open) x._fill(); });
   } catch { conn.partsV = null; }  // with the next news again
 }
+/** Someone at the laptop chose "Reload iPad": this page shows what happens, but does not react to touch. At once, also in
+    the middle of something (that is what may be stuck); only a moment for a note that is still being saved. */
+function reloadAsked(r) {
+  if (!r || r.sid !== deviceId() || store.get("reloadDone", null) === r.n) return false;
+  store.set("reloadDone", r.n);
+  if (store.get("reloadDone", null) !== r.n) return false;  // cannot be remembered: it would go on and on
+  blog("the laptop asks to load this page again");
+  try { toast("The laptop loads this page again…"); if (document.activeElement) document.activeElement.blur(); } catch { /* go on */ }
+  setTimeout(() => { try { saveLog(); } finally { location.reload(); } }, 1000);
+  return true;
+}
 /** The laptop serves a newer version of this page than the one running here (the page stayed open on the iPad
     while the laptop was updated): reload when nothing is going on. Lists, notes and the code are kept. */
 function reloadWhenQuiet(v) {
@@ -7624,7 +8038,7 @@ function setLost(lost, now = false) {
       blog("bar: connected again");
       bar.classList.add("ok");
       bar.textContent = "✓ Connected again";
-      setTimeout(() => { if (!conn.lostShown) bar.classList.add("hidden"); }, 1800);
+      hideBarSoon();
     }
     return;
   }
@@ -7632,12 +8046,27 @@ function setLost(lost, now = false) {
     if (document.visibilityState !== "visible") return;
     if (conn.lostShown) { bar.animate([{ filter: "brightness(1.8)" }, { filter: "none" }], 600); return; }  // a tap meanwhile
     conn.lostShown = true;
+    conn.stuck = false;  // no longer known
     blog("bar: no connection to the laptop");
     bar.classList.remove("hidden", "ok");
     bar.innerHTML = "<b>No connection to the laptop</b><span>Reconnecting by itself. The screen stays as it is; taps do nothing now.</span>";
   };
   if (now) return show();
   if (!conn.lostTimer) conn.lostTimer = setTimeout(show, LOST_AFTER);
+}
+function hideBarSoon() {
+  setTimeout(() => { if (!conn.lostShown && !conn.stuck) $("lost-bar").classList.add("hidden"); }, 1800);
+}
+/** The connection works, but the laptop's own window hangs (its server tells): taps do nothing there. */
+function setStuck(stuck) {
+  if (!!stuck === !!conn.stuck) return;
+  conn.stuck = !!stuck;
+  const bar = $("lost-bar");
+  blog(stuck ? `bar: the laptop is not responding (its window hangs, ${stuck} s now)` : "bar: the laptop responds again");
+  bar.classList.remove("hidden");
+  bar.classList.toggle("ok", !stuck);
+  if (stuck) bar.innerHTML = "<b>The laptop is not responding</b><span>The connection is fine, but Bible Present hangs there. The screen stays as it is; taps do nothing now.</span>";
+  else { bar.textContent = "✓ The laptop responds again"; hideBarSoon(); }
 }
 document.addEventListener("visibilitychange", () => {  // the time with the screen off does not count
   if (conn.lostTimer && !conn.lostShown) { clearTimeout(conn.lostTimer); conn.lostTimer = 0; }
@@ -7648,7 +8077,13 @@ function openStream() {
   conn.events = new EventSource(`api/events?token=${encodeURIComponent(conn.token)}`);
   conn.events.onopen = () => blog("live updates: open");
   conn.events.onmessage = (e) => applyState(JSON.parse(e.data));
-  conn.events.addEventListener("ping", () => { conn.lastNews = Date.now(); setLost(false); });
+  conn.events.addEventListener("ping", (e) => {
+    conn.lastNews = Date.now();
+    setLost(false);
+    let d = {};
+    try { d = JSON.parse(e.data); } catch { /* only a sign of life */ }
+    setStuck(d.stuck);
+  });
   conn.events.onerror = () => { blog("live updates: ERROR (stream dropped)"); setLost(true); refreshState(); };
 }
 async function refreshState() {
@@ -7762,6 +8197,11 @@ async function cmd(action, extra = {}) {
         headers: { "Content-Type": "application/json", "X-BP-Token": conn.token || "" }, body });
       blog(`cmd ${what}: HTTP ${res.status} in ${Date.now() - t0} ms${attempt ? " (2nd try)" : ""}`);
       if (res.status === 401) { askCode("", "Enter the code shown on the laptop."); return false; }
+      if (res.status === 503) {  // its window hangs: the bar says it (flashes when it is there already)
+        if (conn.stuck) $("lost-bar").animate([{ filter: "brightness(1.8)" }, { filter: "none" }], 600);
+        setStuck(1);
+        return false;
+      }
       if (!res.ok) { toast("The laptop did not accept that."); return false; }
       setTimeout(refreshState, 150);
       return true;
@@ -8272,6 +8712,7 @@ function initService() {
    missing on an older one, in the words of the user. Add to it with every laptop version. */
 const LAPTOP_NEEDS = [
   // Bible Present 1.9.0 is not released yet: take the // away in the version that goes out with it
+  // ["1.9.0", "Formatting (Aa) shows only in the language it was made in, not on the matching words of the other one."],
   // ["1.9.0", "What another iPad put on the screen stays there when you take over."],
   // ["1.9.0", "Another iPad or phone that connects takes over without asking."],
   // ["1.9.0", "The parts a, b, c of long sermon paragraphs don't show in the notes."],
