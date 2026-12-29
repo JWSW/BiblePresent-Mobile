@@ -653,7 +653,17 @@ function findRefs(text) {
 
 // ---------------------------------------------------------------- searching the Bible text
 /* In the Bible that is open: verses with the words next to each other first, then with all the words, then (when there
-   are few) with all but one. A word also finds longer ones that start with it (hart: harten). */
+   are few) with all but one. A word also finds longer ones that start with it (hart: harten).
+   Exact: only the whole words, right after each other in this order; when no verse has that, the search above. */
+/** "all" or "exact": its own choice, apart from the one for the sermons (searchMode). This device. */
+const bibleMode = () => (store.get("bibleMode", "all") === "exact" ? "exact" : "all");
+function paintBibleMode() {
+  const b = $("bible-exact"), exact = bibleMode() === "exact";
+  b.textContent = exact ? "Exact" : "All words";
+  b.classList.toggle("on", exact);
+  b.title = exact ? "Exact: the whole words right after each other, in this order. Tap for: all the words, anywhere in the verse"
+    : "All words: anywhere in the verse, also as the start of a longer word. Tap for: exact (the whole words right after each other)";
+}
 const bibleFold = (t) => fold(t).replace(/œ/g, "oe").replace(/æ/g, "ae");
 const bibleWords = (t) => bibleFold(t).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 const bibleIndex = {};  // id → {at: [[b, c, v], …], text: [" in the beginning …", …]}
@@ -669,7 +679,12 @@ function indexBible(id = state.bibleId) {
 const BIBLE_STEP = 100;  // verses drawn at a time (more while scrolling)
 let bibleHits = null;    // {words, groups: [[title, [index, …]], …], shown}
 function searchBible(text) {
-  const words = bibleWords(text), ix = indexBible();
+  const words = bibleWords(text), ix = indexBible(), exact = bibleMode() === "exact";
+  if (exact) {
+    const whole = ` ${words.join(" ")} `, found = [];
+    ix.text.forEach((t, i) => { if (`${t} `.includes(whole)) found.push(i); });
+    if (found.length) return { words, exact, shown: BIBLE_STEP, groups: [["", found]] };
+  }
   const together = [], all = [], nearly = [], phrase = ` ${words.join(" ")}`;
   const has = words.map(() => 0), some = [];
   ix.text.forEach((t, i) => {
@@ -682,15 +697,19 @@ function searchBible(text) {
     nearly.push(...some.sort((a, b) => has[b[1]] - has[a[1]] || a[0] - b[0]).slice(0, 30).map((x) => x[0]));
   }
   const one = words.length < 2;
-  return { words, shown: BIBLE_STEP,
+  return { words, loose: exact, shown: BIBLE_STEP,
            groups: [[one ? "" : "The words together", together], ["All the words", all], ["All but one of the words", nearly]].filter((g) => g[1].length) };
 }
-/** A verse with the found words marked. */
-function markBible(text, words) {
+/** A verse with the found words marked (exact: only where they stand together). */
+function markBible(text, words, exact) {
+  const toks = [...text.matchAll(/[\p{L}\p{N}]+/gu)], f = toks.map((m) => bibleFold(m[0])), on = new Set();
+  f.forEach((x, i) => {
+    if (!exact) { if (words.some((w) => x.startsWith(w))) on.add(i); }
+    else if (words.every((w, j) => f[i + j] === w)) words.forEach((_, j) => on.add(i + j));
+  });
   let out = "", last = 0;
-  for (const m of text.matchAll(/[\p{L}\p{N}]+/gu)) {
-    const f = bibleFold(m[0]);
-    if (!words.some((w) => f.startsWith(w))) continue;
+  for (const i of on) {
+    const m = toks[i];
     out += esc(text.slice(last, m.index)) + `<mark>${esc(m[0])}</mark>`;
     last = m.index + m[0].length;
   }
@@ -729,13 +748,14 @@ function renderBibleHits() {
     li.onclick = () => { setField("bible-search", ""); onBibleSearch(); openChapter(h.ref.b, h.ref.c, { start: h.ref.v1, end: h.ref.v2 }); };
     ol.append(li);
   }
+  if (h.loose && total) ol.append(el("li", "info", `Not found exactly like this. ${h.words.length > 1 ? "Verses with these words" : "Longer words that start with it"}:`));
   let left = h.shown;
   for (const [title, list] of groups) {
     if (left <= 0) break;
     if (title && (groups.length > 1 || title !== "The words together")) ol.append(el("li", "group", `${title} · ${list.length}`));
     for (const i of list.slice(0, left)) {
       const [b, c, v] = ix.at[i], li = el("li", "hit"), t = el("div", "t");
-      t.innerHTML = markBible(verseText(b, c, v), h.words);
+      t.innerHTML = markBible(verseText(b, c, v), h.words, h.exact);
       li.append(el("b", "", `${bookName(b)} ${c}:${v}`), t);
       li.classList.toggle("active", h.at === i);
       li.onclick = () => {
@@ -768,6 +788,13 @@ function initBibleSearch() {
   let timer = 0;
   $("bible-search").addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(onBibleSearch, $("bible-search").value ? 220 : 0); });
   $("bible-search-form").addEventListener("submit", (e) => { e.preventDefault(); clearTimeout(timer); $("bible-search").blur(); onBibleSearch(); });
+  paintBibleMode();
+  $("bible-exact").onclick = () => {
+    store.set("bibleMode", bibleMode() === "exact" ? "all" : "exact");
+    paintBibleMode();
+    clearTimeout(timer);
+    onBibleSearch();
+  };
   $("bible-hits-in").onchange = () => { if (bibleHits) bibleHits.shown = BIBLE_STEP; renderBibleHits(); $("bible-hits").scrollTop = 0; };
   $("bible-hits").addEventListener("scroll", () => {
     const ol = $("bible-hits"), more = ol.querySelector(".more");
@@ -4735,6 +4762,7 @@ const HELP = [
     <li>Or type in <b>Go to…</b>: <code>joh 3:16-18</code>, <code>ps 23</code>, <code>1 kor 13</code>. Dutch, English and French book names work.</li>
     <li><b>Search the Bible text</b>: type words you remember. Verses with the words together come first, then verses with all the words,
         then (when there are few) with all but one. <i>hart</i> also finds <i>harten</i>. The box above the results limits it to a Testament or a book.
+        Tap <b>All words</b> next to the field for <b>Exact</b>: only the whole words, right after each other in that order (<i>hart</i>, not <i>harten</i>).
         Tap a verse to open its chapter next to the results; × closes the search. It searches the Bible in the box at the top, and works without internet.</li>
     <li>The box next to <b>Go to…</b> switches the Bible (SV, KJV, LSG). That is only for reading on the iPad.</li>
     <li>Another Bible, such as the HSV, can be added: see <i>Adding a Bible (e.g. the HSV)</i> below.</li></ul>

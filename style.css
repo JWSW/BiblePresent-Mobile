@@ -1037,6 +1037,8 @@ html.uncover[data-cover]::after { opacity: 0; transition: opacity .24s ease-out;
   .conn[data-state="off"] .dot { display: none; } .mode-switch button { white-space: nowrap; } #back-btn, #connect-btn { padding: 0 9px; } }
 
 /* ---------------- searching the Bible text; references as links and Find in the notes */
+#bible-exact { min-width: 92px; }  /* All words and Exact equally wide */
+#bible-hits-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bible-hits-col { display: none; width: 46%; flex: none; }
 .bible-cols.searching .bible-hits-col { display: flex; }
 .bible-cols.searching .books, .bible-cols.searching .chapters { display: none; }

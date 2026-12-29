@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=1.99">
+<link rel="stylesheet" href="style.css?v=2.00">
 <title>Bible Present Notetaker</title>
 <script>
 /* Opened to present, or back from presenting: covered until the page is complete (see cover() in app.js) */
@@ -63,6 +63,7 @@
       <form id="bible-search-form" class="row">
         <input id="bible-search" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"
                placeholder="Search the Bible text…  e.g. the Lord is my shepherd">
+        <button type="button" id="bible-exact" class="ghost small mode-btn">All words</button>
       </form>
       <div class="narrow-pickers">
         <select id="book-select" aria-label="Book"></select>
@@ -373,6 +374,6 @@
 <div id="overlay" class="overlay hidden"><div class="dialog" id="dialog"></div></div>
 <div id="toast" role="status"></div>
 <div id="lost-bar" class="lost-bar hidden" role="alert"></div>
-<script src="app.js?v=1.99"></script>
+<script src="app.js?v=2.00"></script>
 </body>
 </html>
