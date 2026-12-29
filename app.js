@@ -8919,14 +8919,14 @@ function initService() {
    needs): the laptop's page shows what is newer than the laptop. LAPTOP_NEEDS: per laptop version, what goes wrong or is
    missing on an older one, in the words of the user. Add to it with every laptop version. */
 const LAPTOP_NEEDS = [
-  // Bible Present 1.9.0 is not released yet: take the // away in the version that goes out with it
-  // ["1.9.0", "Formatting (Aa) shows only in the language it was made in, not on the matching words of the other one."],
-  // ["1.9.0", "Following along: your own notes stand between the other one's list, and there is no Go to live."],
-  // ["1.9.0", "What another iPad put on the screen stays there when you take over."],
-  // ["1.9.0", "Another iPad or phone that connects takes over without asking."],
-  // ["1.9.0", "The parts a, b, c of long sermon paragraphs don't show in the notes."],
-  // ["1.9.0", "Sermons can't have languages of their own on the screen (Settings → Presentation → Show sermons)."],
-  // ["1.9.0", "Sermon texts in your notes sometimes say that they could not be loaded, until you tap Try again."],
+  ["1.9.0", "Formatting (Aa) shows only in the language it was made in, not on the matching words of the other one."],
+  ["1.9.0", "Following along: your own notes stand between the other one's list, and there is no Go to live."],
+  ["1.9.0", "What another iPad put on the screen stays there when you take over."],
+  ["1.9.0", "Another iPad or phone that connects takes over without asking."],
+  ["1.9.0", "The parts a, b, c of long sermon paragraphs don't show in the notes."],
+  ["1.9.0", "Sermons can't have languages of their own on the screen (Settings → Presentation → Show sermons)."],
+  ["1.9.0", "Sermon texts in your notes sometimes say that they could not be loaded, until you tap Try again."],
+  ["1.9.0", "While presenting, you can't search the Bible text, and Bible references in your notes are no links."],
   ["1.8.5", "A tap on the list can get lost, or put another item on the screen."],
   ["1.8.5", "Notes marked for the screen don't come along when you send your list."],
   ["1.8.5", "No display view, no Undo in the list, no check before the service, and no red bar when the connection is lost."],
