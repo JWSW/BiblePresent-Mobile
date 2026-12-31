@@ -248,7 +248,7 @@ function autoSendLog() {
   };
   beat();
   addEventListener("pagehide", () => { store.set("alive", { at: Date.now(), front: false, closed: true }); tellAway(false); });
-  setInterval(beat, 1000);
+  setInterval(beat, 500);
   document.addEventListener("visibilitychange", () => { noted = 0; tellAway(front()); beat(); w.postMessage({ flush: true }); });
 }
 /** To the background or screen off (or back): told at once, in a way that still goes out when iPadOS stops the app right
@@ -2979,29 +2979,74 @@ function glideTo(box, target, smooth = true) {
    until something in it is drawn again. Two things against that: the box starts scrolling afresh after such a change
    (freshScroll), and a swipe that moves nothing although there is room is noticed, carried out and put right. */
 function freshScroll(box) {
+  if (box._finger) { box._freshLater = true; return; }  // not under a finger: that swipe would get lost
   clearTimeout(box._fresh);
   box.style.overflowY = "hidden";  // for a moment (it keeps its place): iPadOS then makes its scrolling anew
   box._fresh = setTimeout(() => { box.style.overflowY = ""; }, 60);
 }
+/* A swipe that iPadOS does not carry out is noticed while the finger is still moving (STUCK_MS after it set off): from then
+   on this page moves the box along with the finger, to where it would have been. If iPadOS was only late, that is the same
+   place, and it takes over again. */
+const STUCK_MS = 120;
 function watchStuckScroll(box) {
   let s = null;
-  box.addEventListener("scroll", () => { if (s) s.moved = true; }, { passive: true });
+  const max = () => box.scrollHeight - box.clientHeight;
+  const selecting = () => { const sel = getSelection(); return !!sel && !sel.isCollapsed; };
+  const innerBox = (n) => {  // a box in this one that scrolls by itself
+    for (; n && n !== box; n = n.parentElement) if (n.scrollHeight > n.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(n).overflowY)) return true;
+    return false;
+  };
+  const drive = (y, now) => {
+    box.scrollTop = Math.max(0, Math.min(s.top - (y - s.y), max()));
+    s.set = box.scrollTop;
+    s.track = [...s.track.filter((p) => now - p[0] < 100), [now, y]];
+  };
+  box.addEventListener("scroll", () => { if (s && !s.drive) s.moved = true; }, { passive: true });
   box.addEventListener("touchstart", (e) => {
     const t = e.touches[0];
-    s = e.touches.length === 1 && !e.target.closest(".grip") ? { x: t.clientX, y: t.clientY, top: box.scrollTop, moved: false } : null;
+    box._finger = true;
+    s = e.touches.length === 1 && !e.target.closest(".grip") && !innerBox(e.target)
+      ? { x: t.clientX, y: t.clientY, top: box.scrollTop, moved: false, since: 0, drive: false, set: 0, track: [] } : null;
+  }, { passive: true });
+  box.addEventListener("touchmove", (e) => {
+    if (!s || s.moved) return;
+    if (e.touches.length !== 1) { s = null; return; }
+    const t = e.touches[0], dy = t.clientY - s.y, now = performance.now();
+    if (s.drive) {
+      if (Math.abs(box.scrollTop - s.set) > 3) { s.drive = false; s.moved = true; blog("· iPadOS scrolls by itself again"); return; }
+      return drive(t.clientY, now);
+    }
+    if (Math.abs(dy) < 14 || Math.abs(dy) < Math.abs(t.clientX - s.x)) return;
+    if (!s.since) { s.since = now; return; }
+    if (now - s.since < STUCK_MS || Math.abs(box.scrollTop - s.top) >= 1 || (dy < 0 ? max() - s.top : s.top) < 10) return;
+    if (dragging || selecting() || document.documentElement.classList.contains("kb-edit")) return;  // (typing: perhaps the cursor is moved)
+    s.drive = true;
+    blog(`SCROLLING WAS STUCK (${box.id}, at ${Math.round(s.top)} of ${max()}): moved along with the finger after ${Math.round(now - s.since)} ms`);
+    drive(t.clientY, now);
   }, { passive: true });
   const end = (e) => {
     const was = s, t = e.changedTouches[0];
+    if (!e.touches.length) {
+      box._finger = false;
+      if (box._freshLater) { box._freshLater = false; freshScroll(box); }
+    }
     if (!was || !t) return;
-    const dy = t.clientY - was.y, room = dy < 0 ? box.scrollHeight - box.clientHeight - was.top : was.top;
+    if (was.drive) {  // on a little, as after any swipe
+      s = null;
+      const [t0, y0] = was.track[0] || [0, 0], [t1, y1] = was.track[was.track.length - 1] || [0, 0];
+      const speed = t1 > t0 ? (y1 - y0) / (t1 - t0) : 0;
+      freshScroll(box);
+      if (Math.abs(speed) > 0.2) glideTo(box, Math.max(0, Math.min(box.scrollTop - Math.max(-3, Math.min(3, speed)) * 320, max())));
+      return;
+    }
+    const dy = t.clientY - was.y, room = dy < 0 ? max() - was.top : was.top;
     if (Math.abs(dy) < 40 || Math.abs(dy) < Math.abs(t.clientX - was.x) || room < 10 || dragging) return;
     setTimeout(() => {
-      const sel = getSelection();
-      if (was.moved || s !== was || Math.abs(box.scrollTop - was.top) >= 1 || (sel && !sel.isCollapsed)) return;
-      blog(`SCROLLING WAS STUCK (${box.id}, at ${Math.round(was.top)} of ${box.scrollHeight - box.clientHeight}): put right`);
+      if (was.moved || s !== was || Math.abs(box.scrollTop - was.top) >= 1 || selecting()) return;
+      blog(`SCROLLING WAS STUCK (${box.id}, at ${Math.round(was.top)} of ${max()}): put right`);
       freshScroll(box);
-      glideTo(box, Math.max(0, Math.min(was.top - dy * 1.5, box.scrollHeight - box.clientHeight)));
-    }, 150);
+      glideTo(box, Math.max(0, Math.min(was.top - dy * 1.5, max())));
+    }, 100);
   };
   box.addEventListener("touchend", end, { passive: true });
   box.addEventListener("touchcancel", end, { passive: true });
@@ -4942,14 +4987,18 @@ const HELP = [
         Verses are always sent from the SV, KJV or LSG. The text of a Bible you added yourself, like the HSV, never leaves this device.</li>
     <li>“All verses about …” gives the most important ones found, not surely every one. For every verse with a word: the search box in the Bible tab.</li>
     <li><b>NotebookLM ↗</b> at the bottom opens the shared NotebookLM notebook (Google account) in a new tab.</li></ul>`],
-  ["Outline, Word and PDF", `
+  ["Outline, Word, PDF and slides", `
     <p><b>Outline</b> (under the list) shows the whole list as you will go through it: your notes, the references and the full texts.
        Choose what goes in: <i>Bible and sermon texts</i>, <i>Their formatting</i> (bold, colours as made with <b>Aa</b>) and
        <i>My notes</i>. Word, PDF and Share follow the same choices; for example only the verses and quotes, without notes.</p>
     <p><b>Language</b> puts the book names, the Bible text (SV, KJV or LSG) and the sermon texts in that language; your notes stay as you wrote them.
        Verse numbers are converted where Bibles count differently (SV Psalm 51:3 is Psalm 51:1 in the KJV).
        A sermon that Message Hub does not have in that language keeps its own language.</p>
-    <ul><li><b>Word</b> makes a Word document (.docx) with the formatting of your notes; save it in Files or open it in Word or Pages.</li>
+    <ul><li><b>Slides…</b> makes a PowerPoint file (.pptx), which Keynote opens too. You see the slides before you make it. Choose how many verses go on a slide,
+         below each other, with bullet points or running on; in what parts long sermon paragraphs are cut; and the look: dark, light, with a picture of your own
+         (the text goes on its calm part, or where you put it), or in a PowerPoint file of your own. Your notes stay out, unless you tick
+         <b>My notes as speaker notes</b>.</li>
+    <li><b>Word</b> makes a Word document (.docx) with the formatting of your notes; save it in Files or open it in Word or Pages.</li>
     <li><b>PDF</b> makes a PDF file and opens the share sheet: Print, Save to Files, Mail…</li>
     <li>In Safari (not the app on the Home Screen, where the iPad does not allow it) there is also <b>Print</b>,
         the print screen with a preview.</li>
@@ -5948,8 +5997,93 @@ function initAsk() {
   renderAskUsage();
   $("ask-meter").onclick = () => { askUsageAt = 0; askUsageRefresh(); toast($("ask-usage").textContent); };
 }
+/** Where each part of the help goes on in the manual. */
+const HELP_MANUAL = { "Getting started": "m-screen", "Finding Bible verses": "m-bible-search", "Adding a Bible (e.g. the HSV)": "m-safe", "Sermon quotes": "m-sermons",
+  "Making a list": "m-select", "Formatting the text on the screen": "m-format", "Notes": "m-notes", "Ask (AI, beta)": "m-ask", "Outline, Word, PDF and slides": "m-lists",
+  "Getting the list to the laptop": "m-present", "Keeping your notes safe": "m-safe", "Syncing your iPad, laptop and phone": "m-laptop-sync" };
+/* The manual, in the app (docs/manual, made by tools/build_web_manual.py). It fills the screen, with a search of its own: an app on
+   the Home Screen has no Find on page. The place where it was closed is kept until the app closes. */
+let manualAt = 0;
+function openManual(anchor = "") {
+  if ($("manual")) return;
+  blog(`manual opened${anchor ? ` (${anchor})` : ""}`);
+  const box = el("div", "manual");
+  box.id = "manual";
+  box.innerHTML = `<div class="manual-bar"><b>Manual</b><button class="ghost small" id="man-top">Contents</button>
+      <input id="man-find" type="search" placeholder="Search the manual…" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+      <span id="man-count"></span><button class="ghost small" id="man-prev" aria-label="Previous result" disabled>‹</button><button class="ghost small" id="man-next" aria-label="Next result" disabled>›</button>
+      <button class="primary small" id="man-close">Close</button></div>
+    <p class="manual-wait" id="man-wait">Opening the manual…</p><iframe id="man-page" title="Manual"></iframe>`;
+  document.body.append(box);
+  const page = $("man-page"), find = $("man-find");
+  let hits = [], at = -1;
+  const doc = () => page.contentDocument, ready = () => !!(doc() && doc().getElementById("contents"));
+  const go = (id) => { const t = ready() && doc().getElementById(id); if (t) t.scrollIntoView({ block: "start" }); };
+  const close = () => {
+    if (ready()) manualAt = page.contentWindow.scrollY;
+    removeEventListener("keydown", keys, true);
+    box.remove();
+    blog("manual closed");
+  };
+  const keys = (e) => {  // while it is open, no key does anything to the app behind it
+    if (e.key === "Escape") { e.preventDefault(); close(); }
+    else if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "f") { e.preventDefault(); find.focus(); find.select(); }
+    e.stopPropagation();
+  };
+  const show = (k) => {
+    for (const h of doc().querySelectorAll(".hit")) h.classList.remove("hit");
+    at = hits.length ? (k + hits.length) % hits.length : -1;
+    if (at >= 0) { hits[at].classList.add("hit"); hits[at].scrollIntoView({ block: "center" }); }
+    $("man-count").textContent = find.value.trim().length < 2 ? "" : hits.length ? `${at + 1} of ${hits.length}` : "Not found";
+    $("man-prev").disabled = $("man-next").disabled = hits.length < 2;
+  };
+  const search = () => {
+    if (!ready()) return;
+    const plain = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[’‘]/g, "'").replace(/\s+/g, " ").toLowerCase(), q = plain(find.value.trim());
+    // the smallest pieces of text with all of it; in the headings first, the release notes last
+    const all = q.length < 2 ? [] : [...doc().querySelectorAll("h2, h3, h4, p, li, td, th, .tip, .note")].filter((x) => !x.closest("nav") && !x.querySelector("p, li") && plain(x.textContent).includes(q));
+    const rank = (x) => (/^H/.test(x.tagName) && !x.closest(".rel") ? 0 : x.closest(".rel") ? 2 : 1);
+    hits = all.map((x, i) => [rank(x), i, x]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
+    show(0);
+  };
+  let timer = 0;
+  find.oninput = () => { clearTimeout(timer); timer = setTimeout(search, 200); };
+  find.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); if (hits.length) show(at + (e.shiftKey ? -1 : 1)); } };
+  $("man-prev").onclick = () => show(at - 1);
+  $("man-next").onclick = () => show(at + 1);
+  $("man-top").onclick = () => go("contents");
+  $("man-close").onclick = close;
+  addEventListener("keydown", keys, true);
+  page.onload = () => {
+    if (!ready()) { $("man-wait").textContent = "The manual is not on this device yet. Open it once with internet; after that it also works without."; page.remove(); return; }
+    $("man-wait").remove();
+    page.contentWindow.addEventListener("keydown", keys, true);
+    if (anchor) go(anchor); else page.contentWindow.scrollTo(0, manualAt);
+  };
+  page.src = "manual/index.html";
+}
+/** Keeps the manual on this device for when there is no internet: what is new of it, in the background. */
+async function keepManual() {
+  if (!("caches" in window) || !navigator.onLine) return;  // no Cache Storage on the laptop's page (http)
+  try {
+    const cache = await caches.open("bp-manual"), res = await fetch("manual/index.html", { cache: "no-cache" });
+    if (!res.ok) return;
+    const page = new URL("manual/index.html", location.href), html = await res.clone().text();
+    const want = new Set([...html.matchAll(/src="(img\/[^"]+)"/g)].map((m) => new URL(m[1], page).href));
+    let added = 0;
+    for (const url of want) {
+      if (await cache.match(url)) continue;
+      const r = await fetch(url);
+      if (r.ok) { await cache.put(url, r); added++; }
+    }
+    await cache.put(page.href, res);  // last: the page never gets ahead of its pictures
+    for (const k of await cache.keys()) if (k.url !== page.href && !want.has(k.url)) await cache.delete(k);
+    if (added) blog(`manual kept on this device (${added} new pictures)`);
+  } catch (e) { blog(`manual not kept: ${(e && e.message) || e}`); }  // tried again at the next start
+}
 function showHelp() {
-  showDialog(`<h2>Help</h2><div class="help" id="help"></div>
+  showDialog(`<h2>Help</h2><button class="manual-open" id="h-manual"><b>Open the manual</b><span>Everything step by step, with pictures, for the iPad and the laptop</span></button>
+    <div class="help" id="help"></div>
     <div class="buttons"><button id="h-close" class="primary">Close</button></div>`, (d) => {
     d.classList.add("wide");
     const box = d.querySelector("#help");
@@ -5959,6 +6093,11 @@ function showHelp() {
       const sum = el("summary", "", title);
       const body = el("div", "help-body");
       body.innerHTML = html;
+      if (HELP_MANUAL[title]) {
+        const more = el("button", "link-btn manual-more", "More in the manual ›");
+        more.onclick = () => openManual(HELP_MANUAL[title]);
+        body.append(more);
+      }
       sec.append(sum, body);
       sec.addEventListener("toggle", () => {  // the animations load only when their part is opened
         if (sec.open) for (const img of body.querySelectorAll("img[data-src]")) { img.src = img.dataset.src; img.removeAttribute("data-src"); }
@@ -5988,6 +6127,7 @@ function showHelp() {
       row.append(" ", det);
       ver.after(row);
     }
+    d.querySelector("#h-manual").onclick = () => openManual();
     d.querySelector("#h-close").onclick = closeDialog;
   });
 }
@@ -6186,7 +6326,7 @@ function showOutline(list = currentList(), texts = null) {
         `<option value="${k}" ${k === exportLang() ? "selected" : ""}>${v}</option>`).join("")}</select></label></div>
     <p class="o-loading hidden" id="o-wait"></p>
     <div class="outline" id="outline"></div>
-    <div class="buttons"><button id="o-word" class="ghost">Word</button><button id="o-pdf" class="ghost">PDF</button>${homeScreenApp() ? "" : '<button id="o-print" class="ghost">Print</button>'}
+    <div class="buttons"><button id="o-slides" class="ghost">Slides…</button><button id="o-word" class="ghost">Word</button><button id="o-pdf" class="ghost">PDF</button>${homeScreenApp() ? "" : '<button id="o-print" class="ghost">Print</button>'}
       <button id="o-share" class="ghost">Share</button><button id="o-close" class="primary">Close</button></div>`, (d) => {
     d.classList.add("wide");
     d.querySelector("#o-close").onclick = closeDialog;
@@ -6204,6 +6344,7 @@ function showOutline(list = currentList(), texts = null) {
     };
     d.querySelector("#o-share").onclick = () =>
       sendText(outlineText(list), list.name || "Outline", "Copied the outline.");
+    d.querySelector("#o-slides").onclick = () => showSlides(list, () => showOutline(list, texts));  // slides.js
     d.querySelector("#o-word").onclick = () => sendFile(outlineDocx(list), list.name || "Outline");
     // PDF: a file, through the share sheet (Print, Save to Files, Mail…). Print: the print screen with
     // its preview (what is printed: see @media print); only in a browser: in an app on the iPad's Home
@@ -6539,6 +6680,7 @@ function passageFold(it, sub, key, itemId = null, who = itemId) {
     n.setAttribute("role", "button");
     n.title = "Put this on the screen";
     n.onclick = (e) => { e.stopPropagation(); presentFromNotes(p); };
+    p.onclick = (e) => showNumber(e, p);
   };
   /** Verse keys of another Bible → the verse in this one (Bibles number some verses differently). */
   const ownVerses = (to, w) => {
@@ -6750,6 +6892,21 @@ function markParts(p, text, parts, known = null) {
 function spotIn(box, node, part) {
   const top = box.scrollTop + node.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight * part;
   return Math.max(0, Math.min(top, box.scrollHeight - box.clientHeight));
+}
+/** A tap on the text of a verse shows nothing (it would happen while scrolling): its number, or the letter of that part,
+    lights up instead, and the first times it says so. */
+function showNumber(e, p) {
+  const sel = getSelection();
+  if (e.defaultPrevented || e.target.closest("a, button, .n") || (sel && !sel.isCollapsed)) return;
+  const part = e.target.closest(".pt-text"), btn = (part && p.querySelector(`.pt[data-part="${part.dataset.part}"]`)) || p.querySelector(".n");
+  if (!btn) return;
+  btn.classList.remove("hint");
+  void btn.offsetWidth;  // start again
+  btn.classList.add("hint");
+  setTimeout(() => btn.classList.remove("hint"), 1300);
+  blog(`tap on the text of ${p._at.c ? `${p._at.c}:` : "¶"}${p._at.v} in the notes: its number lights up`);
+  conn.hints = (conn.hints || 0) + 1;
+  if (conn.hints <= 2) toast(btn.matches(".pt") ? `Tap the letter ${btn.textContent} to show this part` : `Tap the number ${btn.textContent.trim()} to show this ${p._at.c ? "verse" : "paragraph"}`);
 }
 /** Presenting: a verse or paragraph number in the notes, tapped: that one on the screen. The item stays the live one
     (also from another verse of its chapter: Next into the passage marks it again). */
@@ -7699,7 +7856,7 @@ function outlinePdf(list) {
   return new File([new TextEncoder().encode(out)], `${name}.pdf`, { type: "application/pdf" });
 }
 
-/** A zip file (stored, not compressed) of {name: text}. */
+/** A zip file (stored, not compressed) of {name: text or bytes}. */
 let crcTable = null;
 function crc32(bytes) {
   if (!crcTable) {
@@ -7717,7 +7874,7 @@ function zipFiles(files) {
   const date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
   let offset = 0;
   for (const [name, text] of Object.entries(files)) {
-    const nameBytes = enc.encode(name), data = enc.encode(text), crc = crc32(data);
+    const nameBytes = enc.encode(name), data = typeof text === "string" ? enc.encode(text) : text, crc = crc32(data);
     const head = (sig, extra) => {
       const h = new DataView(new ArrayBuffer(extra ? 46 : 30));
       let i = 0;
@@ -8172,6 +8329,7 @@ function openStream() {
     setLost(false);
     let d = {};
     try { d = JSON.parse(e.data); } catch { /* only a sign of life */ }
+    conn.stale = d.every ? 3000 + 1000 * d.every : 9000;  // a few signs of life missed (laptops up to 1.9.0: one every 4 s)
     setStuck(d.stuck);
   });
   conn.events.onerror = () => { blog("live updates: ERROR (stream dropped)"); setLost(true); refreshState(); };
@@ -8203,15 +8361,16 @@ function startConnected() {
   openStream();
   refreshState();
   clearInterval(conn.watchdog);
-  conn.watchdog = setInterval(() => {  // no news for 9 s: the stream is stale, reconnect
-    if (document.visibilityState === "visible" && Date.now() - conn.lastNews > 9000) {
+  conn.watchdog = setInterval(() => {  // no news for a few seconds: the stream is stale, reconnect
+    const stale = conn.stale || 9000;
+    if (document.visibilityState === "visible" && Date.now() - conn.lastNews > stale) {
       blog(`watchdog: no news for ${Math.round((Date.now() - conn.lastNews) / 1000)} s, reconnecting`);
       setLost(true);
       openStream();
       refreshState();
-      conn.lastNews = Date.now() - 5000;  // try again in a few seconds if this does not help
+      conn.lastNews = Date.now() - stale + 4000;  // try again in 4 s if this does not help
     }
-  }, 3000);
+  }, 1000);
   if (!conn.visibilityHooked) {
     conn.visibilityHooked = true;
     document.addEventListener("visibilitychange", () => {  // back in the app: catch up at once
@@ -8919,6 +9078,8 @@ function initService() {
    needs): the laptop's page shows what is newer than the laptop. LAPTOP_NEEDS: per laptop version, what goes wrong or is
    missing on an older one, in the words of the user. Add to it with every laptop version. */
 const LAPTOP_NEEDS = [
+  // Bible Present 1.9.1 is not released yet: take the // away in the version that goes out with it
+  // ["1.9.1", "A swipe in your notes can fail now and then, and a lost connection shows later."],
   ["1.9.0", "Formatting (Aa) shows only in the language it was made in, not on the matching words of the other one."],
   ["1.9.0", "Following along: your own notes stand between the other one's list, and there is no Go to live."],
   ["1.9.0", "What another iPad put on the screen stays there when you take over."],
@@ -9553,6 +9714,8 @@ function fitToKeyboard() {
     }
     root.classList.toggle("kb", now);
     root.classList.toggle("kb-edit", !!edit);
+    if (edit) document.addEventListener("touchmove", onlyBoxes, { passive: false });  // (the same one twice counts once)
+    else document.removeEventListener("touchmove", onlyBoxes, { passive: false });
     open = now;
     if (edit) requestAnimationFrame(keepCaretVisible);
   };
@@ -9563,8 +9726,9 @@ function fitToKeyboard() {
   document.addEventListener("selectionchange", () => { if (open) requestAnimationFrame(keepCaretVisible); });
   // While writing, dragging anywhere else (the list, the divider) would scroll the page itself: Safari moves it
   // first and the pinned note only follows afterwards, so it jumps. Then only boxes that can scroll do.
-  document.addEventListener("touchmove", (e) => {
-    if (!root.classList.contains("kb-edit") || e.touches.length > 1) return;
+  // Only there while writing: a listener that may stop a swipe makes iPadOS wait for this page before every swipe.
+  const onlyBoxes = (e) => {
+    if (e.touches.length > 1) return;
     for (let n = e.target; n && n !== document.body && n !== root; n = n.parentElement) {
       if (n.isContentEditable) return;  // selecting text in the note
       const st = getComputedStyle(n);
@@ -9572,7 +9736,7 @@ function fitToKeyboard() {
           (/auto|scroll/.test(st.overflowX) && n.scrollWidth > n.clientWidth + 1)) return;
     }
     e.preventDefault();
-  }, { passive: false });
+  };
 }
 /** The cursor in a note (or the format pane) within sight: scrolls the box it is in. */
 function keepCaretVisible() {
@@ -9729,6 +9893,7 @@ async function init() {
   $("sermon-dl").onclick = downloadDialog;
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+  setTimeout(keepManual, 15000);
   watchForUpdate();
 }
 /* An app on the Home Screen (or the Dock of a Mac) can stay open for days: it never reloads by itself, so it

@@ -5,7 +5,7 @@
    is frozen it says so ("frozen"): the laptop then knows that the connection works and the page does not.
    From the page:  {hello: {url, token, device, head}}, {lines: [...]}, {beat: true, visible}, {flush: true}
    To the page:    {sent: n}   the laptop has the next n lines of the page */
-const EVERY = 3000, QUIET = 5000, BATCH = 1000, FROZEN_MS = 2500;
+const EVERY = 1000, QUIET = 3000, BATCH = 1000, FROZEN_MS = 1500;
 let to = null;
 let queue = [];        // {t: text, own: a line of this worker, not of the page}
 let busy = false, sentAt = 0;
@@ -36,7 +36,7 @@ async function send() {
   if (busy || !to || (!queue.length && Date.now() - sentAt < QUIET)) return;
   busy = true;
   const batch = queue.slice(0, BATCH);
-  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 8000);
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 4000);
   let ok = false;
   try {
     const res = await fetch(to.url, { method: "POST", cache: "no-store", signal: ctl.signal,
@@ -60,7 +60,7 @@ setInterval(() => {
   if (gap > 2000) { beatAt = beatAt && now; return; }  // this worker was stopped too: the whole app was asleep
   if (!frozenSince && visible && beatAt && now - beatAt > FROZEN_MS) {
     frozenSince = beatAt;
-    own("(background) THE PAGE IS FROZEN: no sign of life for over 2 s, taps do nothing now (or an iPadOS question is open)");
+    own("(background) THE PAGE IS FROZEN: no sign of life for over 1.5 s, taps do nothing now (or an iPadOS question is open)");
     send();
   }
 }, 500);
