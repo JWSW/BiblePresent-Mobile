@@ -4040,12 +4040,12 @@ function openAllNotes(go = true) {
 function exportAllNotes(kind) {
   if (!noteSession || !noteSession.exportList) return;
   const list = noteSession.exportList();
-  textsOverride = false;
-  exportLangOverride = notesLang();  // the references as All notes shows them
-  let file;
-  try { file = kind === "pdf" ? outlinePdf(list) : outlineDocx(list); }
-  finally { textsOverride = null; exportLangOverride = null; }
-  sendFile(file, list.name || "Notes");
+  exportFile(null, list, "Outline", kind === "pdf" ? ".pdf" : ".docx", () => {
+    textsOverride = false;
+    exportLangOverride = notesLang();  // the references as All notes shows them
+    try { return kind === "pdf" ? outlinePdf(list) : outlineDocx(list); }
+    finally { textsOverride = null; exportLangOverride = null; }
+  });
 }
 function addFreeNote() {
   const it = { kind: "note", text: "" };
@@ -4995,9 +4995,10 @@ const HELP = [
        Verse numbers are converted where Bibles count differently (SV Psalm 51:3 is Psalm 51:1 in the KJV).
        A sermon that Message Hub does not have in that language keeps its own language.</p>
     <ul><li><b>Slides…</b> makes a PowerPoint file (.pptx), which Keynote opens too. You see the slides before you make it. Choose how many verses go on a slide,
-         below each other, with bullet points or running on; in what parts long sermon paragraphs are cut; and the look: dark, light, with a picture of your own
-         (the text goes on its calm part, or where you put it), or in a PowerPoint file of your own. Your notes stay out, unless you tick
+         below each other, with bullet points or running on; in what parts long sermon paragraphs are cut; and the <b>Background</b>: dark, light, a picture of your own
+         (the text goes on its calm part, or where you put it), or the design of a PowerPoint file of your own (choose which of its slides yours look like; a Keynote file: export it to PowerPoint first). With a <b>second language</b> each slide has the same verses in both. Your notes stay out, unless you tick
          <b>My notes as speaker notes</b>.</li>
+    <li><b>File name</b>: the name of the list, or type another one. When you made a file with that name before, the app asks first.</li>
     <li><b>Word</b> makes a Word document (.docx) with the formatting of your notes; save it in Files or open it in Word or Pages.</li>
     <li><b>PDF</b> makes a PDF file and opens the share sheet: Print, Save to Files, Mail…</li>
     <li>In Safari (not the app on the Home Screen, where the iPad does not allow it) there is also <b>Print</b>,
@@ -6259,13 +6260,71 @@ function listAsFile(list) {
   const service = screenItems(list.items).map((it) => isNote(it) ? { ref: "Text", ...toService(it) } : withFmt(it.kind === "sermon"
     ? { ref: itemLabel(it), kind: "sermon", code: it.code, v1: it.v1, v2: it.v2 }
     : { ref: `${BOOKS_NL[it.b]} ${it.c}:${range(it.v1, it.v2)}`, b: it.b, c: it.c, v1: it.v1, v2: it.v2 }, it.fmt));
-  const name = (list.name || "Bible Present list").replace(/[\\/:*?"<>|]+/g, "-").trim();
+  const name = fileName(list.name, "Bible Present list");
   return new File([JSON.stringify({ name: list.name, service }, null, 2)], `${name}.json`, { type: "application/json" });
 }
 async function shareFile() {
   const list = currentList();
   if (!screenItems(list.items).length) return toast("The list has no passages for the screen.");
   await sendFile(listAsFile(list), list.name || "Bible Present list");
+}
+/** A name that a file can have everywhere (Windows, PowerPoint, OneDrive, an iPad), made of any text. */
+function fileName(text, other) {
+  let t = String(text ?? "").normalize("NFC").replace(/[\u0000-\u001F\u007F-\u009F]+/g, " ").replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, "")
+    .replace(/^[\s.~$\\/:*?"<>|]+|[\s.\\/:*?"<>|]+$/g, "").replace(/\s*[\\/:*?"<>|]+\s+/g, " - ").replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ");
+  const long = new TextEncoder();
+  while (long.encode(t).length > 180) t = [...t].slice(0, -1).join("");
+  t = t.replace(/[\s.]+$/, "");
+  if (/^(con|prn|aux|nul|(com|lpt)[0-9¹²³])(\.|$)/i.test(t)) t = `_${t}`;  // these mean something else in Windows
+  return /[\p{L}\p{N}]/u.test(t) ? t : other;
+}
+/* The name of an exported file: the list's, or what was typed in its window. An app can't see which files there are on the
+   iPad, so it remembers which names it made: a second one with the same name would replace the first without a word. */
+const exportNames = new WeakMap();  // list → the name typed
+const exportName = (list, other) => fileName(exportNames.get(list) ?? list.name, other);
+const exportField = (list, other, ext) => `<label class="x-name">File name <input id="x-name" type="text" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" value="${esc(exportName(list, other))}">${ext ? `<span>${ext}</span>` : ""}</label>
+    <div class="x-again hidden" id="x-again"></div>`;
+function exportWire(d, list, other) {
+  const field = d.querySelector("#x-name");
+  field.oninput = () => { exportNames.set(list, field.value.replace(/\.(pptx|docx|pdf)$/i, "")); d.querySelector("#x-again").classList.add("hidden"); };
+  // what can't be in a name is replaced as soon as the field is left; empty: the list's name again
+  field.onchange = () => { if (!field.value.trim()) exportNames.delete(list); field.value = exportName(list, other); };
+  field.onkeydown = (e) => { if (e.key === "Enter") field.blur(); };
+}
+/** Makes the file and offers it; asks first when a file of this name was made before. make: () → File or null. d: the window with
+    the name in it (without one, a window that asks). */
+function exportFile(d, list, other, ext, make) {
+  const made = store.get("filesMade", {}), key = (n) => `${n}${ext}`.toLowerCase(), name = exportName(list, other);
+  const go = async (n) => {
+    if (n !== name) { exportNames.set(list, n); const f = d && d.querySelector("#x-name"); if (f) f.value = n; }
+    const again = d && d.querySelector("#x-again");
+    if (again) again.classList.add("hidden");
+    const file = make();
+    if (!file || !(await sendFile(file, n))) return;
+    const all = { ...store.get("filesMade", {}), [key(n)]: Date.now() };
+    store.set("filesMade", Object.fromEntries(Object.entries(all).sort((a, b) => b[1] - a[1]).slice(0, 300)));
+  };
+  if (!made[key(name)]) return go(name);
+  // the next number: after “Service 2” comes “Service 3”
+  const last = name.match(/^(.*\S) (\d{1,2})$/), base = last && made[key(last[1])] ? last[1] : name;
+  let k = 2;
+  while (made[key(`${base} ${k}`)]) k++;
+  const at = new Date(made[key(name)]), when = `${at.toLocaleDateString("en-GB", { day: "numeric", month: "long" })}, ${at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+  const text = `<p><b>You made “${esc(name + ext)}” before</b> (${when}). Saved in the same place, the new file replaces that one.</p>`;
+  const buttons = `<button id="x-new" class="primary">Name it “${esc(`${base} ${k}`)}”</button><button id="x-same" class="ghost">Use the same name</button>`;
+  const wire = (e, done) => {
+    e.querySelector("#x-new").onclick = () => { done(); go(`${base} ${k}`); };
+    e.querySelector("#x-same").onclick = () => { done(); go(name); };
+  };
+  if (!d) return showDialog(`<h2>Same file name</h2>${text}<div class="buttons">${buttons}<button id="x-cancel" class="ghost">Cancel</button></div>`, (w) => {
+    wire(w, closeDialog);
+    w.querySelector("#x-cancel").onclick = closeDialog;
+  });
+  const e = d.querySelector("#x-again");
+  e.innerHTML = `${text}<div>${buttons}</div>`;
+  e.classList.remove("hidden");
+  wire(e, () => {});
+  e.scrollIntoView({ block: "nearest" });
 }
 /** The share sheet (AirDrop, Files, mail…), or a download. False when cancelled. */
 async function sendFile(file, title) {
@@ -6326,10 +6385,12 @@ function showOutline(list = currentList(), texts = null) {
         `<option value="${k}" ${k === exportLang() ? "selected" : ""}>${v}</option>`).join("")}</select></label></div>
     <p class="o-loading hidden" id="o-wait"></p>
     <div class="outline" id="outline"></div>
+    ${exportField(list, "Outline", "")}
     <div class="buttons"><button id="o-slides" class="ghost">Slides…</button><button id="o-word" class="ghost">Word</button><button id="o-pdf" class="ghost">PDF</button>${homeScreenApp() ? "" : '<button id="o-print" class="ghost">Print</button>'}
       <button id="o-share" class="ghost">Share</button><button id="o-close" class="primary">Close</button></div>`, (d) => {
     d.classList.add("wide");
     d.querySelector("#o-close").onclick = closeDialog;
+    exportWire(d, list, "Outline");
     d.querySelector("#o-texts").onchange = (e) => {
       if (texts === null) store.set("outlineTexts", e.target.checked); else textsOverride = e.target.checked;
       renderOutline(list);
@@ -6345,11 +6406,11 @@ function showOutline(list = currentList(), texts = null) {
     d.querySelector("#o-share").onclick = () =>
       sendText(outlineText(list), list.name || "Outline", "Copied the outline.");
     d.querySelector("#o-slides").onclick = () => showSlides(list, () => showOutline(list, texts));  // slides.js
-    d.querySelector("#o-word").onclick = () => sendFile(outlineDocx(list), list.name || "Outline");
+    d.querySelector("#o-word").onclick = () => exportFile(d, list, "Outline", ".docx", () => outlineDocx(list));
     // PDF: a file, through the share sheet (Print, Save to Files, Mail…). Print: the print screen with
     // its preview (what is printed: see @media print); only in a browser: in an app on the iPad's Home
     // Screen it does nothing (current iPadOS).
-    d.querySelector("#o-pdf").onclick = () => sendFile(outlinePdf(list), list.name || "Outline");
+    d.querySelector("#o-pdf").onclick = () => exportFile(d, list, "Outline", ".pdf", () => outlinePdf(list));
     const pr = d.querySelector("#o-print");
     if (pr) pr.onclick = () => window.print();
     document.body.classList.add("outline-open");
@@ -7474,17 +7535,24 @@ function insertInNote(lines, preferred) {
 /** What the export is waiting for: "" when ready; otherwise a line to show. */
 let exportWait = "";
 /** Loads what the export needs (the other Bible, the tables, sermon texts). */
-async function prepareExport(list) {
-  const lang = exportLang(), jobs = [];
+function prepareExport(list) {
+  const lang = exportLang();
+  return prepareIn(list, lang, (text) => { if (exportLang() === lang) exportWait = text; });
+}
+/** Loads the texts of a list in a language ("": as on this device). say: what it is waiting for, or what is not there.
+    second: they come next to another language (slides.js). */
+async function prepareIn(list, lang, say, second = false) {
+  const jobs = [];
   for (const it of passages(list.items)) {
     if (it.kind === "sermon") jobs.push(loadSermonParas(it), lang ? loadSermonParas(it, mhLang(lang)) : null);
     if (it.kind === "sermon" && lang && !(state.sermonIndex[String(it.code).toUpperCase()] || {})[mhLang(lang)]) jobs.push(loadTitles(mhLang(lang)));
   }
   const target = lang && bibleFor(lang);
-  exportWait = target && !bibleCache[target.id] ? `Loading the ${target.id} for ${EXPORT_LANGS[lang]}… until then the texts are as on this device.` : "";
+  let wait = target && !bibleCache[target.id] ? `Loading the ${target.id} for ${EXPORT_LANGS[lang]}…${second ? "" : " until then the texts are as on this device."}` : "";
+  say(wait);
   if (target) {
     jobs.push(loadVerseTables(), loadBibleData(target.id).catch(() => {
-      if (exportLang() === lang) exportWait = `The ${target.id} could not be loaded (no internet?): the texts stay as on this device.`;
+      say(wait = `The ${target.id} could not be loaded (no internet?): ${second ? "the verses are in one language" : "the texts stay as on this device"}.`);
       return null;
     }));
   }
@@ -7492,12 +7560,12 @@ async function prepareExport(list) {
     jobs.push(...carryNeeds(it, it.kind === "sermon" ? (lang ? mhLang(lang) : sermonLang(it)) : lang ? bibleForItem(it, lang).id : state.bibleId, true));
   }
   await Promise.all(jobs);
-  if (exportLang() === lang && (!target || bibleCache[target.id])) exportWait = "";
-  if (exportLang() === lang && lang && !exportWait) {
+  if (!target || bibleCache[target.id]) say(wait = "");
+  if (lang && !wait) {
     const missing = passages(list.items).filter((it) => it.kind === "sermon" && sermonLang(it) !== mhLang(lang)
       && !(paraCache[`${mhLang(lang)}/${it.code}`] || []).length).map((it) => it.code);
-    if (missing.length) exportWait = `Not in ${EXPORT_LANGS[lang]} at Message Hub: ${[...new Set(missing)].join(", ")}. ` +
-      "Those sermon texts stay as on this device.";
+    if (missing.length) say(`Not in ${EXPORT_LANGS[lang]} at Message Hub: ${[...new Set(missing)].join(", ")}. ` +
+      (second ? "Those slides are in one language." : "Those sermon texts stay as on this device."));
   }
 }
 /** A note as formatted text in the outline. */
@@ -7696,7 +7764,7 @@ function outlineDocx(list) {
     "word/styles.xml": styles,
     "word/numbering.xml": numbering,
   };
-  const name = (list.name || "Outline").replace(/[\\/:*?"<>|]+/g, "-").trim();
+  const name = exportName(list, "Outline");
   return new File([zipFiles(files)], `${name}.docx`, { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
 }
 
@@ -7852,7 +7920,7 @@ function outlinePdf(list) {
   const xref = out.length;
   out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}`;
   out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R /Info ${info} 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  const name = (list.name || "Outline").replace(/[\\/:*?"<>|]+/g, "-").trim();
+  const name = exportName(list, "Outline");
   return new File([new TextEncoder().encode(out)], `${name}.pdf`, { type: "application/pdf" });
 }
 

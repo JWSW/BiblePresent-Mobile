@@ -7,9 +7,10 @@ const SL_H = 540, SL_EMU = 12700, SL_LEAST = 0.6;  // text gets at most this muc
 const SL_FONTS = ["Arial", "Georgia", "Times New Roman", "Trebuchet MS", "Verdana"];  // on the iPad and in PowerPoint
 const SL_LOOKS = { dark: { name: "Dark", bg: "000000", fg: "FFFFFF" }, light: { name: "Light", bg: "FFFFFF", fg: "1F2733" },
                    blue: { name: "Blue", bg: "12304A", fg: "FFFFFF" }, warm: { name: "Warm", bg: "F6EFE0", fg: "3A2E22" },
-                   picture: { name: "With a picture…", bg: "000000", fg: "FFFFFF" }, template: { name: "My own PowerPoint file…", bg: "FFFFFF", fg: "1F2733" } };
+                   picture: { name: "A picture…", bg: "000000", fg: "FFFFFF" }, template: { name: "My own PowerPoint file…", bg: "FFFFFF", fg: "1F2733" } };
 const SL_DEFAULTS = { per: "fit", words: 80, flow: "lines", ref: "top", size: 36, align: "center", look: "dark", font: "Arial",
-                      ratio: "16:9", layout: "", nums: true, fmt: true, title: true, notes: false, place: "auto", shade: "auto" };
+                      ratio: "16:9", layout: "", first: "", nums: true, fmt: true, title: true, notes: false, place: "auto", shade: "auto",
+                      second: "", two: "below" };  // layout, first: the models in a PowerPoint file (readTemplate); second: the other language; two: "below" | "beside"
 const SL_PLACES = { left: [0, 0, 0.5, 1], right: [0.5, 0, 0.5, 1], middle: [0.2, 0.1, 0.6, 0.8], top: [0, 0, 1, 0.5], bottom: [0, 0.5, 1, 0.5], whole: [0, 0, 1, 1] };
 const slideOpts = () => ({ ...SL_DEFAULTS, ...store.get("slides", {}) });
 
@@ -104,9 +105,9 @@ function slCells(pic, aspect) {
   });
   return (pic[key] = { cols, cells });
 }
-/** {at: [x, y, w, h] in parts of the slide, busy: how restless it is there} */
-function slFindArea(pic, aspect) {
-  const { cols, cells } = slCells(pic, aspect), key = `area${cols}`, R = cols + 1;
+/** {at: [x, y, w, h] in parts of the slide, busy: how restless it is there}; at least so wide and high (two languages need more) */
+function slFindArea(pic, aspect, [leastW, leastH] = [0.4, 0.45]) {
+  const { cols, cells } = slCells(pic, aspect), key = `area${cols}|${leastW}|${leastH}`, R = cols + 1;
   if (pic[key]) return pic[key];
   const T = [0, 1, 2].map(() => new Float64Array(R * (SL_ROWS + 1)));
   cells.forEach((c, k) => {
@@ -114,7 +115,7 @@ function slFindArea(pic, aspect) {
     [c.busy, light, light * light].forEach((v, t) => { T[t][i] = v + T[t][i - 1] + T[t][i - R] - T[t][i - R - 1]; });
   });
   let best = -1, found = null;
-  for (let w = Math.max(1, Math.round(0.4 * cols)); w <= cols; w++) for (let h = Math.round(0.45 * SL_ROWS); h <= SL_ROWS; h++) {
+  for (let w = Math.max(1, Math.round(leastW * cols)); w <= cols; w++) for (let h = Math.round(leastH * SL_ROWS); h <= SL_ROWS; h++) {
     const n = w * h, size = ((w / cols) * h / SL_ROWS) ** 0.6;
     for (let y = 0; y + h <= SL_ROWS; y++) for (let x = 0; x + w <= cols; x++) {
       const a = y * R + x, c = (y + h) * R + x, sum = (t) => (T[t][c + w] - T[t][a + w] - T[t][c] + T[t][a]) / n;
@@ -131,13 +132,13 @@ const slLum = (hex) => [0, 2, 4].map((k) => parseInt(hex.slice(k, k + 2), 16) / 
   .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((s, v, k) => s + v * [0.2126, 0.7152, 0.0722][k], 0);
 const slContrast = (a, b) => { const [x, y] = [slLum(a), slLum(b)].sort((p, q) => p - q); return (y + 0.05) / (x + 0.05); };
 
-/** How a kind of slide looks: {W, H, box: [x, y, w, h], bg, fg, dark, pic, shade}. */
+/** How a kind of slide looks: {W, H, box: [x, y, w, h], bg, fg, dark, pic, shade}; in a PowerPoint file of the user also {model, anchor}. */
 function slideLook(o, kind) {
   const L = SL_LOOKS[o.look] || SL_LOOKS.dark, W = o.ratio === "4:3" ? 720 : 960, H = SL_H;
   const look = { W, H, box: [0.05 * W, 0.055 * H, 0.9 * W, 0.89 * H], bg: L.bg, fg: L.fg, pic: null, shade: 0 };
   const pic = o.look === "picture" ? slFiles[kind === "sermon" ? "sermon" : "bible"] || slFiles.bible || slFiles.sermon : null;
   if (pic) {
-    const aspect = W / H, auto = slFindArea(pic, aspect), [x, y, w, h] = SL_PLACES[o.place] || auto.at, m = 0.05 * H;
+    const aspect = W / H, auto = slFindArea(pic, aspect, !o.second ? undefined : o.two === "beside" ? [0.85, 0.65] : [0.45, 0.85]), [x, y, w, h] = SL_PLACES[o.place] || auto.at, m = 0.05 * H;
     look.pic = pic;
     look.box = [x * W + m, y * H + m, w * W - 2 * m, h * H - 2 * m];
     const { cols, cells } = slCells(pic, aspect);
@@ -148,33 +149,46 @@ function slideLook(o, kind) {
     const busy = mean((c) => c.busy);
     look.shade = { none: 0, light: 0.35, strong: 0.6 }[o.shade] ?? (busy < 0.06 ? 0 : busy < 0.2 ? 0.35 : 0.55);
   }
-  const t = o.look === "template" && slTemplate(o);
-  if (t) Object.assign(look, { W: t.W, H: t.H, bg: t.bg, fg: t.fg, box: t.body, title: t.title });
+  const t = o.look === "template" && slTemplate(o), M = t && (kind === "title" ? t.first : t.text), fields = !!M && !!M.fields;
+  if (M) Object.assign(look, { W: t.W, H: t.H, bg: M.look.bg, fg: M.look.fg, box: fields ? M.text : M.area, model: M, anchor: M.body ? M.look.anchor : fields ? "t" : "ctr" });
   look.dark = slLum(look.fg) > 0.4;  // light letters: the bright colours
-  // the reference: a line above or under the text (in a template: where that has its title)
+  // the reference: a line above or under the text (in a template with a place for a title: there)
   const refSize = Math.max(14, Math.round(o.size * 0.55)), [x, y, w, h] = look.box, rh = Math.round(refSize * 1.7);
   look.refSize = refSize;
-  if (!t && o.ref !== "none") {
+  if (!fields && o.ref !== "none") {
     look.ref = [x, o.ref === "top" ? y : y + h - rh, w, rh];
     look.body = [x, o.ref === "top" ? y + rh : y, w, h - rh];
-  } else { look.body = look.box; look.ref = t && o.ref !== "none" ? t.title : null; }
+  } else { look.body = look.box; look.ref = fields && o.ref !== "none" ? M.titleBox : null; }
+  look.two = slHalves(o, look, fields);
   return look;
 }
-
-/** The user's PowerPoint file with the layout chosen in it (else the one that suits a text best). */
-const slTemplate = (o) => slFiles.template && { ...slFiles.template, ...(slFiles.template.layouts.find((l) => l.name === o.layout) || slFiles.template.layouts[0]) };
+/** The places of two languages: {body, ref, body2, ref2, refSize, anchor}. fields: the first reference is in the title of the user's file. */
+function slHalves(o, look, fields) {
+  const [x, y, w, h] = look.box, refSize = Math.max(13, Math.round(o.size * 0.5)), rh = o.ref === "none" ? 0 : Math.round(refSize * 1.7);
+  const beside = o.two === "beside", gap = 0.05 * (beside ? look.W : look.H), hw = beside ? (w - gap) / 2 : w;
+  if (fields) {
+    const bh = beside ? h - rh : (h - gap - rh) / 2, x2 = beside ? x + hw + gap : x, y2 = beside ? y : y + bh + gap;
+    return { body: [x, beside ? y + rh : y, hw, bh], ref: look.ref, body2: [x2, y2 + rh, hw, bh], ref2: rh ? [x2, y2, hw, rh] : null, refSize, anchor: "t" };
+  }
+  const hh = beside ? h : (h - gap) / 2;
+  const half = (hx, hy) => (!rh ? [[hx, hy, hw, hh], null] : o.ref === "top" ? [[hx, hy + rh, hw, hh - rh], [hx, hy, hw, rh]] : [[hx, hy, hw, hh - rh], [hx, hy + hh - rh, hw, rh]]);
+  const [body, ref] = half(x, y), [body2, ref2] = beside ? half(x + hw + gap, y) : half(x, y + hh + gap);
+  // the text next to its reference; side by side both start at the same height
+  return { body, ref, body2, ref2, refSize, anchor: beside || o.ref === "top" ? "t" : o.ref === "bottom" ? "b" : "ctr" };
+}
 
 // ---------------------------------------------------------------- dividing the list into slides
 let slCtx = null;
 const slWidths = new Map();
-/** The width of a word in points, for letters of 1 point. */
+/** The width of a word in points, for letters of 1 point. font: with ^ in small capitals, with ^^ in capitals. */
 function slWidth(text, b, i, font) {
   const key = `${font}|${b ? 1 : 0}${i ? 1 : 0}|${text}`;
   let w = slWidths.get(key);
   if (w === undefined) {
     slCtx = slCtx || el("canvas").getContext("2d");
-    slCtx.font = `${i ? "italic " : ""}${b ? "bold " : ""}100px "${font}", Arial, sans-serif`;
-    w = slCtx.measureText(text).width / 100;
+    slCtx.font = `${i ? "italic " : ""}${b ? "bold " : ""}100px "${font.replace(/\^+$/, "")}", Arial, sans-serif`;
+    const caps = font.endsWith("^") && text.toUpperCase();
+    w = (slCtx.measureText(caps || text).width / 100) * (caps && caps !== text && !font.endsWith("^^") ? 0.85 : 1);
     if (slWidths.size > 20000) slWidths.clear();
     slWidths.set(key, w);
   }
@@ -230,11 +244,128 @@ function slCut(runs, cuts) {
   for (const part of out) if (part.length) { part[0].t = part[0].t.trimStart(); part[part.length - 1].t = part[part.length - 1].t.trimEnd(); }
   return out.filter((p) => p.length);
 }
+/* Two languages of one paragraph cut at the same places, so that each part says the same in both: cut_together() in
+   sermon_parts.py on the laptop (explained there): change both. Gives how many letters come before each cut, in each. */
+const slWords = (text) => text.match(/\S+\s*/g) || [];
+const SL_CUT = { cross: 0.25, uneven: 1, tooLong: 4, end: 0.5, place: 1.5 };
+function slCutTogether(one, two, parts, row) {
+  const wa = slWords(one), wb = slWords(two), n = wa.length, m = wb.length, C = SL_CUT;
+  if (parts < 2 || Math.min(n, m) < 2 * parts) return null;
+  const sa = n / parts, sb = m / parts, ta = carryTokens(one), tb = carryTokens(two);
+  if (!ta.length || !tb.length) return null;
+  const owner = (text, pieces, toks) => {  // word of the word list → word between spaces
+    let pos = text.length - text.trimStart().length, k = 0;
+    const ends = pieces.map((w) => (pos += w.length));
+    return toks.map(([s]) => { while (s >= ends[k]) k++; return k; });
+  };
+  const oa = owner(one, wa, ta), ob = owner(two, wb, tb);
+  const links = carryLinks(ta, tb, row || (() => [])).filter((l) => l[2] > 0.15).map(([i, j, g]) => [oa[i], ob[j], g * (ta[i][2].length <= 3 ? 0.3 : 1)]);
+  const close = "[\"'”’»)\\]]*$", ends = [[new RegExp(`[.!?…]${close}`), 0], [new RegExp(`[;:]${close}`), 0.25], [new RegExp(`(?:,|–|—|--)${close}`), 0.45]];  // as in partCuts
+  const places = (words, size) => {  // after punctuation; between any words only where that is far away
+    const k = words.length, cost = [0, ...words.slice(0, -1).map((w) => (ends.find(([re]) => re.test(w.trimEnd())) || [0, 0.8])[1])], found = new Map();
+    const good = cost.map((c, j) => j).filter((j) => j && cost[j] < 0.8);
+    good.forEach((j) => found.set(j, cost[j]));
+    [0, ...good].forEach((a, g) => { const b = g < good.length ? good[g] : k; if (b - a > 0.8 * size) for (let j = a + 1; j < b; j++) found.set(j, cost[j]); });
+    return found;
+  };
+  const pa = places(wa, sa), pb = [...places(wb, sb)].sort((x, y) => x[0] - y[0]), pairs = [];
+  for (const [a, ca] of pa) {
+    const near = pb.filter(([b]) => Math.abs(a / n - b / m) < Math.max(0.08, 0.6 / parts));
+    if (!near.length) continue;
+    const left = new Float64Array(m + 1), right = new Float64Array(m + 1);
+    let wrong = 0, at = 0;
+    for (const [i, j, g] of links) { if (i < a) { left[j] += g; wrong += g; } else right[j] += g; }
+    const found = near.map(([b, cb]) => {
+      for (; at < b; at++) wrong += right[at] - left[at];
+      return [C.cross * wrong + C.end * (ca + cb) + C.place * Math.abs(a / n - b / m), a, b];
+    });
+    pairs.push(...found.sort((x, y) => x[0] - y[0] || x[2] - y[2]).slice(0, 4));
+  }
+  pairs.sort((x, y) => x[1] - y[1] || x[2] - y[2]);
+  const size = (la, lb) => { const x = la / sa - 1, y = lb / sb - 1; return C.uneven * (x * x * (x > 0 ? C.tooLong : 1) + y * y * (y > 0 ? C.tooLong : 1)) / 2; };
+  let states = [{ a: 0, b: 0, cost: 0, before: null }];
+  for (let p = 1; p < parts; p++) {
+    const now = [];
+    for (const [c, a, b] of pairs) {
+      if (Math.abs(a / sa - p) > 1.3 || Math.abs(b / sb - p) > 1.3) continue;
+      let best = null;
+      for (const s of states) {
+        if (!(a > s.a && b > s.b && a - s.a < 2.2 * sa && b - s.b < 2.2 * sb)) continue;
+        const cost = s.cost + c + size(a - s.a, b - s.b);
+        if (!best || cost < best.cost) best = { a, b, cost, before: s };
+      }
+      if (best) now.push(best);
+    }
+    states = now;
+  }
+  let end = null;
+  for (const s of states) { const cost = s.cost + size(n - s.a, m - s.b); if (!end || cost < end.cost) end = { cost, s }; }
+  if (!end) return null;
+  const cuts = [];
+  for (let s = end.s; s.before; s = s.before) cuts.unshift(s);
+  const letters = (words, to) => words.slice(0, to).reduce((sum, w) => sum + w.trimEnd().length, 0);
+  return [cuts.map((s) => letters(wa, s.a)), cuts.map((s) => letters(wb, s.b))];
+}
+const slCutKnown = new Map();  // every change in the window divides the list again
+/** The runs of a text (and of the same text in the other language, or null) in parts: [[runs, runs or null]]. */
+function slCutBoth(one, two, parts, row) {
+  const text = (runs) => runs.map((r) => r.t).join(""), a = text(one), b = two && text(two);
+  if (!two) return slCut(one, partCuts(a, parts)).map((r) => [r, null]);
+  parts = Math.min(parts, slWords(a).length, slWords(b).length);
+  if (parts < 2) return [[one, two]];
+  const key = `${parts}|${row ? 1 : 0}|${a}|${b}`;
+  if (!slCutKnown.has(key)) {
+    if (slCutKnown.size > 2000) slCutKnown.clear();
+    slCutKnown.set(key, slCutTogether(a, b, parts, row) || [partCuts(a, parts), partCuts(b, parts)]);
+  }
+  const [ca, cb] = slCutKnown.get(key), pb = slCut(two, cb);
+  return slCut(one, ca).map((r, k) => [r, pb[k] || null]);
+}
+
+// ---------------------------------------------------------------- two languages
+const slSrcLang = (src) => (BIBLES.find((b) => b.id === src) || {}).lang || (src === "fra" ? "fr" : src);
+/** An item in both languages: [first, second] as from exportItem; second null when it is not there in that language. */
+function slBoth(it, o) {
+  if (!o.second) return [exportItem(it), null];
+  const first = it.kind === "sermon" ? itemIn(it, exportLang() || bibleLang()) : exportItem(it), second = itemIn(it, o.second);
+  return [first, second.paras && second.paras.length && second.src !== first.src && slSrcLang(second.src) === o.second ? second : null];
+}
+/** What belongs together in the two: [{a: [[n, text, key]], b: [[n, text, key]]}]. Mostly one verse and one verse; Bibles that
+    divide the verses differently can give two against one, or a verse (a psalm's heading) that the other doesn't number. */
+function slPairs(it, first, second) {
+  if (!second) return first.paras.map((p) => ({ a: [p], b: [] }));
+  const other = new Map(second.paras.map((p) => [p[2], p]));
+  if (it.kind === "sermon") return first.paras.map((p) => ({ a: [p], b: other.has(p[2]) ? [other.get(p[2])] : [] }));
+  const bible = (src) => (src === state.bibleId ? state.bible : bibleCache[src]), from = bible(first.src), to = bible(second.src), units = [], seen = new Map();
+  for (const p of first.paras) {
+    const [c, v] = p[2].split(":").map(Number), keys = convertVerses(from, to, it.b, c, v, v).map(([c2, v2]) => `${c2}:${v2}`);
+    let unit = units[units.length - 1];
+    if (unit && keys.some((k) => seen.get(k) === unit)) unit.a.push(p); else units.push(unit = { a: [p], b: [] });
+    for (const k of keys) if (!seen.has(k)) {
+      const [c2, v2] = k.split(":").map(Number);
+      seen.set(k, unit);
+      unit.b.push(other.get(k) || [v2, to.books[it.b][c2 - 1][v2 - 1], k]);
+    }
+  }
+  return units;
+}
+/** Loads the texts in the one or two languages. say: what to tell about the second. */
+async function slPrepare(list, o, say) {
+  const lang = exportLang(), said = ["", ""], jobs = [prepareExport(list)];
+  if (o.second) {
+    const tell = (k) => (text) => { said[k] = text; say(said.filter(Boolean).join(" ")); };
+    if (!lang) jobs.push(prepareIn({ items: list.items.filter((it) => it.kind === "sermon") }, bibleLang(), tell(0)));
+    jobs.push(prepareIn(list, o.second, tell(1), true), ...wordPairs(lang || bibleLang(), o.second).filter((p) => !carryLists[p]).map(loadWords));
+  }
+  await Promise.all(jobs);
+}
+
 const slRuns = (segs, o) => segs.map(([t, b, i, u, c, m]) => (o.fmt ? { t, b, i, u, c, m } : { t }));
 
-/** The slides of a list: {slides: [{kind, ref, paras: [{runs, bullet}], size, notes}], missing: [codes without text]}. */
+/** The slides of a list: {slides: [{kind, ref, paras: [{runs, bullet}], size, refSize, notes, two: {ref, paras, lang}}], missing: [codes without text]}.
+    two: the other language, on the other half. */
 function slidesOf(list, o) {
-  const slides = [], missing = new Set(), font = o.look === "template" && slFiles.template ? slFiles.template.font : o.font;
+  const slides = [], missing = new Set(), tpl = o.look === "template" && slTemplate(o), font = tpl ? tpl.text.look.font + (tpl.text.look.upper ? "^^" : tpl.text.look.small ? "^" : "") : o.font;
   let before = "";  // notes above the first slide
   const say = (text) => {
     if (!o.notes || !text) return;
@@ -243,60 +374,80 @@ function slidesOf(list, o) {
     else last.notes = (last.notes ? `${last.notes}\n\n` : "") + text;
   };
   const push = (s) => { slides.push({ notes: "", ...s }); if (before) { slides[slides.length - 1].notes = before; before = ""; } };
-  if (o.title) push({ kind: "title", ref: list.name || "Outline", paras: [] });
   const looks = {}, lookOf = (kind) => looks[kind] || (looks[kind] = slideLook(o, kind));
-  // units: verses, paragraphs, or parts of them (with a letter: always on a slide of their own); most: at most so many on a slide
-  const fill = (kind, units, most, refOf, flow) => {
-    const L = lookOf(kind), box = L.body, least = Math.round(o.size * SL_LEAST);
+  // the title of the user's file: in its own letters, smaller where it would not fit
+  const titleFit = (text, M, box, most) => slFit([{ runs: [{ t: M.titleLook.upper ? text.toUpperCase() : text, b: M.titleLook.bold }] }], box, Math.round(most), M.titleLook.font);
+  if (o.title) {
+    const ref = list.name || "Outline", L = lookOf("title"), M = L.model;
+    push({ kind: "title", ref, paras: [], ...(M ? { titleSize: M.title ? titleFit(ref, M, M.titleBox, M.titleLook.size) : titleFit(ref, M, L.box, o.size * 1.3) } : {}) });
+  }
+  // units: verses, paragraphs, or parts of them (with a letter: always on a slide of their own), a: in the first language, b: in
+  // the other one; most: at most so many on a slide
+  const fill = (kind, units, most, refOf, flow, row) => {
+    const L = lookOf(kind), T = L.two, least = Math.round(o.size * SL_LEAST);
     const paras = (some) => {
-      const all = some.map((u) => ({ bullet: flow === "bullets", runs: o.nums && some.length > 1 && u.n !== undefined ? [{ t: `${u.n}${u.letter || ""}`, num: true, b: true }, { t: " " }, ...u.runs] : u.runs }));
-      return flow === "on" ? [{ runs: all.flatMap((p, k) => (k ? [{ t: " " }, ...p.runs] : p.runs)) }] : all;
+      const a = some.flatMap((u) => u.a), b = some.flatMap((u) => u.b), many = Math.max(a.length, b.length) > 1;
+      return [a, b].map((side) => {
+        const all = side.map((u) => ({ bullet: flow === "bullets", runs: o.nums && many && u.n !== undefined ? [{ t: `${u.n}${u.letter || ""}`, num: true, b: true }, { t: " " }, ...u.runs] : u.runs }));
+        return flow === "on" && all.length ? [{ runs: all.flatMap((p, k) => (k ? [{ t: " " }, ...p.runs] : p.runs)) }] : all;
+      });
     };
+    const fit = ([p, q]) => (q.length ? Math.min(slFit(p, T.body, o.size, font), slFit(q, T.body2, o.size, font)) : slFit(p, L.body, o.size, font));
+    // the references on one line, in both languages the same size
+    const refFit = (size, all) => { while (size > 11 && all.some(([text, box]) => text && box && slLines([{ t: text, b: true }], size, box[2] * 0.98, font) > 1)) size--; return size; };
     // a verse that is too long even in small letters goes on on the next slide
     units = units.flatMap((u) => {
-      const text = u.runs.map((r) => r.t).join("");
+      if (u.a.length > 1 || u.b.length > 1) return [u];  // these stay together, in smaller letters
       for (let parts = 1; parts <= 26; parts++) {
-        const cut = parts > 1 ? slCut(u.runs, partCuts(text, parts)) : [u.runs];
-        if (parts === 26 || cut.every((runs) => slFit(paras([{ ...u, runs }]), box, o.size, font) >= least)) {
-          return cut.length < 2 ? [u] : cut.map((runs, k) => ({ ...u, runs, letter: (u.letter || "") + (u.letter ? k + 1 : "abcdefghijklmnopqrstuvwxyz"[k]) }));
-        }
+        const cut = parts > 1 ? cutUnit(u, parts, row, (k) => (u.letter || "") + (u.letter ? k + 1 : "abcdefghijklmnopqrstuvwxyz"[k])) : [u];
+        if (parts === 26 || cut.every((x) => fit(paras([x])) >= least)) return cut.length < 2 ? [u] : cut;
       }
       return [u];
     });
     for (let i = 0; i < units.length;) {
-      let k = 1;
-      const room = Math.min(most, units.length - i), goal = most === Infinity ? o.size : least;
-      while (k < room && !units[i].letter && !units[i + k].letter && slFit(paras(units.slice(i, i + k + 1)), box, o.size, font) >= goal) k++;
-      const some = units.slice(i, i + k), p = paras(some);
-      push({ kind, ref: refOf ? refOf(some) : "", paras: p, size: slFit(p, box, o.size, font) });
+      let k = 1, count = units[i].a.length;
+      const goal = most === Infinity ? o.size : least;
+      while (i + k < units.length && count + units[i + k].a.length <= most && !units[i].letter && !units[i + k].letter && fit(paras(units.slice(i, i + k + 1))) >= goal) count += units[i + k++].a.length;
+      const some = units.slice(i, i + k), both = paras(some), [p, q] = both, M = L.model, own = !(M && M.fields), ref = refOf ? refOf(some.flatMap((u) => u.a), 0) : "";
+      const s = { kind, ref, paras: p, size: fit(both), refSize: own ? refFit(L.refSize, [[ref, L.ref]]) : L.refSize };
+      if (!own && ref) s.titleSize = titleFit(ref, M, M.titleBox, M.titleLook.size);
+      if (q.length) {
+        s.two = { ref: refOf(some.flatMap((u) => u.b), 1), paras: q, lang: SL_LANGS[o.second] };
+        s.refSize = refFit(T.refSize, [[s.two.ref, T.ref2], [own ? ref : "", T.ref]]);
+      }
+      push(s);
       i += k;
     }
   };
+  const cutUnit = (u, parts, row, letter) => slCutBoth(u.a[0].runs, u.b.length ? u.b[0].runs : null, parts, row).map(([a, b], k) =>
+    ({ a: [{ ...u.a[0], runs: a, letter: letter(k) }], b: b ? [{ ...u.b[0], runs: b, letter: letter(k) }] : [], letter: letter(k) }));
   for (const it of list.items) {
     if (isNote(it)) {
       if (!onScreen(it)) { say(noteText(it.text)); continue; }
       const { text, fmt } = noteScreen(it.text);  // a note that is shown on the screen: a slide of its own
       const segs = fmt ? fmtSegments(fmt.units[1]) : [[text, false, false, false, null, null]], lines = [[]];
       for (const r of slRuns(segs, o)) r.t.split("\n").forEach((t, k) => { if (k) lines.push([]); if (t) lines[lines.length - 1].push({ ...r, t }); });
-      fill("bible", lines.filter((l) => l.length).map((runs) => ({ runs })), Infinity, null, "lines");
+      fill("bible", lines.filter((l) => l.length).map((runs) => ({ a: [{ runs }], b: [] })), Infinity, null, "lines");
       continue;
     }
     if (it.study) { say(it.note ? `${itemLabel(it)}\n${noteText(it.note)}` : ""); continue; }
-    const { src, paras } = exportItem(it), sermon = it.kind === "sermon", first = slides.length;
+    const [one, other] = slBoth(it, o), { src, paras } = one, sermon = it.kind === "sermon", first = slides.length;
     if (!paras || !paras.length) { missing.add(sermon ? it.code : itemLabel(it)); say(it.note ? noteText(it.note) : ""); continue; }
-    const units = paras.flatMap(([n, t, key]) => {
-      const runs = slRuns(fmtFor(it, src, key, t, true) || [[t]], o), count = t.split(/\s+/).filter(Boolean).length;
+    const row = other && wordRows(slSrcLang(src), slSrcLang(other.src));
+    const units = slPairs(it, one, other).flatMap(({ a, b }) => {
+      const verse = (from) => ([n, t, key]) => ({ runs: slRuns(fmtFor(it, from, key, t, true) || [[t]], o), n, key });
+      const u = { a: a.map(verse(src)), b: b.map(verse(other && other.src)) }, count = Math.max(...[...a, ...b].map(([, t]) => slWords(t).length));
       const parts = sermon && o.words && count > o.words * 1.25 ? Math.max(2, Math.ceil(count / o.words)) : 1;  // as the laptop does
-      if (parts < 2) return [{ runs, n, key }];
-      return slCut(runs, partCuts(t, parts)).map((r, k) => ({ runs: r, n, key, letter: "abcdefghijklmnopqrstuvwxyz"[k] || "·" }));
+      return parts < 2 ? [u] : cutUnit(u, parts, row, (k) => "abcdefghijklmnopqrstuvwxyz"[k] || "·");
     });
-    const refOf = (some) => {
+    const refOf = (some, which) => {
+      const { src } = which ? other : one;
       const a = some[0], b = some[some.length - 1], end = (u) => `${u.key.split(":").pop()}${u.letter || ""}`;
       if (sermon) return `${it.code} ¶${end(a) === end(b) ? end(a) : `${end(a)}-${end(b)}`}  ${sermonTitle(it.code, src)}`.trim();
       const c1 = a.key.split(":")[0], c2 = b.key.split(":")[0], lang = (BIBLES.find((x) => x.id === src) || {}).lang;
       return `${bookName(it.b, lang)} ${c1}:${end(a)}${end(a) === end(b) && c1 === c2 ? "" : `-${c1 === c2 ? "" : `${c2}:`}${end(b)}`}  ·  ${src}`;
     };
-    fill(sermon ? "sermon" : "bible", units, o.per === "fit" ? Infinity : +o.per, refOf, o.flow);
+    fill(sermon ? "sermon" : "bible", units, o.per === "fit" ? Infinity : +o.per, refOf, o.flow, row);
     if (o.notes && it.note && slides[first]) slides[first].notes += (slides[first].notes ? "\n\n" : "") + noteText(it.note);
   }
   return { slides, missing: [...missing], lookOf, font };
@@ -327,8 +478,8 @@ function slRunXml(r, size, look, lang) {
   return String(r.t).split("\n").map((t) => (t ? `<a:r>${pr}<a:t>${slText(t)}</a:t></a:r>` : "")).join(`<a:br>${pr}</a:br>`);
 }
 /** The paragraphs of a slide. plain: in a template, whose own list style has bullets. */
-function slParas(s, look, lang, plain) {
-  return s.paras.map((p, k) => {
+function slParas(s, look, lang, plain, paras = s.paras) {
+  return paras.map((p, k) => {
     const gap = k ? `<a:spcBef><a:spcPts val="${Math.round(s.size * SL_GAP * 100)}"/></a:spcBef>` : '<a:spcBef><a:spcPts val="0"/></a:spcBef>';
     const pr = p.bullet ? `<a:pPr marL="${emu(slIndent(s.size))}" indent="-${emu(slIndent(s.size))}" algn="l">${gap}<a:buClr>${plain ? '<a:schemeClr val="tx1"/>' : `<a:srgbClr val="${look.fg}"/>`}</a:buClr><a:buSzPts val="${Math.round(s.size * 100)}"/><a:buFont typeface="Arial"/><a:buChar char="•"/></a:pPr>`
       : `<a:pPr${plain ? ' marL="0" indent="0"' : ""}>${gap}${plain ? "<a:buNone/>" : ""}</a:pPr>`;
@@ -340,7 +491,7 @@ const slShape = (id, name, ph, text, spPr = "", bodyPr = "<a:bodyPr/>", list = "
   `<p:spPr>${spPr}</p:spPr><p:txBody>${bodyPr}${list}${text}</p:txBody></p:sp>`;
 const slTree = (shapes) => `<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>${shapes}</p:spTree>`;
 const slSlideXml = (shapes) => `${SL_HEAD}<p:sld ${SL_NS}><p:cSld>${slTree(shapes)}</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`;
-const slPlain = (text, lang) => String(text).split("\n").map((l) => `<a:p>${l ? `<a:r><a:rPr lang="${lang}" dirty="0"/><a:t>${slText(l)}</a:t></a:r>` : `<a:endParaRPr lang="${lang}" dirty="0"/>`}</a:p>`).join("");
+const slPlain = (text, lang, more = "") => String(text).split("\n").map((l) => `<a:p>${l ? `<a:r><a:rPr lang="${lang}"${more} dirty="0"/><a:t>${slText(l)}</a:t></a:r>` : `<a:endParaRPr lang="${lang}" dirty="0"/>`}</a:p>`).join("");
 const slNotesXml = (text, lang) => `${SL_HEAD}<p:notes ${SL_NS}><p:cSld>${slTree(
   '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>' +
   slShape(3, "Notes", 'type="body" idx="1"', slPlain(text, lang)))}</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>`;
@@ -357,8 +508,7 @@ function slTheme(name, dk, lt, font) {
     `</a:clrScheme><a:fontScheme name="${name}"><a:majorFont>${f}</a:majorFont><a:minorFont>${f}</a:minorFont></a:fontScheme><a:fmtScheme name="${name}"><a:fillStyleLst>${ph.repeat(3)}</a:fillStyleLst><a:lnStyleLst>${ln.repeat(3)}</a:lnStyleLst>` +
     `<a:effectStyleLst>${ef.repeat(3)}</a:effectStyleLst><a:bgFillStyleLst>${ph.repeat(3)}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>`;
 }
-const slidesName = (list) => `${(list.name || "Slides").replace(/[\\/:*?"<>|]+/g, "-").trim()}.pptx`;
-const slidesFile = (files, list) => new File([zipFiles(files)], slidesName(list), { type: `${SL_CT}.presentationml.presentation` });
+const slidesFile = (files, list) => new File([zipFiles(files)], `${exportName(list, "Slides")}.pptx`, { type: `${SL_CT}.presentationml.presentation` });
 
 /** The slides in one of the app's own looks. The places of the text are in the slide master: change them there once, for all slides. */
 function slidesPptx(list, o, made = slidesOf(list, o)) {
@@ -396,22 +546,34 @@ function slidesPptx(list, o, made = slidesOf(list, o)) {
   layout(1, "Title", "title", "bible", (look) => slShape(2, "Title", 'type="ctrTitle"', empty("Title"), geom(look.box), bodyPr("ctr"), lvl(Math.round(o.size * 1.3), look, true)));
   layout(2, "Bible", "obj", "bible", text);
   layout(3, "Sermon", "obj", "sermon", text);
+  const twice = slides.some((s) => s.two), layouts = twice ? [1, 2, 3, 4, 5] : [1, 2, 3];
+  if (twice) {
+    const both = (look) => {
+      const T = look.two, anchor = o.ref === "bottom" ? "b" : "t", ref = (id, name, ph, box) => (box ? slShape(id, name, ph, empty(name), geom(box), bodyPr(anchor), lvl(T.refSize, look, true)) : "");
+      return ref(2, "Reference", 'type="title"', T.ref) + slShape(3, "Text", 'sz="half" idx="1"', empty("Text"), geom(T.body), bodyPr(T.anchor), lvl(o.size, look, false)) +
+        ref(4, "Reference 2", 'type="body" sz="quarter" idx="10"', T.ref2) + slShape(5, "Text 2", 'sz="half" idx="11"', empty("Text"), geom(T.body2), bodyPr(T.anchor), lvl(o.size, look, false));
+    };
+    layout(4, "Bible, two languages", "cust", "bible", both);
+    layout(5, "Sermon, two languages", "cust", "sermon", both);
+  }
   const style = (size, b) => `<a:lvl1pPr marL="0" indent="0" algn="${algn}" defTabSz="914400" rtl="0" eaLnBrk="1" latinLnBrk="0" hangingPunct="1"><a:lnSpc><a:spcPct val="100000"/></a:lnSpc><a:spcBef><a:spcPts val="0"/></a:spcBef><a:buNone/><a:defRPr sz="${size * 100}" b="${b}" kern="1200"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/><a:cs typeface="+mn-cs"/></a:defRPr></a:lvl1pPr>`;
   files["ppt/slideMasters/slideMaster1.xml"] = `${SL_HEAD}<p:sldMaster ${SL_NS}><p:cSld><p:bg><p:bgPr><a:solidFill><a:schemeClr val="bg1"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>${slTree(
     slShape(2, "Reference", 'type="title"', empty("Reference"), geom(L.ref || [L.box[0], L.box[1], L.box[2], 30]), bodyPr("t")) + slShape(3, "Text", 'type="body" idx="1"', empty("Text"), geom(L.body), bodyPr("ctr")))}</p:cSld>` +
     `<p:clrMap ${map} accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>` +
-    `<p:sldLayoutIdLst>${[1, 2, 3].map((n) => `<p:sldLayoutId id="${2147483648 + n}" r:id="rId${n}"/>`).join("")}</p:sldLayoutIdLst>` +
+    `<p:sldLayoutIdLst>${layouts.map((n) => `<p:sldLayoutId id="${2147483648 + n}" r:id="rId${n}"/>`).join("")}</p:sldLayoutIdLst>` +
     `<p:txStyles><p:titleStyle>${style(L.refSize, 1)}</p:titleStyle><p:bodyStyle>${style(o.size, 0)}</p:bodyStyle><p:otherStyle>${style(18, 0)}</p:otherStyle></p:txStyles></p:sldMaster>`;
-  files["ppt/slideMasters/_rels/slideMaster1.xml.rels"] = relsXml([...[1, 2, 3].map((n) => [`rId${n}`, "slideLayout", `../slideLayouts/slideLayout${n}.xml`]), ["rId4", "theme", "../theme/theme1.xml"]]);
+  files["ppt/slideMasters/_rels/slideMaster1.xml.rels"] = relsXml([...layouts.map((n) => [`rId${n}`, "slideLayout", `../slideLayouts/slideLayout${n}.xml`]), ["rId9", "theme", "../theme/theme1.xml"]]);
   files["ppt/theme/theme1.xml"] = slTheme("Bible Present", ...theme, o.font);
 
-  const over = [["ppt/presentation.xml", "presentation.main"], ["ppt/slideMasters/slideMaster1.xml", "slideMaster"], ...[1, 2, 3].map((n) => [`ppt/slideLayouts/slideLayout${n}.xml`, "slideLayout"])];
+  const over = [["ppt/presentation.xml", "presentation.main"], ["ppt/slideMasters/slideMaster1.xml", "slideMaster"], ...layouts.map((n) => [`ppt/slideLayouts/slideLayout${n}.xml`, "slideLayout"])];
   const withNotes = slides.some((s) => s.notes), rels = [["rId1", "slideMaster", "slideMasters/slideMaster1.xml"]];
   slides.forEach((s, i) => {
-    const look = lookOf(s.kind), n = i + 1, title = s.kind === "title";
+    const look = lookOf(s.kind), n = i + 1, title = s.kind === "title", two = s.two, usual = two ? look.two.refSize : look.refSize;
+    const ref = (text, lang) => slPlain(text, lang, s.refSize && s.refSize !== usual ? ` sz="${s.refSize * 100}"` : "");
     files[`ppt/slides/slide${n}.xml`] = slSlideXml(title ? slShape(2, "Title", 'type="ctrTitle"', slPlain(s.ref, lang))
-      : (o.ref !== "none" && s.ref ? slShape(2, "Reference", 'type="title"', slPlain(s.ref, lang)) : "") + slShape(3, "Text", 'idx="1"', slParas(s, look, lang)));
-    files[`ppt/slides/_rels/slide${n}.xml.rels`] = relsXml([["rId1", "slideLayout", `../slideLayouts/slideLayout${title ? 1 : s.kind === "sermon" ? 3 : 2}.xml`], ...(s.notes ? [["rId2", "notesSlide", `../notesSlides/notesSlide${n}.xml`]] : [])]);
+      : (o.ref !== "none" && s.ref ? slShape(2, "Reference", 'type="title"', ref(s.ref, lang)) : "") + slShape(3, "Text", two ? 'sz="half" idx="1"' : 'idx="1"', slParas(s, look, lang)) +
+        (two ? (o.ref !== "none" && two.ref ? slShape(4, "Reference 2", 'type="body" sz="quarter" idx="10"', ref(two.ref, two.lang)) : "") + slShape(5, "Text 2", 'sz="half" idx="11"', slParas(s, look, two.lang, false, two.paras)) : ""));
+    files[`ppt/slides/_rels/slide${n}.xml.rels`] = relsXml([["rId1", "slideLayout", `../slideLayouts/slideLayout${title ? 1 : (s.kind === "sermon" ? 3 : 2) + (two ? 2 : 0)}.xml`], ...(s.notes ? [["rId2", "notesSlide", `../notesSlides/notesSlide${n}.xml`]] : [])]);
     over.push([`ppt/slides/slide${n}.xml`, "slide"]);
     rels.push([`rId${n + 1}`, "slide", `slides/slide${n}.xml`]);
     if (s.notes) slAddNotes(files, over, n, s.notes, lang);
@@ -485,62 +647,356 @@ const slRels = (files, part) => (files[slRelsName(part)] ? slTags(slParse(files[
   .filter((r) => r.getAttribute("TargetMode") !== "External")
   .map((r) => ({ id: r.getAttribute("Id"), type: r.getAttribute("Type").split("/").pop(), target: slResolve(part, r.getAttribute("Target")) }));
 
-/** The background colour of a master or layout, when it is one plain colour written there. */
-function slBg(doc) {
-  const bg = slTags(doc, "bgPr")[0], fill = bg && [...bg.children].find((x) => x.localName === "solidFill"), c = fill && slTags(fill, "srgbClr")[0];
-  return c ? c.getAttribute("val").toUpperCase() : "";
+const slXml = (node) => new XMLSerializer().serializeToString(node);
+const slKid = (node, ...names) => (node ? [...node.children].find((x) => names.includes(x.localName)) : null) || null;
+/** The colours of a slide: scheme (role → hex) through its colour map. color(): [r, g, b, alpha] of a colour in the file. */
+function slColors(scheme, map) {
+  const hex = (h) => [0, 2, 4].map((k) => parseInt(h.slice(k, k + 2), 16)), role = (name) => scheme[map[name] || name] || "000000";
+  const NAMED = { black: "000000", white: "FFFFFF", red: "FF0000", green: "008000", blue: "0000FF", yellow: "FFFF00", gray: "808080", grey: "808080" };
+  const color = (el, ph = null) => {
+    const v = el && el.getAttribute("val");
+    let c = !el ? null : el.localName === "srgbClr" ? hex(v) : el.localName === "sysClr" ? hex(el.getAttribute("lastClr") || (v === "window" ? "FFFFFF" : "000000"))
+      : el.localName === "schemeClr" ? (v === "phClr" ? ph && ph.slice(0, 3) : hex(role(v))) : el.localName === "prstClr" ? hex(NAMED[v] || "808080") : null, a = 1;
+    if (!c) return null;
+    for (const m of el.children) {
+      const f = Number(m.getAttribute("val")) / 100000, name = m.localName;
+      if (/^(lumMod|lumOff|satMod|satOff|hueMod|hueOff)$/.test(name)) {
+        let [r, g, b] = c.map((x) => x / 255), max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min, s = d ? d / (1 - Math.abs(2 * l - 1)) : 0;
+        let h = !d ? 0 : max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+        if (name === "lumMod") l *= f; else if (name === "lumOff") l += f; else if (name === "satMod") s *= f; else if (name === "satOff") s += f; else h = (((name === "hueMod" ? h * f : h + (f * 100000) / 3600000) % 6) + 6) % 6;
+        l = Math.min(1, Math.max(0, l)); s = Math.min(1, Math.max(0, s));
+        const C = (1 - Math.abs(2 * l - 1)) * s, X = C * (1 - Math.abs((h % 2) - 1)), z = l - C / 2;
+        c = [[C, X, 0], [X, C, 0], [0, C, X], [0, X, C], [X, 0, C], [C, 0, X]][Math.min(5, Math.floor(h))].map((x) => (x + z) * 255);
+      } else if (name === "shade") c = c.map((x) => 255 * ((x / 255) ** 2.2 * f) ** (1 / 2.2));
+      else if (name === "tint") c = c.map((x) => 255 * ((x / 255) ** 2.2 * f + 1 - f) ** (1 / 2.2));
+      else if (name === "alpha") a = f;
+    }
+    return [...c.map((x) => Math.round(Math.min(255, Math.max(0, x)))), a];
+  };
+  return { color, role };
 }
-/** Reads a PowerPoint file: which of its layouts the slides get, and where the text goes there. */
+
+/* A PowerPoint file as a model. In many files the design is not in the layouts but on the slides themselves (a photo, a panel,
+   other colours), so a slide can be the model as well as a layout: what makes its look stays, its text and content go.
+   A model: {key, name, slide, title, body: places on the slide, fields: title and text each have a place; else area: one place for both}. */
 async function readTemplate(name, bytes) {
   const files = await unzip(bytes), root = slRels(files, "").find((r) => r.type === "officeDocument"), main = root && root.target;
+  if (Object.keys(files).some((f) => /\.iwa$|(^|\/)Index\.zip$/.test(f))) throw Object.assign(new Error("Keynote file"), { keynote: true });
   if (!main || !files[main] || !/presentation/i.test(main)) throw new Error("This is not a PowerPoint file (.pptx).");
-  const pres = slParse(files[main]), sz = slTags(pres, "sldSz")[0], mrel = slRels(files, main).find((r) => r.type === "slideMaster");
+  const docs = new Map(), docOf = (part) => { if (!docs.has(part)) docs.set(part, files[part] ? slParse(files[part]) : null); return docs.get(part); };
+  const rel = (part, type) => (slRels(files, part).find((r) => r.type === type) || {}).target;
+  const pres = docOf(main), sz = slTags(pres, "sldSz")[0], mrel = slRels(files, main).find((r) => r.type === "slideMaster");
   if (!sz || !mrel) throw new Error("This PowerPoint file has no slide master.");
-  const W = sz.getAttribute("cx") / SL_EMU, H = sz.getAttribute("cy") / SL_EMU, master = slParse(files[mrel.target]);
-  const places = (doc) => slTags(doc, "sp").map((sp) => {
-    const ph = slTags(sp, "ph")[0], x = slTags(sp, "xfrm")[0], off = x && slTags(x, "off")[0], ext = x && slTags(x, "ext")[0];
-    return ph && { type: ph.getAttribute("type") || "obj", idx: ph.getAttribute("idx") || "0", hasIdx: ph.hasAttribute("idx"), hasType: ph.hasAttribute("type"),
-                   box: off && ext ? [off.getAttribute("x"), off.getAttribute("y"), ext.getAttribute("cx"), ext.getAttribute("cy")].map((v) => v / SL_EMU) : null };
-  }).filter(Boolean);
-  const own = places(master), titleOf = (p) => p.find((x) => x.type === "title" || x.type === "ctrTitle"), bodyOf = (p) => p.find((x) => (x.type === "obj" || x.type === "body") && x.hasIdx);
-  const layouts = slRels(files, mrel.target).filter((r) => r.type === "slideLayout" && files[r.target]).map((r) => { const doc = slParse(files[r.target]); return { part: r.target, doc, type: doc.documentElement.getAttribute("type"), name: (slTags(doc, "cSld")[0] || doc.documentElement).getAttribute("name") || r.target, places: places(doc) }; });
-  const inset = 7.2, area = (l) => l.body[2] * l.body[3];
-  // a layout for text: the usual "Title and Content" first, then the ones with a title and the most room
-  const usable = layouts.filter((l) => l.type !== "title" && bodyOf(l.places)).map((l) => {
-    const body = bodyOf(l.places), title = titleOf(l.places), box = body.box || (own.find((x) => x.type === "body") || {}).box || [0.07 * W, 0.27 * H, 0.86 * W, 0.6 * H];
-    return { text: l.part, name: l.name, type: l.type, body: [box[0] + inset, box[1] + inset / 2, Math.max(40, box[2] - 2 * inset), Math.max(20, box[3] - inset)], bodyPh: body, titlePh: title,
-             title: title && (title.box || (own.find((x) => x.type === "title") || {}).box || [0.07 * W, 0.05 * H, 0.86 * W, 0.18 * H]), bg: slBg(l.doc) };
-  }).sort((a, b) => (b.type === "obj") - (a.type === "obj") || !!b.title - !!a.title || area(b) - area(a));
-  if (!usable.length) throw new Error("This PowerPoint file has no layout with a title and text.");
-  const first = layouts.find((l) => l.type === "title" && titleOf(l.places)) || layouts.find((l) => l.places.some((x) => x.type === "ctrTitle")) ||
-    layouts.find((l) => /^title( slide)?( \d+)?$/i.test(l.name) && titleOf(l.places));
-  // its font and colours (for the preview, and to choose colours that can be read)
-  const trel = slRels(files, mrel.target).find((r) => r.type === "theme"), theme = trel && files[trel.target] ? slParse(files[trel.target]) : null;
-  const minor = theme && slTags(theme, "minorFont")[0], face = minor && slTags(minor, "latin")[0], map = slTags(master, "clrMap")[0];
-  const color = (role, other) => {
-    const n = theme && slTags(theme, (map && map.getAttribute(role)) || { bg1: "lt1", tx1: "dk1" }[role])[0], c = n && n.firstElementChild;
-    return ((c && (c.getAttribute("lastClr") || (/^[0-9a-f]{6}$/i.test(c.getAttribute("val") || "") && c.getAttribute("val")))) || other).toUpperCase();
+  const W = sz.getAttribute("cx") / SL_EMU, H = sz.getAttribute("cy") / SL_EMU;
+  const tree = (doc) => [...(slTags(doc, "spTree")[0] || { children: [] }).children];
+  const boxOf = (node) => { const x = slTags(node, "xfrm")[0], off = x && slKid(x, "off"), ext = x && slKid(x, "ext"); return off && ext ? [off.getAttribute("x"), off.getAttribute("y"), ext.getAttribute("cx"), ext.getAttribute("cy")].map((v) => v / SL_EMU) : null; };
+  const phOf = (node) => {
+    const p = /^(sp|pic|graphicFrame)$/.test(node.localName) && slTags(node, "ph")[0];
+    return p ? { type: p.getAttribute("type") || "obj", idx: p.getAttribute("idx") || "0", hasIdx: p.hasAttribute("idx"), hasType: p.hasAttribute("type") } : null;
   };
-  const fg = color("tx1", "000000"), under = (own) => { const bg = own || slBg(master) || color("bg1", "FFFFFF"); return slContrast(bg, fg) >= 2 ? bg : slLum(fg) > 0.4 ? "202020" : "FFFFFF"; };
-  return { name, files, main, W, H, first: first && first.part, firstPh: first && titleOf(first.places), font: (face && face.getAttribute("typeface")) || "Arial", fg,
-           layouts: usable.map((l) => ({ ...l, bg: under(l.bg) })) };
+  const places = (doc) => tree(doc).map((node) => ({ node, ph: phOf(node), box: boxOf(node) })).filter((p) => p.ph);
+  const isTitle = (ph) => ph.type === "title" || ph.type === "ctrTitle", isText = (node) => slTags(node, "t").some((t) => t.textContent.trim());
+  const schemeOf = (doc) => { const c = doc && slTags(doc, "clrScheme")[0], out = {}; for (const x of c ? c.children : []) { const v = x.firstElementChild; out[x.localName] = ((v && (v.getAttribute("lastClr") || v.getAttribute("val"))) || "000000").toUpperCase(); } return c && out; };
+  const inset = ([x, y, w, h]) => [x + 7.2, y + 3.6, Math.max(40, w - 14.4), Math.max(20, h - 7.2)];
+  const union = (all) => { const x = Math.min(...all.map((b) => b[0])), y = Math.min(...all.map((b) => b[1])); return [x, y, Math.max(...all.map((b) => b[0] + b[2])) - x, Math.max(...all.map((b) => b[1] + b[3])) - y]; };
+  const overlap = (a, b) => Math.max(0, Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]));
+
+  const model = (part, slide) => {
+    const doc = docOf(part), layout = slide ? rel(part, "slideLayout") : part, ldoc = docOf(layout), master = ldoc && rel(layout, "slideMaster"), mdoc = docOf(master);
+    if (!doc || !ldoc || !mdoc) return null;
+    const theme = rel(master, "theme"), tdoc = docOf(theme), own = slide ? places(doc) : [], lay = places(ldoc), mas = places(mdoc);
+    const over = (slide && rel(part, "themeOverride")) || rel(layout, "themeOverride"), scheme = (over && schemeOf(docOf(over))) || schemeOf(tdoc) || {};
+    const map = {};
+    for (const x of [slTags(mdoc, "clrMap")[0], slTags(ldoc, "overrideClrMapping")[0], slide && slTags(doc, "overrideClrMapping")[0]]) if (x) for (const a of x.attributes) map[a.name] = a.value;
+    // a place on the slide, with the same one in its layout and master: what one doesn't say, the next does
+    const chain = (p) => {
+      const l = slide ? lay.find((x) => (isTitle(p.ph) ? isTitle(x.ph) : p.ph.hasIdx && !isTitle(x.ph) && x.ph.idx === p.ph.idx)) || lay.find((x) => x.ph.type === p.ph.type) : p;
+      return [slide && p, l, mas.find((x) => (isTitle(p.ph) ? x.ph.type === "title" : x.ph.type === "body"))].filter(Boolean);
+    };
+    const place = (p) => { const all = chain(p), b = all.find((x) => x.box); return { ph: p.ph, nodes: all.map((x) => x.node), own: own.includes(p) ? p.node : null, box: b ? b.box : isTitle(p.ph) ? [0.07 * W, 0.05 * H, 0.86 * W, 0.18 * H] : [0.07 * W, 0.27 * H, 0.86 * W, 0.6 * H] }; };
+    const here = slide ? own : lay, title = here.filter((p) => isTitle(p.ph)).map(place)[0] || null, sub = here.filter((p) => p.ph.type === "subTitle").map(place)[0] || null;
+    const bodyIn = (all) => all.filter((p) => /^(obj|body|chart|tbl|dgm|media|clipArt)$/.test(p.ph.type) && p.ph.hasIdx).map(place).sort((a, b) => b.box[2] * b.box[3] - a.box[2] * a.box[3])[0] || null;
+    const body = bodyIn(here) || (slide && title && !sub ? bodyIn(lay) : null);  // a slide with a diagram there: the place its layout has
+    const M = { key: slide ? `s${slide}` : `l:${(slTags(doc, "cSld")[0] || doc.documentElement).getAttribute("name") || part}`, slide: !!slide, part, layout, master, theme, over, type: ldoc.documentElement.getAttribute("type"), title, body, ownBody: !!(body && body.own), colors: slColors(scheme, map), tdoc, mdoc };
+    M.name = slide ? `Slide ${slide}${title && isText(title.own) ? `: ${title.own.textContent.trim().replace(/\s+/g, " ").slice(0, 32)}` : ""}` : `Layout: ${M.key.slice(2)}`;
+    if (!slide && !body && !title) return null;
+    const under = title && [title.box[0], title.box[1] + title.box[3], title.box[2], 0.93 * H - title.box[1] - title.box[3]];
+    if (title && body) { M.fields = true; M.text = inset(body.box); }
+    else if (title && !sub && under[3] > 0.35 * H) { M.fields = true; M.text = inset(under); }
+    else {
+      const loose = slide && !title && !sub && !body ? tree(doc).filter((n) => n.localName === "sp" && !phOf(n) && isText(n)).map(boxOf).filter(Boolean) : [];
+      const all = body ? [body.box] : [title, sub].filter(Boolean).map((p) => p.box).concat(loose), area = all.length ? union(all) : null;
+      if (area && area[2] * area[3] > 0.12 * W * H) M.area = inset(area);  // else: found on the picture of the slide
+    }
+    if (title) M.titleBox = inset(title.box);
+    // the slide without its text and content
+    if (slide) {
+      const frame = doc.cloneNode(true), sp = slTags(frame, "spTree")[0], taken = M.fields ? [title.box, M.text] : M.area ? [M.area] : [];
+      let id = 1;
+      for (const n of [...sp.children].slice(2)) {
+        const ph = phOf(n), box = boxOf(n), text = isText(n);
+        const keep = ph ? /^(sldNum|ftr|dt)$/.test(ph.type) || (n.localName === "pic" && ph.type === "pic")
+          : n.localName === "pic" || n.localName === "cxnSp" || (/^(sp|grpSp)$/.test(n.localName) && !slTags(n, "graphicFrame").length && (!text || (box && !taken.some((t) => overlap(t, box) > 0.1 * box[2] * box[3]))));
+        if (keep) continue;
+        const spPr = n.localName === "sp" && !ph && slKid(n, "spPr"), tx = spPr && slKid(spPr, "solidFill", "gradFill", "blipFill") && slKid(n, "txBody");
+        if (!tx) { n.remove(); continue; }
+        for (const p of [...tx.children].filter((c) => c.localName === "p")) p.remove();  // a panel with text in it: the panel stays
+        tx.append(frame.createElementNS("http://schemas.openxmlformats.org/drawingml/2006/main", "a:p"));
+      }
+      for (const n of slTags(sp, "cNvPr")) id = Math.max(id, Number(n.getAttribute("id")) || 0);
+      for (const n of [...frame.documentElement.children]) if (/^(timing|extLst)$/.test(n.localName)) n.remove();
+      const ext = slKid(slTags(frame, "cSld")[0], "extLst");
+      if (ext) ext.remove();
+      frame.documentElement.removeAttribute("show");
+      M.frame = frame; M.nextId = id + 1;
+      // a photo where the text would come: not a slide for text by itself
+      M.crowded = !!M.text && [...sp.children].some((n) => { const b = n.localName === "pic" && boxOf(n); return b && b[2] * b[3] < 0.85 * W * H && overlap(b, M.text) > 0.15 * M.text[2] * M.text[3]; });
+    }
+    const shows = (d) => d.documentElement.getAttribute("showMasterSp") !== "0";
+    M.layers = [...(shows(ldoc) && (!slide || shows(doc)) ? [[master, mdoc]] : []), ...(!slide || shows(doc) ? [[layout, ldoc]] : []), ...(slide ? [[part, M.frame]] : [])];
+    M.back = [...(slide ? [[part, doc]] : []), [layout, ldoc], [master, mdoc]].find(([, d]) => slTags(d, "bg")[0]) || null;
+    return M;
+  };
+  const relOf = new Map(slRels(files, main).map((r) => [r.id, r.target]));
+  const listed = slTags(pres, "sldIdLst")[0];  // (sections list the slides once more)
+  const slides = [...(listed ? listed.children : [])].slice(0, 30).map((x) => relOf.get(x.getAttributeNS(SL_REL, "id"))).map((part, i) => part && model(part, i + 1)).filter(Boolean);
+  const all = slRels(files, mrel.target).filter((r) => r.type === "slideLayout" && files[r.target]).map((r) => model(r.target, 0)).filter(Boolean);
+  const size = (m) => m.text[2] * m.text[3], usable = all.filter((m) => m.fields && m.body && m.type !== "title").sort((a, b) => (b.type === "obj") - (a.type === "obj") || size(b) - size(a));
+  const decor = (m) => tree(m.frame).length > 2 || slTags(m.frame, "bg").length, isFirst = (m) => m.title && (m.type === "title" || m.title.ph.type === "ctrTitle");
+  const good = (m) => m.fields && m.body && !isFirst(m) && !m.crowded, rest = slides.slice(1);
+  const text = rest.find((m) => good(m) && m.ownBody) || rest.find(good) || slides.find((m) => good(m) && m.ownBody) || (slides.length === 1 && decor(slides[0]) && slides[0]) || usable[0] || all.find((m) => m.fields) || slides[0] || all[0];
+  if (!text) throw new Error("This PowerPoint file has no layout with a title and text.");
+  const first = slides.find(isFirst) || (slides[0] && slides[0] !== text && slides[0].title && slides[0]) || all.find(isFirst) || all.find((m) => m.title && /^layout: title( slide)?( \d+)?$/i.test(m.name)) || text;
+  return { name, files, main, W, H, text, first, models: [...new Set([...slides, ...usable, ...all.filter(isFirst), text, first])] };
+}
+/** The user's PowerPoint file with the models chosen in it. */
+const slTemplate = (o) => {
+  const T = slFiles.template, find = (key, other) => T.models.find((m) => m.key === key) || other;
+  return T && { ...T, text: find(o.layout, T.text), first: find(o.first, T.first) };
+};
+
+/** How a model looks: drawn once, for the preview and to see which letters can be read there. Sets scene, letters, look and titleLook. */
+async function slPaint(T, M) {
+  if (M.scene) return;
+  const c = el("canvas"), k = 960 / T.W, g = c.getContext("2d", { willReadFrequently: true });
+  c.width = 960; c.height = Math.round(T.H * k);
+  g.scale(k, k); g.fillStyle = "#fff"; g.fillRect(0, 0, T.W, T.H);
+  const css = (x) => (x ? `rgba(${x[0]},${x[1]},${x[2]},${x[3] ?? 1})` : "transparent"), color = (fill, ph) => M.colors.color(fill && fill.firstElementChild, ph);
+  const picture = async (part, blip) => {
+    const id = blip && blip.getAttributeNS(SL_REL, "embed"), r = id && slRels(T.files, part).find((x) => x.id === id), bytes = r && T.files[r.target];
+    if (!bytes) return null;
+    const url = URL.createObjectURL(new Blob([bytes], { type: { png: "image/png", svg: "image/svg+xml", gif: "image/gif" }[r.target.split(".").pop().toLowerCase()] || "image/jpeg" })), img = new Image();
+    try { img.src = url; await img.decode(); return img; } catch { return null; } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
+  };
+  // what PowerPoint does with the colours of a picture: between two colours (many designs do that with a grey picture), lighter, grey
+  const recolor = (img, blip) => {
+    const duo = img && slKid(blip, "duotone"), lum = img && slKid(blip, "lum"), grey = img && slKid(blip, "grayscl");
+    if (!duo && !lum && !grey) return img;
+    const c = el("canvas"), f = Math.min(1, 1200 / Math.max(img.naturalWidth, img.naturalHeight, 1)), x = c.getContext("2d", { willReadFrequently: true });
+    c.width = Math.max(1, Math.round(img.naturalWidth * f)); c.height = Math.max(1, Math.round(img.naturalHeight * f)); c.was = img.naturalWidth;
+    x.drawImage(img, 0, 0, c.width, c.height);
+    const data = x.getImageData(0, 0, c.width, c.height), d = data.data, two = duo && [...duo.children].map((e) => M.colors.color(e, recolor.ph) || [0, 0, 0]);
+    const by = (n) => (lum ? Number(lum.getAttribute(n)) || 0 : 0) / 100000, bright = by("bright"), contrast = by("contrast");
+    for (let i = 0; i < d.length; i += 4) {
+      if (duo || grey) { const v = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / 255; for (let k = 0; k < 3; k++) d[i + k] = two && two[1] ? two[0][k] + (two[1][k] - two[0][k]) * v : v * 255; }
+      if (lum) for (let k = 0; k < 3; k++) { const v = (d[i + k] / 255 - 0.5) * (1 + contrast) + 0.5; d[i + k] = 255 * (bright < 0 ? v * (1 + bright) : v * (1 - bright) + bright); }
+    }
+    x.putImageData(data, 0, 0);
+    return c;
+  };
+  const FILLS = ["solidFill", "gradFill", "blipFill", "pattFill", "noFill", "grpFill"];
+  const paint = async (fill, part, path, [x, y, w, h], ph) => {
+    if (!fill || fill.localName === "noFill") return;
+    recolor.ph = ph;  // the colour the background was given
+    if (fill.localName === "blipFill") {
+      const blip = slKid(fill, "blip"), img = recolor(await picture(part, blip), blip), tile = slKid(fill, "tile"), src = slKid(fill, "srcRect"), cut = (n) => (src ? Number(src.getAttribute(n)) || 0 : 0) / 100000, fade = blip && slKid(blip, "alphaModFix");
+      if (!img) { M.unsure = true; return; }
+      if (tile) {
+        const t = (n, other) => Number(tile.getAttribute(n) || other), pattern = g.createPattern(img, "repeat"), wide = img.naturalWidth || img.width;
+        pattern.setTransform(new DOMMatrix().translate(x + t("tx", 0) / SL_EMU, y + t("ty", 0) / SL_EMU).scale(0.75 * t("sx", 100000) / 100000 * (img.was || wide) / wide, 0.75 * t("sy", 100000) / 100000 * (img.was || wide) / wide));
+        g.save(); g.globalAlpha = fade ? Number(fade.getAttribute("amt")) / 100000 : 1; g.fillStyle = pattern; g.fill(path, "evenodd"); g.restore();
+        return;
+      }
+      const fw = w / Math.max(0.01, 1 - cut("l") - cut("r")), fh = h / Math.max(0.01, 1 - cut("t") - cut("b"));
+      g.save(); g.clip(path); g.globalAlpha = fade ? Number(fade.getAttribute("amt")) / 100000 : 1;
+      g.drawImage(img, x - cut("l") * fw, y - cut("t") * fh, fw, fh); g.restore();
+      return;
+    }
+    if (fill.localName === "gradFill") {
+      const stops = slTags(fill, "gs").map((s) => [Number(s.getAttribute("pos")) / 100000, M.colors.color(s.firstElementChild, ph)]).filter((s) => s[1]).sort((a, b) => a[0] - b[0]);
+      if (!stops.length) return;
+      const lin = slKid(fill, "lin"), a = ((lin ? Number(lin.getAttribute("ang")) : 5400000) / 60000) * Math.PI / 180, r = Math.abs(Math.cos(a)) * w / 2 + Math.abs(Math.sin(a)) * h / 2, mx = x + w / 2, my = y + h / 2;
+      const grad = slKid(fill, "path") ? g.createRadialGradient(mx, my, 0, mx, my, Math.hypot(w, h) / 2) : g.createLinearGradient(mx - Math.cos(a) * r, my - Math.sin(a) * r, mx + Math.cos(a) * r, my + Math.sin(a) * r);
+      for (const [p, v] of stops) grad.addColorStop(Math.min(1, Math.max(0, p)), css(v));
+      g.fillStyle = grad;
+    } else g.fillStyle = css(fill.localName === "pattFill" ? color(slKid(fill, "bgClr"), ph) : color(fill, ph));
+    g.fill(path, "evenodd");
+  };
+  const outline = (spPr, [x, y, w, h]) => {
+    const p = new Path2D(), prst = slKid(spPr, "prstGeom"), cust = slKid(spPr, "custGeom"), kind = prst && prst.getAttribute("prst");
+    if (cust) {
+      const N = { l: 0, t: 0, w, h, r: w, b: h, hc: w / 2, vc: h / 2 };
+      for (const q of slTags(cust, "path")) {
+        const pw = Number(q.getAttribute("w")) || 0, phh = Number(q.getAttribute("h")) || 0, fx = pw ? w / pw : 1 / SL_EMU, fy = phh ? h / phh : 1 / SL_EMU;
+        const num = (v, f) => (/^-?\d+$/.test(v) ? Number(v) * f : v in N ? N[v] : NaN), pts = (n) => slTags(n, "pt").map((t) => [x + num(t.getAttribute("x"), fx), y + num(t.getAttribute("y"), fy)]);
+        let at = [x, y];
+        for (const s of q.children) {
+          const v = pts(s);
+          if (v.flat().some(Number.isNaN)) return null;
+          if (s.localName === "moveTo") p.moveTo(...v[0]);
+          else if (s.localName === "lnTo") p.lineTo(...v[0]);
+          else if (s.localName === "cubicBezTo") p.bezierCurveTo(...v[0], ...v[1], ...v[2]);
+          else if (s.localName === "quadBezTo") p.quadraticCurveTo(...v[0], ...v[1]);
+          else if (s.localName === "close") p.closePath();
+          else if (s.localName === "arcTo") {
+            const [rx, ry] = [num(s.getAttribute("wR"), fx), num(s.getAttribute("hR"), fy)], [a, d] = ["stAng", "swAng"].map((n) => (Number(s.getAttribute(n)) / 60000) * Math.PI / 180);
+            if ([rx, ry, a, d].some(Number.isNaN)) return null;
+            const cx = at[0] - rx * Math.cos(a), cy = at[1] - ry * Math.sin(a);
+            p.ellipse(cx, cy, Math.abs(rx), Math.abs(ry), 0, a, a + d, d < 0);
+            at = [cx + rx * Math.cos(a + d), cy + ry * Math.sin(a + d)];
+          }
+          if (v.length) at = v[v.length - 1];
+        }
+      }
+      return p;
+    }
+    const line = (...v) => { v.forEach(([a, b], i) => p[i ? "lineTo" : "moveTo"](x + a * w, y + b * h)); };
+    if (kind === "ellipse") p.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, 7);
+    else if (/^line$|Connector/.test(kind || "")) line([0, 0], [1, 1]);
+    else if (kind === "triangle") { line([0.5, 0], [1, 1], [0, 1]); p.closePath(); }
+    else if (kind === "rtTriangle") { line([0, 0], [1, 1], [0, 1]); p.closePath(); }
+    else if (kind === "roundRect") {
+      const adj = slTags(prst, "gd")[0], r = Math.min(w, h) * Math.min(0.5, adj ? Number(adj.getAttribute("fmla").replace(/\D+/, "")) / 100000 : 0.16667);
+      p.moveTo(x + r, y); p.arcTo(x + w, y, x + w, y + h, r); p.arcTo(x + w, y + h, x, y + h, r); p.arcTo(x, y + h, x, y, r); p.arcTo(x, y, x + w, y, r); p.closePath();
+    } else p.rect(x, y, w, h);
+    return p;
+  };
+  const shapes = async (nodes, part, at, group, isSlide) => {
+    for (const n of nodes) {
+      const kind = n.localName, spPr = slKid(n, "spPr", "grpSpPr"), x = spPr && slKid(spPr, "xfrm");
+      if (!/^(sp|pic|cxnSp|grpSp)$/.test(kind)) continue;
+      const ph = kind !== "grpSp" && slTags(n, "ph")[0];
+      if (ph && !(isSlide && kind === "pic")) continue;  // a place for text shows nothing by itself
+      const v = (name) => { const e = x && slKid(x, name); return e ? ["x", "y", "cx", "cy"].map((a) => Number(e.getAttribute(a)) || 0) : [0, 0, 0, 0]; };
+      let box;
+      if (x) { const o = v("off"), e = v("ext"); box = at([o[0] / SL_EMU, o[1] / SL_EMU, e[2] / SL_EMU, e[3] / SL_EMU]); } else if (ph) {
+        const l = slTags(slParse(T.files[M.layout]), "ph").find((q) => q.getAttribute("idx") === ph.getAttribute("idx")), sp = l && l.closest("sp, pic"), lx = sp && slTags(sp, "xfrm")[0];
+        if (!lx) continue;
+        const o = slKid(lx, "off"), e = slKid(lx, "ext"); box = [o.getAttribute("x"), o.getAttribute("y"), e.getAttribute("cx"), e.getAttribute("cy")].map((q) => q / SL_EMU);
+      } else if (kind !== "grpSp") continue;
+      const style = slKid(n, "style"), ref = (name) => { const r = style && slKid(style, name); return r && Number(r.getAttribute("idx")) ? M.colors.color(r.firstElementChild) : null; };
+      let fill = kind === "pic" ? slKid(n, "blipFill") : slKid(spPr, ...FILLS);
+      if (fill && fill.localName === "grpFill") fill = group;
+      g.save();
+      const rot = x ? Number(x.getAttribute("rot")) || 0 : 0, fh = x && x.getAttribute("flipH") === "1", fv = x && x.getAttribute("flipV") === "1";
+      if (rot || fh || fv) { const [mx, my] = [box[0] + box[2] / 2, box[1] + box[3] / 2]; g.translate(mx, my); g.rotate((rot / 60000) * Math.PI / 180); g.scale(fh ? -1 : 1, fv ? -1 : 1); g.translate(-mx, -my); }
+      if (kind === "grpSp") {
+        const co = v("chOff"), ce = v("chExt");
+        const inner = !x || !ce[2] || !ce[3] ? at : ([a, b, cw, chh]) => { const sx = box[2] / (ce[2] / SL_EMU), sy = box[3] / (ce[3] / SL_EMU); return [box[0] + (a - co[0] / SL_EMU) * sx, box[1] + (b - co[1] / SL_EMU) * sy, cw * sx, chh * sy]; };
+        await shapes([...n.children], part, inner, fill || group, isSlide);
+      } else {
+        const path = outline(spPr, box), ln = slKid(spPr, "ln"), lf = ln && slKid(ln, "solidFill", "noFill");
+        if (path) {
+          if (kind !== "cxnSp") { if (fill) await paint(fill, part, path, box); else if (ref("fillRef")) { g.fillStyle = css(ref("fillRef")); g.fill(path, "evenodd"); } }
+          const stroke = lf ? (lf.localName === "solidFill" ? color(lf) : null) : kind === "cxnSp" ? ref("lnRef") : null;
+          if (stroke) { g.strokeStyle = css(stroke); g.lineWidth = Math.max(0.5, (Number(ln && ln.getAttribute("w")) || 9525) / SL_EMU); g.stroke(path); }
+        }
+      }
+      g.restore();
+    }
+  };
+  try {
+  if (M.back) {
+    const [part, doc] = M.back, bg = slTags(doc, "bg")[0], pr = slKid(bg, "bgPr"), r = slKid(bg, "bgRef"), whole = [0, 0, T.W, T.H], p = new Path2D(), ph = r && M.colors.color(r.firstElementChild);
+    p.rect(...whole);
+    const list = r && M.tdoc && slTags(M.tdoc, "bgFillStyleLst")[0], idx = r ? Number(r.getAttribute("idx")) : 0, f = pr ? slKid(pr, ...FILLS) : list && idx > 1000 ? list.children[idx - 1001] : null;
+    if (f) await paint(f, pr ? part : M.theme, p, whole, ph); else if (ph) { g.fillStyle = css(ph); g.fill(p); }
+  }
+  for (const [part, doc] of M.layers) await shapes([...slTags(doc, "spTree")[0].children], part, (b) => b, null, M.slide && doc === M.frame);
+  } catch (e) { blog(`slides: the design is not drawn completely (${(e && e.message) || e})`); }
+
+  if (!M.fields && !M.area) {  // nowhere a place for text: the calm part
+    const [x, y, w, h] = slFindArea({ canvas: c, w: c.width, h: c.height }, T.W / T.H).at, m = 0.05 * T.H;
+    M.area = [x * T.W + m, y * T.H + m, w * T.W - 2 * m, h * T.H - 2 * m];
+  }
+  const under = ([x, y, w, h]) => {
+    const [a, b] = [Math.max(0, Math.round(x * k)), Math.max(0, Math.round(y * k))], d = g.getImageData(a, b, Math.max(1, Math.min(c.width - a, Math.round(w * k))), Math.max(1, Math.min(c.height - b, Math.round(h * k)))).data, s = [0, 0, 0];
+    for (let i = 0; i < d.length; i += 4) for (let j = 0; j < 3; j++) s[j] += d[i + j];
+    return s.map((v) => hex2(v / (d.length / 4))).join("").toUpperCase();
+  };
+  // the letters: what the slide says, else its layout, else the master; other ones where those could not be read
+  const fonts = slTags(M.tdoc, "fontScheme")[0], fontOf = (n) => { const v = n && n.getAttribute("typeface"), f = /^\+m[jn]/.test(v || "") && fonts && slTags(slTags(fonts, v[2] === "j" ? "majorFont" : "minorFont")[0], "latin")[0]; return (f ? f.getAttribute("typeface") : v) || "Arial"; };
+  const letters = (place, style, box, plain) => {
+    const levels = [slTags(M.mdoc, style)[0], ...(place ? [...place.nodes].reverse() : [])].map((n) => n && slTags(n, "lvl1pPr")[0]).filter(Boolean);
+    const out = levels.length ? levels[0].cloneNode(true) : slParse('<a:lvl1pPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:defRPr/></a:lvl1pPr>').documentElement;
+    let def = slKid(out, "defRPr");
+    if (!def) { def = out.ownerDocument.createElementNS(out.namespaceURI, "a:defRPr"); out.append(def); }
+    const put = (node) => { const x = out.ownerDocument.importNode(node, true), old = slKid(def, node.localName), ln = slKid(def, "ln"); if (old) old.replaceWith(x); else if (node.localName !== "latin") { if (ln) ln.after(x); else def.prepend(x); } else { const next = slKid(def, "ea", "cs", "sym", "hlinkClick", "extLst"); if (next) next.before(x); else def.append(x); } };
+    const run = place && place.own && slTags(place.own, "rPr")[0], par = place && place.own && slTags(place.own, "pPr").find((p) => p.hasAttribute("algn"));
+    for (const l of [...levels.slice(1), ...(par ? [par] : [])]) if (l.hasAttribute("algn")) out.setAttribute("algn", l.getAttribute("algn"));
+    for (const d of [...levels.slice(1).map((l) => slKid(l, "defRPr")), run].filter(Boolean)) {
+      for (const a of ["sz", "b", "cap"]) if (d.hasAttribute(a)) def.setAttribute(a, d.getAttribute(a));
+      const f = slKid(d, "solidFill", "gradFill", "blipFill"), l = slKid(d, "latin");
+      if (f) for (const old of [...def.children].filter((x) => x !== f && /^(solid|grad|blip|patt)Fill$/.test(x.localName))) old.remove();
+      if (f && f.localName !== "blipFill") put(f);
+      if (l && !plain) put(l);
+    }
+    for (const x of [...slTags(out, "blipFill"), ...slTags(out, "buBlip")]) x.remove();
+    const some = slKid(def, "solidFill") || slTags(def, "gs")[0], bg = under(box), own = some && M.colors.color(some.firstElementChild);
+    let fixed = false, fg = own ? own.slice(0, 3).map(hex2).join("").toUpperCase() : M.colors.role("tx1");
+    if (!M.unsure && slContrast(fg, bg) < 2) {
+      fixed = true;
+      fg = slContrast("141A22", bg) > slContrast("FFFFFF", bg) ? "141A22" : "FFFFFF";
+      for (const x of [...def.children].filter((x) => /^(grad|patt)Fill$/.test(x.localName))) x.remove();
+      put(slParse(`<a:solidFill xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:srgbClr val="${fg}"/></a:solidFill>`).documentElement);
+    }
+    const bodyPr = place ? place.nodes.map((n) => slTags(n, "bodyPr")[0]).filter(Boolean) : [], anchor = bodyPr.find((b) => b.hasAttribute("anchor")), fit = place && place.own && slTags(place.own, "normAutofit")[0];
+    const size = ((Number(def.getAttribute("sz")) || 1800) / 100) * (fit ? (Number(fit.getAttribute("fontScale")) || 100000) / 100000 : 1);
+    return { xml: slXml(out), fixed, fg, bg, size: Math.round(size), font: fontOf(slKid(def, "latin")), bold: def.getAttribute("b") === "1" || /\b(demi|bold|black|heavy)\b/i.test(fontOf(slKid(def, "latin"))), upper: def.getAttribute("cap") === "all", small: def.getAttribute("cap") === "small", align: { ctr: "center", r: "right" }[out.getAttribute("algn")] || "left", anchor: { ctr: "ctr", b: "b" }[anchor && anchor.getAttribute("anchor")] || "t" };
+  };
+  M.titleLook = letters(M.title, "titleStyle", M.titleBox || M.area, false);
+  M.look = M.fields || M.body ? letters(M.body, "bodyStyle", M.text || M.area, false) : letters(M.title, "bodyStyle", M.area, true);
+  if (!M.fields && !M.body && M.title) Object.assign(M.look, { align: M.titleLook.align });
+  M.scene = c.toDataURL("image/jpeg", 0.85);
+}
+/** The models in use, drawn. */
+const slScenes = (o) => { const T = o.look === "template" && slFiles.template && slTemplate(o); return T ? slPaint(T, T.text).then(() => slPaint(T, T.first)) : Promise.resolve(); };
+const slReady = (o) => { const T = o.look === "template" && slFiles.template && slTemplate(o); return !T || !!(T.text.scene && T.first.scene); };
+
+/** The text of one slide, on its model. */
+function slOnModel(T, M, s, look, o, lang) {
+  let id = M.nextId || 2;
+  const ph = (p) => `${p.hasType ? `type="${p.type}"` : ""}${p.hasIdx ? ` idx="${p.idx}"` : ""}`.trim(), room = ([x, y, w, h]) => xfrm([x - 7.2, y - 3.6, w + 14.4, h + 7.2]);
+  const bodyPr = (anchor) => `<a:bodyPr wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720" anchor="${anchor}"><a:normAutofit/></a:bodyPr>`;
+  // place: the field of the layout it goes in; without one: a text box
+  const shape = (name, place, box, anchor, letters, text) => `<p:sp><p:nvSpPr><p:cNvPr id="${id++}" name="${name}"/>${place ? `<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph ${ph(place.ph)}/></p:nvPr>` : '<p:cNvSpPr txBox="1"/><p:nvPr/>'}</p:nvSpPr>` +
+    `<p:spPr>${box ? room(box) : ""}${place ? "" : '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/>'}</p:spPr><p:txBody>${bodyPr(anchor)}<a:lstStyle>${letters}</a:lstStyle>${text}</p:txBody></p:sp>`;
+  const flat = '<a:pPr marL="0" indent="0"><a:lnSpc><a:spcPct val="100000"/></a:lnSpc><a:spcBef><a:spcPts val="0"/></a:spcBef><a:buNone/></a:pPr>';
+  const words = (text, lg, size, bold) => slPlain(text, lg, ` sz="${size * 100}"${bold ? ' b="1"' : ""}`).replaceAll("<a:p>", `<a:p>${flat}`);
+  const mine = (l) => (M.slide || l.fixed ? l.xml : ""), own = (box) => (M.slide ? box : null), TL = M.titleLook, B = M.look, two = s.two, P = two ? look.two : look;
+  let out = "";
+  if (s.kind === "title") out = shape("Title", M.title, M.title ? own(M.titleBox) : look.box, TL.anchor, M.title ? mine(TL) : B.xml, words(s.ref, lang, s.titleSize));
+  else {
+    const showRef = o.ref !== "none" && s.ref;
+    if (showRef && M.fields) out += shape("Title", M.title, own(M.titleBox), TL.anchor, mine(TL), words(s.ref, lang, s.titleSize));
+    else if (showRef) out += shape("Title", M.title, P.ref, o.ref === "bottom" ? "b" : "t", B.xml, words(s.ref, lang, s.refSize, true));
+    if (s.paras.length) out += shape("Text", M.fields && M.body, two || !M.body ? P.body : own(P.body), P.anchor, M.fields && M.body && !two ? mine(B) : B.xml, slParas(s, look, lang, true));
+    if (two) out += (P.ref2 && two.ref ? shape("Reference 2", null, P.ref2, o.ref === "bottom" && !M.fields ? "b" : "t", B.xml, words(two.ref, two.lang, s.refSize, true)) : "") + shape("Text 2", null, P.body2, P.anchor, B.xml, slParas(s, look, two.lang, true, two.paras));
+  }
+  return out;
 }
 function slidesInTemplate(list, o, made) {
   const T = slTemplate(o), { slides, lookOf } = made, lang = SL_LANGS[exportLang() || bibleLang()] || "en-GB", files = { ...T.files }, dir = slDir(T.main);
-  const text = (doc) => SL_HEAD + new XMLSerializer().serializeToString(doc.documentElement);
-  // its own slides go out, with what belongs to them (a view that remembers them too)
-  const drop = new Set(), rels = slParse(files[slRelsName(T.main)]), base = "http://schemas.openxmlformats.org/package/2006/relationships";
-  for (const r of slTags(rels, "Relationship")) {
-    const type = r.getAttribute("Type").split("/").pop();
-    if (type === "slide" || type === "viewProps") { drop.add(slResolve(T.main, r.getAttribute("Target"))); r.remove(); }
-  }
-  for (const part of [...drop]) for (const r of slRels(files, part)) if (/^(notesSlide|comments|tags|slideUpdateInfo)$/.test(r.type)) drop.add(r.target);
-  for (const part of drop) { delete files[part]; delete files[slRelsName(part)]; }
+  const text = (doc) => SL_HEAD + slXml(doc.documentElement);
+  // its own slides go out (and a view that remembers them)
+  const rels = slParse(files[slRelsName(T.main)]), base = "http://schemas.openxmlformats.org/package/2006/relationships";
+  for (const r of slTags(rels, "Relationship")) if (/\/(slide|viewProps)$/.test(r.getAttribute("Type"))) r.remove();
+  const top = slParse(files["_rels/.rels"]), core = slRels(files, "").find((r) => r.type === "core-properties");
+  for (const r of slTags(top, "Relationship")) if (/\/(thumbnail|extended-properties)$/.test(r.getAttribute("Type"))) r.remove();
+  files["_rels/.rels"] = SL_HEAD + slXml(top.documentElement);
+  if (core && files[core.target]) { const c = slParse(files[core.target]), name = slTags(c, "title")[0]; if (name) { name.textContent = list.name || "Slides"; files[core.target] = SL_HEAD + slXml(c.documentElement); } }
   const types = slParse(files["[Content_Types].xml"]);
-  for (const x of slTags(types, "Override")) {
-    if (drop.has(x.getAttribute("PartName").slice(1))) x.remove();
-    else if (/\.template\.main\+xml$/.test(x.getAttribute("ContentType"))) x.setAttribute("ContentType", `${SL_CT}.presentationml.presentation.main+xml`);  // a .potx
-  }
+  for (const x of slTags(types, "Override")) if (/\.template\.main\+xml$/.test(x.getAttribute("ContentType"))) x.setAttribute("ContentType", `${SL_CT}.presentationml.presentation.main+xml`);  // a .potx
   const pres = slParse(files[T.main]), P = pres.documentElement, NS = P.namespaceURI;
   for (const name of ["sldIdLst", "custShowLst"]) slTags(pres, name).forEach((x) => x.remove());
   slTags(pres, "sectionLst").forEach((x) => { const ext = x.parentNode; ext.remove(); });
@@ -562,12 +1018,34 @@ function slidesInTemplate(list, o, made) {
     relId(x, "rIdBPnotes"); l.append(x);
     slTags(pres, "sldMasterIdLst")[0].after(l);
   }
-  const ph = (p) => `${p.hasType ? `type="${p.type}"` : ""}${p.hasIdx ? ` idx="${p.idx}"` : ""}`.trim(), up = (part) => `/${part}`;
+  const up = (part) => `/${part}`, frames = new Map(), MARK = "<!--text-->";
+  const frameOf = (M) => {  // the slide of the model, and what it uses of the file
+    if (frames.has(M)) return frames.get(M);
+    let made, links = [];
+    if (M.slide) {
+      const doc = M.frame.cloneNode(true);
+      slTags(doc, "spTree")[0].append(doc.createComment("text"));
+      made = text(doc);
+      links = slTags(slParse(files[slRelsName(M.part)]), "Relationship").filter((r) => made.includes(`"${r.getAttribute("Id")}"`) && !/\/(slideLayout|themeOverride|notesSlide)$/.test(r.getAttribute("Type")))
+        .map((r) => { const out = r.getAttribute("TargetMode") === "External"; return `<Relationship Id="${r.getAttribute("Id")}" Type="${r.getAttribute("Type")}" Target="${xml(out ? r.getAttribute("Target") : up(slResolve(M.part, r.getAttribute("Target"))))}"${out ? ' TargetMode="External"' : ""}/>`; });
+    } else made = slSlideXml(MARK);
+    const f = { xml: made, links: links.join("") };
+    frames.set(M, f);
+    return f;
+  };
   slides.forEach((s, i) => {
-    const n = i + 1, part = `${dir}slides/slideBP${n}.xml`, isFirst = s.kind === "title" && T.first, p = isFirst ? T.firstPh : T.titlePh;
-    files[part] = slSlideXml((p && s.ref && (s.kind === "title" || o.ref !== "none") ? slShape(2, "Title", ph(p), slPlain(s.ref, lang)) : "") +
-      (s.paras.length ? slShape(3, "Text", ph(T.bodyPh), slParas(s, lookOf(s.kind), lang, true), "", "<a:bodyPr><a:normAutofit/></a:bodyPr>") : ""));
-    files[slRelsName(part)] = relsXml([["rId1", "slideLayout", up(isFirst ? T.first : T.text)], ...(s.notes ? [["rId2", "notesSlide", up(`${dir}notesSlides/notesSlideBP${n}.xml`)]] : [])]);
+    const n = i + 1, part = `${dir}slides/slideBP${n}.xml`, M = s.kind === "title" ? T.first : T.text, f = frameOf(M);
+    const shapes = slOnModel(T, M, s, lookOf(s.kind), o, lang);
+    files[part] = f.xml.replace(MARK, () => shapes);
+    const own = [["rIdBPlayout", "slideLayout", up(M.layout)]];
+    if (s.notes) own.push(["rIdBPnotes", "notesSlide", up(`${dir}notesSlides/notesSlideBP${n}.xml`)]);
+    if (M.slide && M.over) {  // its own colours: each slide has its own copy
+      const t = `${dir}theme/themeOverrideBP${n}.xml`;
+      files[t] = files[M.over];
+      own.push(["rIdBPcolors", "themeOverride", up(t)]);
+      over.push([t, `${SL_CT}.themeOverride+xml`]);
+    }
+    files[slRelsName(part)] = relsXml(own).replace("</Relationships>", () => `${f.links}</Relationships>`);
     over.push([part, `${SL_CT}.presentationml.slide+xml`]);
     relate(`rIdBP${n}`, "slide", `slides/slideBP${n}.xml`);
     const id = pres.createElementNS(NS, "p:sldId");
@@ -581,11 +1059,16 @@ function slidesInTemplate(list, o, made) {
   });
   slTags(pres, "sldSz")[0].before(ids);
   for (const [part, type] of over) { const x = types.createElementNS(types.documentElement.namespaceURI, "Override"); x.setAttribute("PartName", `/${part}`); x.setAttribute("ContentType", type); types.documentElement.append(x); }
-  files["[Content_Types].xml"] = text(types);
   files[T.main] = text(pres);
   files[slRelsName(T.main)] = text(rels);
-  const { "[Content_Types].xml": head, ...rest } = files;
-  return slidesFile({ "[Content_Types].xml": head, ...rest }, list);
+  // only what is still used goes along (not the pictures and diagrams of the slides that went out)
+  const used = new Set(), todo = [""];
+  while (todo.length) for (const r of slRels(files, todo.pop())) if (!used.has(r.target)) { used.add(r.target); todo.push(r.target); }
+  const keep = new Set(["_rels/.rels", ...[...used].flatMap((p) => [p, slRelsName(p)])]);
+  for (const x of slTags(types, "Override")) if (!used.has(x.getAttribute("PartName").slice(1))) x.remove();
+  const out = { "[Content_Types].xml": text(types) };
+  for (const [part, data] of Object.entries(files)) if (keep.has(part)) out[part] = data;
+  return slidesFile(out, list);
 }
 
 // ---------------------------------------------------------------- the window
@@ -601,18 +1084,23 @@ function slidePreview(s, look, o, font, n) {
     v.style.background = look.dark ? `rgba(0,0,0,${look.shade})` : `rgba(255,255,255,${look.shade})`;
     box.append(v);
   }
-  const inner = (place, size, cls) => {
+  const M = look.model;
+  if (M) box.style.background = `url("${M.scene}") center / 100% 100%`;
+  const inner = (place, size, cls, L = M && M.look) => {  // L: the letters in the user's file
     const d = el("div", `sl-text ${cls}`);
     at(d, place);
-    Object.assign(d.style, { fontSize: unit(size), fontFamily: `"${font}", Arial, sans-serif`, textAlign: o.align === "left" && !(o.look === "template") ? "left" : o.look === "template" ? "left" : "center" });
+    Object.assign(d.style, { fontSize: unit(size), fontFamily: `"${L ? L.font : font}", Arial, sans-serif`, textAlign: L ? L.align : o.align === "left" ? "left" : "center" });
+    if (L) Object.assign(d.style, { color: `#${L.fg}`, textTransform: L.upper ? "uppercase" : "", fontVariantCaps: L.small ? "small-caps" : "", ...(L === M.titleLook ? { fontWeight: L.bold ? "700" : "400" } : {}) });
     box.append(d);
     return d;
   };
-  if (s.kind === "title") inner(look.box, o.size * 1.3, "sl-title").append(el("div", "", s.ref));
+  const stand = (anchor) => ({ t: "sl-top", b: "sl-low" })[anchor] || "";
+  if (s.kind === "title") inner(M && M.title ? M.titleBox : look.box, M ? s.titleSize : o.size * 1.3, `sl-title ${M ? stand(M.titleLook.anchor) : ""}`, M && M.titleLook).append(el("div", "", s.ref));
   else {
-    if (look.ref && s.ref) inner(look.ref, look.refSize, o.ref === "bottom" ? "sl-ref low" : "sl-ref").append(el("div", "", s.ref));
-    const body = inner(look.body, s.size, o.look === "template" ? "sl-body top" : "sl-body");
-    s.paras.forEach((p, k) => {
+    const T = s.two ? look.two : look, own = !(M && M.fields), low = o.ref === "bottom" && own ? "sl-ref sl-low" : "sl-ref";
+    if (T.ref && s.ref) (own ? inner(T.ref, s.refSize, low) : inner(T.ref, s.titleSize, `sl-title ${stand(M.titleLook.anchor)}`, M.titleLook)).append(el("div", "", s.ref));
+    if (s.two && T.ref2) inner(T.ref2, s.refSize, low).append(el("div", "", s.two.ref));
+    for (const [place, paras] of [[T.body, s.paras], ...(s.two ? [[T.body2, s.two.paras]] : [])]) { const body = inner(place, s.size, `sl-body ${stand(T.anchor)}`); paras.forEach((p, k) => {
       const d = el("div", p.bullet ? "sl-bullet" : "");
       if (k) d.style.marginTop = `${SL_GAP}em`;
       for (const r of p.runs) {
@@ -626,7 +1114,7 @@ function slidePreview(s, look, o, font, n) {
         d.append(t);
       }
       body.append(d);
-    });
+    }); }
   }
   const wrap = el("div", "sl-one");
   wrap.append(box, el("small", "", `${n}${s.notes ? "  ·  with notes" : ""}`));
@@ -646,41 +1134,63 @@ function showSlides(list, back) {
       ${sel("ref", "Reference", [["top", "Above the text"], ["bottom", "Below the text"], ["none", "None"]])}
       ${sel("size", "Largest text size", [[48, "Very large"], [40, "Large"], [36, "Normal"], [30, "Smaller"], [24, "Small"]])}
       <label class="field">Language<select id="sl-lang">${Object.entries(EXPORT_LANGS).map(([k, v]) => `<option value="${k}" ${k === exportLang() ? "selected" : ""}>${v}</option>`).join("")}</select></label>
-      ${sel("look", "Look", Object.entries(SL_LOOKS).map(([k, v]) => [k, v.name]))}
+      <label class="field">Second language<select id="sl-second"></select></label>
+      ${sel("two", "The two languages", [["below", "One above the other"], ["beside", "Side by side"]], "sl-two")}
       ${sel("font", "Font", SL_FONTS.map((f) => [f, f]), "sl-own")}
       ${sel("align", "Text", [["center", "Centred"], ["left", "To the left"]], "sl-own")}
       ${sel("ratio", "Shape", [["16:9", "Wide (16:9)"], ["4:3", "4:3"]], "sl-own")}
-      ${sel("place", "Text on the picture", [["auto", "Automatic: the calm part"], ["left", "Left half"], ["right", "Right half"], ["middle", "Middle"], ["top", "Top half"], ["bottom", "Bottom half"], ["whole", "Whole slide"]], "sl-pic")}
-      ${sel("shade", "Shade behind the text", [["auto", "Automatic"], ["none", "None"], ["light", "Light"], ["strong", "Strong"]], "sl-pic")}
     </div>
-    <div class="sl-files sl-pic"><div class="sl-file" data-key="bible"></div><div class="sl-file" data-key="sermon"></div></div>
-    <div class="sl-files sl-tpl"><div class="sl-file" data-key="template"></div><label class="field" id="sl-layouts">Layout in this file<select id="sl-layout"></select></label></div>
+    <div class="sl-back">
+      ${sel("look", "Background", Object.entries(SL_LOOKS).map(([k, v]) => [k, v.name]))}
+      <div class="sl-files sl-pic"><div class="sl-file" data-key="bible"></div><div class="sl-file" data-key="sermon"></div></div>
+      <div class="sl-files sl-tpl"><div class="sl-file" data-key="template"></div></div>
+      <div class="sl-opts sl-pic">
+      ${sel("place", "Text on the picture", [["auto", "Automatic: the calm part"], ["left", "Left half"], ["right", "Right half"], ["middle", "Middle"], ["top", "Top half"], ["bottom", "Bottom half"], ["whole", "Whole slide"]])}
+      ${sel("shade", "Shade behind the text", [["auto", "Automatic"], ["none", "None"], ["light", "Light"], ["strong", "Strong"]])}
+      </div>
+      <div class="sl-opts sl-tpl" id="sl-layouts">
+        <label class="field">Slides look like<select id="sl-layout"></select></label>
+        <label class="field" id="sl-firsts">Title slide looks like<select id="sl-first"></select></label>
+      </div>
+    </div>
     <div class="o-options">${tick("nums", "Verse numbers")}${tick("fmt", "Formatting")}${tick("title", "Title slide")}${tick("notes", "My notes as speaker notes")}</div>
     <p class="o-loading hidden" id="o-wait"></p>
     <div class="sl-grid" id="sl-grid"></div>
+    ${exportField(list, "Slides", ".pptx")}
     <div class="buttons"><span class="sl-count" id="sl-count"></span><button id="sl-close" class="ghost">‹ Outline</button><button id="sl-go" class="primary">Make the slides</button></div>`, (d) => {
     d.classList.add("wide", "slides");
     const q = (s) => d.querySelector(s);
-    let made = null, timer = 0;
+    let made = null, timer = 0, twoWait = "", tplSaid = "";
+    exportWire(d, list, "Slides");
+    const seconds = () => {  // every language but the first
+      const first = exportLang() || bibleLang();
+      if (o.second === first) { o.second = ""; store.set("slides", o); }
+      q("#sl-second").innerHTML = ["", "nl", "en", "fr"].filter((l) => l !== first).map((l) => `<option value="${l}" ${l === o.second ? "selected" : ""}>${l ? EXPORT_LANGS[l] : "None"}</option>`).join("");
+    };
+    const prepare = () => { const { second } = o; twoWait = ""; return slPrepare(list, o, (text) => { if (o.second === second) twoWait = text; }); };
     const draw = () => {
       if (!d.contains(q("#sl-grid"))) return;
       made = null;
       const look = o.look;
       for (const e of d.querySelectorAll(".sl-own")) e.classList.toggle("hidden", look === "template");
       for (const e of d.querySelectorAll(".sl-pic")) e.classList.toggle("hidden", look !== "picture");
+      for (const e of d.querySelectorAll(".sl-two")) e.classList.toggle("hidden", !o.second);
       for (const e of d.querySelectorAll(".sl-tpl")) e.classList.toggle("hidden", look !== "template");
       for (const e of d.querySelectorAll(".sl-file")) paintFile(e);
       const lay = q("#sl-layout"), T = look === "template" && slTemplate(o);
       q("#sl-layouts").classList.toggle("hidden", !T);
-      if (T) { lay.innerHTML = T.layouts.map((l) => `<option value="${esc(l.name)}">${esc(l.name)}</option>`).join(""); lay.value = (T.layouts.find((l) => l.name === o.layout) || T.layouts[0]).name; }
-      const grid = q("#sl-grid"), top = grid.scrollTop, waits = [exportWait];
+      if (T) for (const [e, M] of [[lay, T.text], [q("#sl-first"), T.first]]) { e.innerHTML = T.models.map((m) => `<option value="${esc(m.key)}">${esc(m.name)}</option>`).join(""); e.value = M.key; }
+      q("#sl-firsts").classList.toggle("hidden", !o.title);
+      const grid = q("#sl-grid"), top = grid.scrollTop, waits = [exportWait, twoWait];
       const need = look === "template" && !slFiles.template ? "Choose a PowerPoint file first." : look === "picture" && !slFiles.bible && !slFiles.sermon ? "Choose a picture first." : "";
       grid.innerHTML = "";
-      if (!need) {
+      if (!need && !slReady(o)) {  // draws again when it is done
+        grid.append(el("p", "sl-need", "Reading the design…"));
+        slScenes(o).then(draw, (e) => { blog(`ERROR slides: ${(e && e.stack) || e}`); grid.innerHTML = ""; grid.append(el("p", "sl-need", "The design of this file can't be used.")); });
+      } else if (!need) {
         made = slidesOf(list, o);
         made.slides.slice(0, SL_SHOWN).forEach((s, i) => grid.append(slidePreview(s, made.lookOf(s.kind), o, made.font, i + 1)));
         if (made.missing.length) waits.push(`Left out, as the text is not here: ${made.missing.join(", ")}.`);
-        if (look === "template") waits.push("In PowerPoint or Keynote the slides have the background and colours of your own file.");
       } else grid.append(el("p", "sl-need", need));
       grid.scrollTop = top;
       const wait = q("#o-wait"), said = waits.filter(Boolean).join(" ");
@@ -692,20 +1202,23 @@ function showSlides(list, back) {
     const later = () => { clearTimeout(timer); timer = setTimeout(draw, 30); };
     const paintFile = (e) => {
       const key = e.dataset.key, f = slFiles[key];
-      e.innerHTML = `<span><b>${{ bible: "Bible and texts", sermon: "Sermons", template: "PowerPoint file" }[key]}</b> ${esc(f ? f.name : { bible: "no picture yet", sermon: slFiles.bible ? "the same picture" : "no picture yet", template: "none yet. Its own slides are left out; the look stays. From Keynote: export as PowerPoint first." }[key])}</span>` +
+      e.innerHTML = `<span><b>${{ bible: "Bible and texts", sermon: "Sermons", template: "PowerPoint file" }[key]}</b> ${esc(f ? f.name : { bible: "no picture yet", sermon: slFiles.bible ? "the same picture" : "no picture yet", template: "none yet. The slides get its design; its own texts are left out." }[key])}${key === "template" && tplSaid ? `<em>${esc(tplSaid)}</em>` : ""}</span>` +
         `<button class="ghost small">${f ? "Change…" : "Choose…"}</button>${f ? '<button class="ghost small" aria-label="Remove">✕</button>' : ""}`;
       const [pick, away] = e.querySelectorAll("button");
       pick.onclick = () => {
         const input = el("input");
         input.type = "file";
-        input.accept = key === "template" ? `.pptx,.potx,${SL_CT}.presentationml.presentation` : "image/jpeg,image/png,image/webp";
+        input.accept = key === "template" ? `.pptx,.potx,.key,${SL_CT}.presentationml.presentation,application/vnd.apple.keynote` : "image/jpeg,image/png,image/webp";
         input.onchange = async () => {
           const file = input.files[0];
           if (!file) return;
+          tplSaid = "";
           try {
             if (key === "template") {
+              if (/\.key(\.zip)?$/i.test(file.name)) throw Object.assign(new Error("Keynote file"), { keynote: true });
               const bytes = new Uint8Array(await file.arrayBuffer());
               slFiles[key] = await readTemplate(file.name, bytes);
+              o.layout = o.first = ""; store.set("slides", o);
               slKeep(key, { name: file.name, bytes: bytes.buffer });
             } else {
               const pic = await readPicture(file.name, file);
@@ -713,28 +1226,32 @@ function showSlides(list, back) {
               slKeep(key, { name: pic.name, mime: pic.mime, bytes: pic.bytes.buffer });
             }
             blog(`slides: ${key} chosen`);
-          } catch (err) { blog(`slides: ${key} can't be used (${(err && err.message) || err})`); toast(key === "template" ? (err && err.message) || "This file can't be used." : "This picture can't be read."); }
+          } catch (err) { blog(`slides: ${key} can't be used (${(err && err.message) || err})`); if (err && err.keynote) tplSaid = `“${file.name}” is a Keynote file: only Keynote itself can read those. Open it in Keynote, choose Export → PowerPoint in the Actions menu, and choose that file here.`; else toast(key === "template" ? (err && err.message) || "This file can't be used." : "This picture can't be read."); }
           draw();
         };
         input.click();
       };
       if (away) away.onclick = () => { delete slFiles[key]; slKeep(key, null); draw(); };
     };
-    for (const id of ["per", "flow", "words", "ref", "size", "look", "font", "align", "ratio", "place", "shade", "layout"]) {
+    for (const id of ["per", "flow", "words", "ref", "size", "look", "font", "align", "ratio", "place", "shade", "layout", "first", "two"]) {
       q(`#sl-${id}`).onchange = (e) => { o[id] = id === "words" || id === "size" ? +e.target.value : e.target.value; store.set("slides", o); later(); };
     }
     for (const id of ["nums", "fmt", "title", "notes"]) q(`#sl-${id}`).onchange = (e) => { o[id] = e.target.checked; store.set("slides", o); later(); };
-    q("#sl-lang").onchange = (e) => { store.set("outlineLang", e.target.value); const ready = prepareExport(list); draw(); ready.then(draw); };
+    q("#sl-lang").onchange = (e) => { store.set("outlineLang", e.target.value); seconds(); const ready = prepare(); draw(); ready.then(draw); };
+    q("#sl-second").onchange = (e) => { o.second = e.target.value; store.set("slides", o); const ready = prepare(); draw(); ready.then(draw); };
     q("#sl-close").onclick = () => (back ? back() : closeDialog());
     // made at the tap itself: the share sheet only opens right after one
     q("#sl-go").onclick = () => {
-      try {
-        const file = slidesPptx(list, o, made || undefined);
-        blog(`slides: ${made ? made.slides.length : "?"} slides, look ${o.look}, ${Math.round(file.size / 1024)} kB`);
-        sendFile(file, list.name || "Slides");
-      } catch (e) { blog(`ERROR slides: ${(e && e.stack) || e}`); toast("The slides could not be made."); }
+      exportFile(d, list, "Slides", ".pptx", () => {
+        try {
+          const file = slidesPptx(list, o, made || undefined);
+          blog(`slides: ${made ? made.slides.length : "?"} slides, look ${o.look}, ${Math.round(file.size / 1024)} kB`);
+          return file;
+        } catch (e) { blog(`ERROR slides: ${(e && e.stack) || e}`); toast("The slides could not be made."); return null; }
+      });
     };
-    const ready = Promise.all([prepareExport(list), slLoad()]);
+    seconds();
+    const ready = Promise.all([prepare(), slLoad()]);
     draw();
     ready.then(draw);
   });

@@ -573,9 +573,22 @@ button.live { background: var(--coral); border-color: var(--coral); color: #fff;
 .dialog .sl-opts .field select { min-height: 38px; margin: 3px 0 8px; }
 .dialog.slides select { color: var(--text); }
 .sl-files { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0 0 10px; }
-.sl-files.hidden, .sl-opts .hidden { display: none; }
+.sl-files.hidden, .sl-opts.hidden, .sl-opts .hidden { display: none; }
+/* the background, with everything that belongs to it */
+.sl-back { display: grid; grid-template-columns: minmax(190px, 1fr) 3fr; gap: 0 14px; align-items: end; margin: 2px 0 10px; padding: 8px 12px 2px; border: 1px solid var(--border); border-radius: 12px; }
+.dialog .sl-back > .field select { min-height: 38px; margin: 3px 0 8px; }
+.sl-back > .sl-files { margin: 0 0 8px; }
+.sl-back > .sl-opts { grid-column: 2; }
+.sl-file em { display: block; margin-top: 4px; font-style: normal; color: var(--text); }
+/* the name of the file, and the question when that name was used before (exportFile in app.js) */
+.dialog .x-name { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.dialog .x-name input { flex: 1; min-width: 0; min-height: 38px; margin: 0; padding: 4px 12px; font-size: 16px; font-weight: 400; color: var(--text); }
+.dialog .x-name span { font-weight: 400; }
+.x-again { flex: none; margin: 0 0 12px; padding: 10px 14px; border: 1px solid #d9a400; border-radius: 10px; background: rgba(217, 164, 0, .12); }
+.x-again.hidden { display: none; }
+.dialog .x-again p { margin: 0 0 8px; }
+.x-again div { display: flex; flex-wrap: wrap; gap: 8px; }
 .sl-file { flex: 1 1 280px; display: flex; gap: 8px; align-items: center; padding: 6px 8px 6px 12px; background: var(--field); border: 1px solid var(--border); border-radius: 10px; font-size: 13px; color: var(--muted); }
-.dialog #sl-layouts select { min-width: 200px; min-height: 36px; margin: 2px 0 0; }
 .sl-file span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .sl-file b { color: var(--text); margin-right: 4px; }
 .dialog.slides .o-options { margin: 0 0 8px; }
@@ -585,10 +598,10 @@ button.live { background: var(--coral); border-color: var(--coral); color: #fff;
 .sl { position: relative; overflow: hidden; container-type: inline-size; border-radius: 4px; box-shadow: 0 0 0 1px var(--border); }
 .sl > * { position: absolute; }
 .sl-shade { border-radius: 1.4cqw; }
-.sl-text { display: flex; flex-direction: column; justify-content: center; line-height: 1.2; white-space: pre-line; }
-.sl-ref, .sl-body.top { justify-content: flex-start; }
+.sl-text { text-rendering: geometricPrecision; display: flex; flex-direction: column; justify-content: center; line-height: 1.2; white-space: pre-line; }
+.sl-ref, .sl-body.sl-top { justify-content: flex-start; }
 .sl-ref { font-weight: 700; }
-.sl-ref.low { justify-content: flex-end; }
+.sl-ref.sl-low, .sl-body.sl-low { justify-content: flex-end; }
 .sl-title { font-weight: 700; }
 .sl-num { font-size: .6em; }
 .sl-bullet { padding-left: .9em; text-align: left; position: relative; }
@@ -597,6 +610,8 @@ button.live { background: var(--coral); border-color: var(--coral); color: #fff;
 @media (max-width: 600px) {  /* a phone: the whole window scrolls */
   .dialog.slides { display: block; overflow-y: auto; }
   .sl-opts { grid-template-columns: 1fr 1fr; gap: 0 10px; }
+  .sl-back { grid-template-columns: minmax(0, 1fr); padding: 8px 10px 2px; }
+  .sl-back > .sl-opts { grid-column: 1; }
   .dialog.slides .sl-grid { max-height: none; overflow: visible; grid-template-columns: 1fr 1fr; padding: 8px; gap: 8px; }
   .dialog.slides .buttons { position: sticky; bottom: -20px; z-index: 1; background: var(--surface); padding: 10px 0 20px; margin-bottom: -20px; }
 }
@@ -646,7 +661,7 @@ button.live { background: var(--coral); border-color: var(--coral); color: #fff;
   body.outline-open #overlay { position: static; background: none; padding: 0; display: block; inset: auto; }
   body.outline-open .dialog { box-shadow: none; width: auto; max-width: none; max-height: none; overflow: visible;
                               padding: 0; background: #fff; color: #1F2B3B; border-radius: 0; }
-  body.outline-open .dialog .buttons, body.outline-open .o-options { display: none; }
+  body.outline-open .dialog .buttons, body.outline-open .o-options, body.outline-open .dialog .x-name, body.outline-open .x-again { display: none; }
   body.outline-open .dialog, body.outline-open .outline, body.outline-open .o-item { display: block; }
   body.outline-open .outline { max-height: none; overflow: visible; margin: 0; padding: 0; }
   body.outline-open .o-ref { break-after: avoid-page; }  /* a reference never alone at the bottom of a page */
