@@ -46,14 +46,7 @@ input, select, textarea { font-size: 16px; }
 html.kb-edit .top-edge { display: none; }
 html { background-color: var(--surface); }
 
-/* header */
-.top {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  background: var(--surface); border-bottom: 3px solid var(--coral); padding: 10px 16px;
-}
-.brand { display: flex; align-items: baseline; gap: 10px; }
-.brand .title { font-weight: 800; font-size: 20px; letter-spacing: 1px; color: var(--title); }
-.brand .sub { font-weight: 700; font-size: 12px; letter-spacing: 2px; color: var(--muted); }
+/* the bar: see "the bar" at the end */
 .mode-switch { display: none; gap: 0; }
 .count { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 10px;
          background: var(--coral); color: #fff; font-size: 12px; font-weight: 700; }
@@ -307,6 +300,14 @@ body.service #list-items .num.off { min-width: 40px; }
 #list-items .ghost-grip { visibility: hidden; }
 #list-items .att-note { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 #list-items li.editing { outline: 2px solid var(--blue); outline-offset: -2px; }
+/* notetaker: chosen last; what is added comes under it, where the line is */
+#list-items li.picked { background: color-mix(in srgb, var(--blue) 13%, var(--surface)); }
+#list-items li.picked::before { content: ""; position: absolute; left: 0; right: 0; bottom: -3.5px; height: 3px; border-radius: 2px;
+                                background: var(--blue); z-index: 1; pointer-events: none; }
+.laptops { display: flex; flex-direction: column; gap: 10px; margin: 14px 0; }
+.laptops button { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-height: 64px; padding: 10px 16px; text-align: left; }
+.laptops button b { font-size: 18px; }
+.laptops button span { font-size: 14px; font-weight: 400; color: var(--muted); }
 
 /* the note editor, over the Bible / Sermons side (like Apple Notes) */
 .note-pane { position: absolute; inset: 0; z-index: 6; background: var(--surface); border-radius: 14px;
@@ -326,7 +327,7 @@ body.service #list-items .num.off { min-width: 40px; }
 html.kb .note-body { padding-bottom: 24px; }
 html.kb .note-passage-text { max-height: 64px; }
 html.kb .fmt-how { display: none; }
-html.kb-edit .top { display: none; }
+html.kb-edit .bar { display: none; }
 html.kb-edit .note-pane:not(.hidden) { position: fixed; top: 0; bottom: auto; left: var(--ed-left); right: auto;
   width: var(--ed-width); height: var(--vv-h); transform: translateY(var(--vv-top)); border-radius: 0; z-index: 50;
   padding-top: 8px; }
@@ -511,8 +512,6 @@ body.connected .prep-only { display: none !important; }
         white-space: nowrap; overflow: hidden; }
 .conn .dot { width: 10px; height: 10px; border-radius: 50%; background: #2FB36D; flex: none; }
 .conn.lost .dot { background: var(--coral); }
-#connect-btn { background: var(--blue); border-color: var(--blue); color: #fff; }
-#connect-btn b { font-weight: inherit; display: none; }
 
 .console { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
 .live-card { border: 2px solid var(--border); border-radius: 12px; padding: 10px 12px; }
@@ -528,8 +527,6 @@ body.connected .prep-only { display: none !important; }
 .ctl-row .nav { flex: 1; min-height: 56px; background: var(--blue); border-color: var(--blue); color: #fff;
                 font-size: 17px; font-weight: 800; }
 .ctl-row .nav.edge { background: var(--edge-bg); border-color: var(--blue); color: var(--edge-text); }  /* this step leaves the item's own verses */
-.ctl-row .blank { min-width: 96px; }
-.ctl-row .blank.on { background: var(--coral); border-color: var(--coral); color: #fff; }
 .seg { display: flex; flex: 1; }
 .seg button { flex: 1; border-radius: 0; margin-left: -1px; padding: 6px 4px; }
 .seg button:first-child { border-radius: 10px 0 0 10px; margin-left: 0; }
@@ -685,11 +682,6 @@ button.live { background: var(--coral); border-color: var(--coral); color: #fff;
 /* phones: one pane at a time, books/chapters as dropdowns */
 @media (max-width: 760px) {
   .mode-switch { display: flex; }
-  .brand .sub { display: none; }
-  .brand .title { font-size: 15px; white-space: nowrap; }
-  .top { padding: 8px 10px; gap: 6px; }
-  .conn { margin-right: 0; }
-  #conn-name { max-width: 80px; overflow: hidden; text-overflow: ellipsis; }
   .layout { padding: 8px; }
   .layout[data-mode="browse"] .list { display: none; }
   .layout[data-mode="list"] .browse { display: none; }
@@ -982,7 +974,7 @@ body.tab-ask #addbar { display: none; }
             justify-content: center; text-align: center; background: #B3261E; color: #fff; font-size: 15px; box-shadow: 0 4px 18px rgba(0, 0, 0, .35); }
 .lost-bar b { font-size: 17px; }
 .lost-bar.ok { background: #1E7F4B; font-weight: 700; }
-/* messages: over the title bar when presenting, not over Next and Stop presenting */
+/* messages: at the top when presenting, not over Next and the live box */
 body.connected #toast { bottom: auto; top: calc(env(safe-area-inset-top) + 8px); }
 .conn-pill { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; border: 1px solid var(--border);
              border-radius: 10px; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; overflow: hidden; }
@@ -1000,8 +992,7 @@ body.connected #list-items { padding-bottom: 62px; }  /* always: the last item c
 .ctl-row .nav small { font-size: 12px; font-weight: 600; opacity: .9; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ctl-row .nav small:empty { display: none; }
 .ctl-row .nav small.none { font-weight: 500; opacity: .7; }  /* nothing before or after it */
-.ctl-row .blank { min-height: 48px; font-weight: 800; white-space: nowrap; }
-.ctl-row .seg button { min-height: 48px; }
+.console .seg button { min-height: 48px; }
 .check-list { list-style: none; margin: 8px 0 0; padding: 0; }
 .check-list li { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
 .check-list li:last-child { border: none; }
@@ -1010,8 +1001,7 @@ body.connected #list-items { padding-bottom: 62px; }  /* always: the last item c
 .check-list b, .check-list span { display: block; } .check-list span { color: var(--muted); font-size: 14px; margin-top: 2px; }
 @container listpane (max-width: 360px) {
   .wide-title { display: none; }
-  .ctl-row .blank { padding-left: 8px; padding-right: 8px; min-width: 0; }
-  .ctl-row .seg button { padding-left: 2px; padding-right: 2px; font-size: 13px; }
+  .console .seg button { padding-left: 2px; padding-right: 2px; font-size: 14px; }
 }
 
 /* ---------------- display view: All notes to read along, the list without what changes it */
@@ -1025,9 +1015,7 @@ body.service #list-items .label { font-size: 17px; white-space: normal; line-hei
 body.service #list-items .num-toggle { min-width: 40px; min-height: 40px; margin: -2px 0; display: grid; place-items: center;
                                        border: 1px solid var(--border); border-radius: 10px; opacity: 1; }
 body.service #list-items li.live { background: color-mix(in srgb, var(--coral) 22%, var(--surface)); }
-body.service .ctl-row .nav { min-height: 76px; }
-body.service .ctl-row .nav small { font-size: 14px; margin-top: 3px; }
-body.service .ctl-row .blank, body.service .ctl-row .seg button { min-height: 54px; }
+body.service .console .seg button { min-height: 54px; }
 
 /* not live: readable in the light theme too (the word window has a .badge of its own) */
 .live-card:not(.on):not(.blank) .badge { background: var(--field); color: var(--muted); }
@@ -1055,7 +1043,7 @@ body.service .ctl-row .blank, body.service .ctl-row .seg button { min-height: 54
 #golive-btn i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #fff; margin-right: 7px; }
 #golive-btn b { display: none; font-weight: inherit; }
 @media (max-width: 520px) {  /* a phone: short, and beside it only the dot of "Following" */
-  #golive-btn span { display: none; } #golive-btn b { display: inline; } #golive-btn { padding: 0 11px; }
+  #golive-btn span { display: none; } #golive-btn b { display: inline; } #golive-btn { padding: 0 9px; } #golive-btn i { margin-right: 5px; }
   #golive-btn:not(.hidden) ~ .conn .conn-words { display: none; }
 }
 /* another device has control */
@@ -1063,7 +1051,7 @@ body.service .ctl-row .blank, body.service .ctl-row .seg button { min-height: 54
                background: color-mix(in srgb, #E0A100 20%, var(--surface)); border: 1px solid #E0A100; }
 .control-bar span { flex: 1; min-width: 0; } .control-bar b { display: block; font-size: 15px; overflow-wrap: anywhere; }
 .control-bar button { flex: none; min-height: 44px; }
-body.following .ctl-row { opacity: .45; }
+body.following .ctl-row, body.following .live-do { display: none; }  /* who has no control: only what is on the screen */
 .takes { background: var(--field); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin: 0 0 12px; }
 /* the notes: the rest of the chapter, verse numbers to tap, the verse on the screen */
 .pf-chapter, .pf-back button { font: 700 14px system-ui, -apple-system, sans-serif; border: none; height: 40px; min-height: 0; padding: 0 14px;
@@ -1099,18 +1087,6 @@ html[data-cover]::after { content: attr(data-cover); position: fixed; inset: 0; 
 html.leaving[data-cover]::after { animation: cover-in .15s ease-out; }
 html.uncover[data-cover]::after { opacity: 0; transition: opacity .24s ease-out; pointer-events: none; }
 @keyframes cover-in { from { opacity: 0; } }
-@media (max-width: 760px) { .conn-words #conn-name { max-width: 90px; } .conn-words b { font-size: 12px; } .conn-pill { padding: 0 8px; } }
-/* phones: the name of the app makes room for connected or not */
-/* to the laptop and back again: at the same place */
-#back-btn, #connect-btn { flex: none; white-space: nowrap; min-height: 40px; }
-.brand .sub { min-width: 98px; }  /* NOTETAKER and PRESENTING equally wide: the button after it stays where it is */
-@media (max-width: 900px) { .brand .sub { display: none; } }
-@media (max-width: 760px) { #back-btn span, #connect-btn span { display: none; } #connect-btn b { display: inline; } }
-@media (max-width: 520px) { .top .brand { display: none; } .top .conn { flex: none; } .conn-words #conn-name { max-width: 110px; }
-  body.connected .conn-words #conn-name { max-width: 68px; } .mode-switch button { padding-left: 7px; padding-right: 7px; }
-  .conn[data-state="off"] #conn-state { white-space: normal; width: min-content; line-height: 1.1; }
-  .conn[data-state="off"] .dot { display: none; } .mode-switch button { white-space: nowrap; } #back-btn, #connect-btn { padding: 0 9px; } }
-
 /* ---------------- searching the Bible text; references as links and Find in the notes */
 #bible-exact { min-width: 92px; }  /* All words and Exact equally wide */
 #bible-hits-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1225,3 +1201,101 @@ body.service .note-replace { display: none; }
 .lk-takes td + td { text-align: center; }
 .lk-show { flex: 1 1 380px; min-width: 0; }
 .lk-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+
+/* ---------------- the bar. With room (an iPad): one line at the bottom, in reach of the thumb: which screen this is and the way to the
+   other one, the connection, and while presenting the live box and Previous / Next. A phone: two parts, .top and .deck. */
+.bar { background: var(--surface); }
+.where-btn { flex: none; display: flex; flex-direction: column; align-items: stretch; justify-content: stretch; padding: 0; overflow: hidden;
+             border: 2px solid #05344D; border-radius: 11px; line-height: 1.15; text-align: center; white-space: nowrap; background: transparent; }
+.where-btn .here { background: #05344D; color: #fff; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.where-btn .go { flex: 1; display: grid; place-items: center; font-weight: 700; }
+.where-btn .go > span { display: none; }
+.where-btn.only .go { display: none; }  /* opened without the notetaker (QR code): nothing to go back to */
+.where-btn.only .here { flex: 1; display: grid; place-items: center; }
+#connect-btn { background: var(--blue); color: #fff; }
+@media (prefers-color-scheme: dark) { .where-btn { border-color: #CFE6F5; } .where-btn .here { background: #CFE6F5; color: #05344D; } }
+.conn { margin: 0; flex: none; }
+/* the live box: a tap blanks the screen, another tap shows the text again */
+.live-card { display: flex; align-items: center; gap: 12px; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.live-card:active { background: var(--hover); }
+body.following .live-card { cursor: default; } body.following .live-card:active { background: none; }
+.live-in { flex: 1; min-width: 0; }
+.live-head { line-height: 1.2; min-width: 0; }
+.live-card .badge { flex: none; padding: 1px 6px; font-size: 10px; white-space: nowrap; }
+#live-ref { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+#live-ref:empty { display: none; }
+.live-do { flex: none; display: inline-grid; place-items: center; grid-auto-flow: column; justify-content: center; min-height: 44px; min-width: 70px; padding: 0 8px;
+           border: 1px solid var(--border); border-radius: 8px; font-size: 13px; font-weight: 700; white-space: pre; background: var(--surface); }
+.live-do:empty { display: none; }
+.live-card.blank .live-do { background: var(--blue); border-color: var(--blue); color: #fff; }
+.ctl-row .nav small { font-size: 13px; margin-top: 2px; }
+
+@media (min-width: 761px) {
+  html, .top-edge { background-color: var(--bg); }  /* the top edge of the page is the page itself now */
+  body { padding-bottom: 0; }  /* (the bar has the room for the line to swipe up) */
+  .bar { order: 1; display: flex; align-items: center; gap: 8px; border-top: 3px solid var(--coral);
+         margin: 0 calc(-1 * env(safe-area-inset-right)) 0 calc(-1 * env(safe-area-inset-left));
+         padding: 9px calc(12px + env(safe-area-inset-right)) max(11px, calc(env(safe-area-inset-bottom) + 4px)) calc(12px + env(safe-area-inset-left)); }
+  .top { display: contents; }
+  .deck { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+  .help-btn { order: 9; margin-left: auto; }
+  .where-btn, .conn .conn-pill, .ctl-row .nav, #golive-btn { min-height: 68px; }
+  .where-btn .here { font-size: 12px; padding: 5px 10px 6px; }
+  .where-btn .go { font-size: 14px; padding: 0 12px; }
+  .conn .conn-pill { padding: 0 9px; gap: 7px; }
+  .conn-words b { font-size: 13px; } .conn-words #conn-name { font-size: 11px; max-width: 110px; }
+  .live-card { flex: 1; min-width: 0; height: 68px; padding: 0 8px 0 12px; }
+  #live-ref { font-size: 17px; }
+  .live-text { font-size: 13px; margin-top: 2px; line-height: 1.2; -webkit-line-clamp: 2; }
+  .ctl-row { flex: none; } .ctl-row .nav { flex: none; border-radius: 13px; font-size: 18px; }
+  #ctl-prev { width: 180px; } #ctl-next { width: 240px; font-size: 21px; }
+}
+@media (min-width: 1101px) { .where-btn .go .w3 { display: inline; } }
+@media (min-width: 521px) and (max-width: 1100px) { .where-btn .go .w2 { display: inline; } }
+@media (max-width: 520px) { .where-btn .go .w1 { display: inline; } }
+@media (min-width: 761px) and (max-width: 1100px) {
+  #ctl-prev { width: 150px; } #ctl-next { width: 210px; }
+  .conn-words #conn-name { max-width: 76px; }
+  .live-do { min-width: 0; width: 40px; padding: 0; } .live-do span { display: none; }
+}
+@media (min-width: 761px) and (max-width: 999px) {  /* held upright: LIVE above the reference, so that the reference fits */
+  #ctl-prev { width: 112px; font-size: 16px; } #ctl-next { width: 150px; font-size: 20px; }
+  .live-card { padding: 0 6px 0 10px; gap: 6px; }
+  .live-head { flex-direction: column; align-items: flex-start; gap: 1px; }
+  #live-ref { font-size: 16px; }
+  .live-text { -webkit-line-clamp: 1; font-size: 12px; margin-top: 0; }
+  .live-do { width: 36px; }
+}
+@media (max-width: 760px) {
+  body.connected { padding-bottom: 0; }
+  .bar { display: contents; }
+  .top { display: flex; align-items: center; gap: 7px; padding: 8px 10px; background: var(--surface); border-bottom: 3px solid var(--coral); }
+  .mode-switch { margin-left: auto; } .mode-switch button { padding-left: 6px; padding-right: 6px; white-space: nowrap; }
+  .where-btn, .conn .conn-pill, #golive-btn { min-height: 42px; }
+  .where-btn .here { font-size: 10px; letter-spacing: .04em; padding: 2px 6px; }
+  .where-btn .go { font-size: 12px; padding: 0 6px; }
+  .conn .conn-pill { padding: 0 8px; gap: 6px; } .conn-words b { font-size: 12px; } .conn-words #conn-name { max-width: 110px; }
+  .deck { order: 1; display: flex; flex-direction: column; gap: 8px; background: var(--surface); border-top: 3px solid var(--coral);
+          padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); }
+  .live-card { padding: 6px 8px 6px 10px; }
+  .live-text { -webkit-line-clamp: 1; margin-top: 2px; }
+  .ctl-row .nav { min-height: 66px; } #ctl-next { flex: 1.35; font-size: 19px; }
+}
+@media (max-width: 520px) {
+  body.connected .conn-words #conn-name { display: none; }
+  .conn:is([data-state="off"], [data-state="lost"]) #conn-state { white-space: normal; width: min-content; line-height: 1.1; }
+  .conn:is([data-state="off"], [data-state="lost"]) .dot { display: none; }
+}
+/* little height (a phone on its side): lower; and while typing there (Android makes the page smaller for its keyboard) none at all */
+@media (max-height: 560px) {
+  .where-btn, .conn .conn-pill, .ctl-row .nav, #golive-btn { min-height: 46px; }
+  .bar { padding-top: 5px; } .where-btn .here { padding-top: 2px; padding-bottom: 3px; } .where-btn .go { font-size: 12px; }
+  .live-do { min-height: 32px; } .live-text { -webkit-line-clamp: 1; }
+  .layout { padding-top: 6px; padding-bottom: 6px; overflow: hidden; } .pane { overflow: hidden auto; }
+  body:has(:is(input, textarea, [contenteditable="true"]):focus) .deck { display: none; }
+}
+@media (max-height: 560px) and (min-width: 761px) {
+  .conn[data-state="lost"] .dot { display: none; }
+  .live-card { height: 46px; } .live-head { flex-direction: row; align-items: center; gap: 7px; } #live-ref { font-size: 14px; }
+  .ctl-row .nav, #ctl-prev, #ctl-next { font-size: 16px; } .ctl-row .nav small { font-size: 11px; margin: 0; }
+  body:has(:is(input, textarea, [contenteditable="true"]):focus) .bar { display: none; } }

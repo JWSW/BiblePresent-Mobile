@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=2.11">
+<link rel="stylesheet" href="style.css?v=2.12">
 <title>Bible Present Notetaker</title>
 <script>
 /* Opened to present, or back from presenting: covered until the page is complete (see cover() in app.js) */
@@ -27,22 +27,35 @@
 </head>
 <body>
 <div class="top-edge" aria-hidden="true"></div>
-<header class="top">
-  <div class="brand">
-    <span class="title">BIBLE PRESENT</span>
-    <span class="sub" id="brand-sub">NOTETAKER</span>
+<!-- a screen with room: one line at the bottom of the page. A phone: .top at the top, .deck at the bottom (style.css) -->
+<header class="bar">
+  <div class="top">
+    <!-- which screen this is, and the way to the other one: one button -->
+    <button id="back-btn" class="where-btn conn-only" aria-label="Presenter. Back to notetaker" title="Stop presenting from this iPad and go back to preparing, with the list as it is now"><span class="here">Presenter</span><span class="go"><span class="w3">‹ Back to notetaker</span><span class="w2">‹ To notetaker</span><span class="w1">‹ Notetaker</span></span></button>
+    <button id="connect-btn" class="where-btn prep-only" aria-label="Notetaker. Start presenter mode"><span class="here">Notetaker</span><span class="go"><span class="w3">Start presenter mode</span><span class="w2">Start presenter mode</span><span class="w1">Present ›</span></span></button>
+    <button id="golive-btn" class="small hidden conn-only"><i></i><span>Go to live</span><b>Live</b></button>
+    <div class="conn" id="conn" data-state="off">
+      <span class="conn-pill" id="conn-pill" role="button" title="Tap to choose the laptop to present with"><span class="dot"></span><span class="conn-words"><b id="conn-state">Not connected</b><span id="conn-name"></span></span></span>
+    </div>
+    <nav class="mode-switch" aria-label="View">
+      <button data-mode="browse" class="active">Browse</button>
+      <button data-mode="list">List <span id="mode-count" class="count"></span></button>
+    </nav>
+    <button id="help-btn" class="help-btn" aria-label="Help">?</button>
   </div>
-  <button id="back-btn" class="ghost small hidden conn-only" title="Stop presenting from this iPad and go back to preparing, with the list as it is now">‹ Back<span> to notetaker</span></button>
-  <button id="golive-btn" class="small hidden conn-only"><i></i><span>Go to live</span><b>Live</b></button>
-  <button id="connect-btn" class="small prep-only"><span>Start presenter mode</span><b>Present</b></button>
-  <div class="conn" id="conn" data-state="off">
-    <span class="conn-pill" id="conn-pill" role="button" title="Tap to choose the laptop to present with"><span class="dot"></span><span class="conn-words"><b id="conn-state">Not connected</b><span id="conn-name"></span></span></span>
+  <div class="deck conn-only">
+    <div class="live-card" id="live-card" role="button" tabindex="0">
+      <div class="live-in">
+        <div class="live-head"><span class="badge" id="live-badge">NOT LIVE</span><span id="live-ref"></span></div>
+        <div class="live-text" id="live-text">Nothing on screen yet</div>
+      </div>
+      <span class="live-do" id="live-do" aria-hidden="true"></span>
+    </div>
+    <div class="ctl-row">
+      <button id="ctl-prev" class="nav"><span>◀ Previous</span><small id="prev-ref"></small></button>
+      <button id="ctl-next" class="nav"><span>Next ▶</span><small id="next-ref"></small></button>
+    </div>
   </div>
-  <nav class="mode-switch" aria-label="View">
-    <button data-mode="browse" class="active">Browse</button>
-    <button data-mode="list">List <span id="mode-count" class="count"></span></button>
-  </nav>
-  <button id="help-btn" class="help-btn" aria-label="Help">?</button>
 </header>
 
 <main class="layout" id="layout" data-mode="browse">
@@ -343,18 +356,7 @@
     </div>
     <div class="console conn-only">
       <div id="control-bar" class="control-bar hidden"><span id="control-text"></span><button id="take-control" class="primary small">Take control</button></div>
-      <div class="live-card" id="live-card">
-        <div class="live-head"><span class="badge" id="live-badge">NOT LIVE</span><span id="live-ref"></span></div>
-        <div class="live-text" id="live-text">Nothing on screen yet</div>
-      </div>
-      <div class="ctl-row">
-        <button id="ctl-prev" class="nav"><span>◀ Previous</span><small id="prev-ref"></small></button>
-        <button id="ctl-next" class="nav"><span>Next ▶</span><small id="next-ref"></small></button>
-      </div>
-      <div class="ctl-row">
-        <button id="ctl-blank" class="blank">■ Stop presenting</button>
-        <div class="seg" id="ctl-show"></div>
-      </div>
+      <div class="seg" id="ctl-show" role="group" aria-label="Languages on the screen"></div>
     </div>
   </section>
 </main>
@@ -374,7 +376,7 @@
 <div id="overlay" class="overlay hidden"><div class="dialog" id="dialog"></div></div>
 <div id="toast" role="status"></div>
 <div id="lost-bar" class="lost-bar hidden" role="alert"></div>
-<script src="app.js?v=2.11"></script>
-<script src="slides.js?v=2.11"></script>
+<script src="app.js?v=2.12"></script>
+<script src="slides.js?v=2.12"></script>
 </body>
 </html>
