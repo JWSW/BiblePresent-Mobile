@@ -307,6 +307,139 @@ function describeNode(t) {
   const cls = String(t.className || "").split(" ")[0];
   return `${t.tagName.toLowerCase()}${cls ? "." + cls : ""}${near ? " in #" + near.id : ""}`;
 }
+/* Dead taps. After a long time in the background (seen on 2027-01-01: 112 minutes, and turned meanwhile) iPadOS can give the
+   page a wrong size (846 high instead of 1280, even -86). The page then runs, shows everything and scrolls, but every touch
+   lands on <html>, the bare page behind it all, and no click comes. That never happens otherwise: <body> fills the page.
+   So for a tap that lands there, this page finds out by itself what is at that place, and passes the tap on to it. And it loads
+   itself again, once, as soon as nothing is going on: after such a tap, or when the size is wrong on coming back to the app. */
+/** What is drawn at this place, from where everything is (not from elementFromPoint, which can be wrong just then). */
+function whatIsAt(x, y, again = false) {
+  let best = null, n = 0;
+  const above = (a, b) => {  // keys: [z-index, order] of each layer, from the outside in
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+      if (!a[i]) return b[i][0] < 0;
+      if (!b[i]) return a[i][0] >= 0;
+      if (a[i][0] !== b[i][0]) return a[i][0] > b[i][0];
+      if (a[i][1] !== b[i][1]) return a[i][1] > b[i][1];
+    }
+    return true;  // the same layer: what comes later, or is inside it
+  };
+  const within = (r) => x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+  const walk = (node, layer, paint, flex) => {
+    const st = getComputedStyle(node);
+    if (st.display === "none" || +st.opacity === 0) return;
+    const placed = st.position !== "static" || (flex && st.zIndex !== "auto"), z = parseInt(st.zIndex, 10), at = ++n;
+    if ((placed && !isNaN(z)) || +st.opacity < 1 || st.transform !== "none") layer = paint = [...layer, [placed && z || 0, at]];
+    else if (placed) paint = [...layer, [0, at]];
+    const inside = st.display === "inline" ? [...node.getClientRects()].some(within) : within(node.getBoundingClientRect());
+    if (inside && st.visibility === "visible" && st.pointerEvents !== "none" && (!best || above(paint, best.paint))) best = { node, paint };
+    if (!inside && node !== document.body && st.display !== "inline" && st.overflowY !== "visible") return;  // cut off there
+    const kids = node.nodeName === "DETAILS" && !node.open ? [...node.children].filter((k) => k.nodeName === "SUMMARY").slice(0, 1) : node.children;
+    if (!(node instanceof HTMLElement)) return;  // a drawing: as a whole
+    for (const k of kids) walk(k, layer, paint, /flex|grid/.test(st.display));
+  };
+  walk(document.body, [], [], false);
+  if (best && best.node.id === "list-items" && !again) return whatIsAt(x, y - 5, true);  // the gap under a row is the row's (li::after)
+  return best && best.node !== document.body ? best.node : null;
+}
+const deadTaps = { down: null, sent: 0, count: 0, bars: null, reload: 0 };
+const TAP_RELOAD_MS = 10 * 60 * 1000;  // not again within this time: if it did not help, it would go on and on
+/** How much of the screen's height is not the page's (Safari's bars), when this page has the full width of an iPad; else null. */
+function barsHeight() {
+  const a = Math.min(screen.width, screen.height), b = Math.max(screen.width, screen.height);
+  if (a < 700) return null;  // a phone: its bars come and go
+  const wide = Math.abs(innerWidth - b) < 2;
+  return wide || Math.abs(innerWidth - a) < 2 ? (wide ? a : b) - innerHeight : null;
+}
+/** The page is told a height that cannot be right: none at all, or far less than when taps last worked at full width. */
+function sizeIsWrong() {
+  if (innerHeight <= 0) return true;
+  const ae = document.activeElement, bars = barsHeight();
+  if (ae && (ae.isContentEditable || /^(INPUT|TEXTAREA)$/.test(ae.tagName))) return false;  // the keyboard
+  return bars !== null && deadTaps.bars !== null && bars - deadTaps.bars > 150;
+}
+/** Loads the page again when nothing is going on. false: done just now already. */
+function reloadForTaps(why) {
+  if (deadTaps.reload) return true;
+  if (Date.now() - ((store.get("tapReload", null) || {}).at || 0) < TAP_RELOAD_MS) return false;
+  blog(`${why}: this page loads itself again when quiet`);
+  const tryIt = () => {
+    if (!deadTaps.count && !sizeIsWrong()) { deadTaps.reload = 0; blog("put right meanwhile: not loaded again"); return; }
+    const quiet = document.visibilityState === "visible" && !dragging && (!noteSession || inService()) && $("overlay").classList.contains("hidden") &&
+      !listBusy() && !(conn.info && pendingItem()) && Date.now() - deadTaps.sent > 2000;
+    if (!quiet) { deadTaps.reload = setTimeout(tryIt, 500); return; }
+    const mark = { at: Date.now(), check: true };
+    store.set("tapReload", mark);
+    if ((store.get("tapReload", null) || {}).at !== mark.at) return;  // cannot be remembered
+    blog(`loading this page again (page ${innerWidth}×${innerHeight})`);
+    try { saveLog(); } finally { location.reload(); }
+  };
+  deadTaps.reload = setTimeout(tryIt, 1200);
+  return true;
+}
+function watchDeadTaps() {
+  const root = document.documentElement;
+  addEventListener("pointerdown", (e) => {
+    if (!e.isTrusted) return;
+    deadTaps.down = null;
+    const after = store.get("tapReload", null);
+    if (after && after.check) {  // the first touch since: for the log
+      store.set("tapReload", { at: after.at });
+      blog(`loading the page again ${e.target === root ? "did NOT help: taps still do not arrive" : "helped: taps arrive"} (page ${innerWidth}×${innerHeight})`);
+    }
+    if (e.target !== root) {
+      if (!sizeIsWrong()) deadTaps.bars = barsHeight();
+      if (deadTaps.count) blog(`taps arrive again (${deadTaps.count} passed on)`);
+      deadTaps.count = 0;
+    } else if (e.pointerType !== "mouse" && e.isPrimary && !root.dataset.cover)
+      deadTaps.down = { id: e.pointerId, x: e.clientX, y: e.clientY, at: Date.now() };
+  }, { capture: true, passive: true });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    setTimeout(() => {  // the size has settled by then
+      if (document.visibilityState === "visible" && sizeIsWrong()) reloadForTaps(`back in front with a wrong size (page ${innerWidth}×${innerHeight}, screen ${screen.width}×${screen.height})`);
+    }, 1500);
+  });
+  addEventListener("pointercancel", () => { deadTaps.down = null; }, { capture: true, passive: true });
+  addEventListener("pointerup", (e) => {
+    const d = deadTaps.down;
+    if (!e.isTrusted || !d || d.id !== e.pointerId) return;
+    deadTaps.down = null;
+    if (e.target !== root || Date.now() - d.at > 900 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 12) return;  // a swipe, a long press
+    passTapOn(d.x, d.y);
+  }, { capture: true, passive: true });
+  addEventListener("click", (e) => {  // the real one after all: once is enough
+    if (!e.isTrusted || e.target === root || Date.now() - deadTaps.sent > 700) return;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    blog(`the click came after all, on ${describeNode(e.target)}: already done`);
+  }, { capture: true });
+}
+function passTapOn(x, y) {
+  const node = whatIsAt(x, y), vv = window.visualViewport, under = document.elementFromPoint(x, y);
+  if (!node) return;
+  const first = !deadTaps.count++, drag = node.closest(".grip, .splitter");
+  blog(`A TAP DID NOT ARRIVE at ${Math.round(x)},${Math.round(y)} (page ${innerWidth}×${innerHeight}, visible ${vv ? `${Math.round(vv.width)}×${Math.round(vv.height)}` : "?"}, ` +
+       `screen ${screen.width}×${screen.height}, iPadOS sees ${under ? describeNode(under) : "nothing"}): ${drag ? "not passed on to" : "passed on to"} ${describeNode(node)}`);
+  if (first) {
+    const again = reloadForTaps("taps do not arrive");
+    setTimeout(() => toast(again ? "The iPad lost track of your taps. This page loads again in a moment."
+      : "The iPad lost track of your taps. Go to the home screen and back to put it right."), 400);
+  }
+  if (drag) return;
+  deadTaps.sent = Date.now();
+  const at = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, view: window };
+  const pointer = { ...at, pointerId: 987654, pointerType: "touch", isPrimary: true };
+  node.dispatchEvent(new PointerEvent("pointerdown", pointer));
+  node.dispatchEvent(new PointerEvent("pointerup", pointer));
+  if (!node.isConnected) return;  // its own handler did it, and drew it again
+  const field = node.closest("input:not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable='true']");
+  if (field) field.focus();
+  node.dispatchEvent(new MouseEvent("click", at));
+  if (field && field.nodeName === "SELECT") { try { field.showPicker(); } catch { /* not on this iPad */ } }
+}
+watchDeadTaps();
+
 /** The detailed log: every touch (where, what it hit, and how it ended: tap, scroll or click), scrolling of the
     list, and the page's and keyboard's state when something is off. */
 function watchDetail() {
@@ -323,7 +456,7 @@ function watchDetail() {
   };
   const downs = new Map();
   addEventListener("pointerdown", (e) => {
-    if (!on()) return;
+    if (!on() || !e.isTrusted) return;
     downs.set(e.pointerId, { x: e.clientX, y: e.clientY, moved: false });
     const under = document.elementFromPoint(e.clientX, e.clientY);
     const differs = under && under !== e.target && !e.target.contains(under) ? ` (on top there: ${describeNode(under)})` : "";
@@ -4705,7 +4838,7 @@ async function downloadDialog() {
       <span>${esc(langName(l))}<span class="sub">${have} of ${all.length} on this device</span></span></label>`;
   };
   showDialog(`<h2>Sermons on this device</h2>
-    <p>Download the sermons, so they open without internet: for reading, notes and outlines anywhere.
+    <p>Download the sermons, so they open without internet: for reading, notes and Export anywhere.
        Sermons you opened are already kept (their language is shown in blue in the list).</p>
     ${langs.map(row).join("")}
     <p class="hint" id="dl-size"></p>
@@ -4835,7 +4968,7 @@ const HELP = [
         <i>Church Age Book</i> (at the end) holds the chapters of the book <i>An Exposition of the Seven Church Ages</i> (CAB-01 … CAB-10);
         each names the 1960 sermon with the same title (the book's text is not the same as the sermon).</li>
     <li><b>Download all…</b> (above the list) puts the sermons on this iPad, so they open without internet: for notes and
-        outlines on the go. Choose the languages (Dutch about 40 MB, English and French about 80 MB each) and keep the app open while it downloads;
+        Export on the go. Choose the languages (Dutch about 40 MB, English and French about 80 MB each) and keep the app open while it downloads;
         it continues where it stopped if it is interrupted. A language in blue in the list (<span class="tag have">NL</span>)
         is on the iPad. Sermons you opened are kept anyway. Once a whole language is on the iPad, searching it works
         offline and almost at once (see Search below). (Download all is in the notetaker; when presenting, the sermons come from the laptop.)</li>
@@ -4900,7 +5033,7 @@ const HELP = [
     <li><b>Aa</b> in blue: the item has formatting.</li>
     <li>To show everything plain for a while (another occasion, the same list): on the laptop, Service list <b>⋯</b> →
         <b>Show formatting on the screen</b> switches it off and on again (also in Settings → Presentation, or the key <b>F</b>).</li>
-    <li>Formatting also shows in <b>Outline</b> (and Word and PDF) and when a passage's text is unfolded in the notes (<b>Show notes</b>).</li></ul>
+    <li>Formatting also shows in <b>Export</b> (and Word and PDF) and when a passage's text is unfolded in the notes (<b>Show notes</b>).</li></ul>
     <img class="help-anim" data-src="help/format.webp" alt="Making words of John 3:16 bold and orange with Aa">`],
   ["Notes", `
     <ul><li><b>＋ Note</b> adds a note between the passages, for an introduction, a bridge or a reminder. Drag it into place.</li>
@@ -4910,7 +5043,7 @@ const HELP = [
         <b>▾ show text</b> next to a passage unfolds all its verses or paragraphs (with their formatting); <b>▴ hide text</b> folds them again.
         <b>▾ chapter</b> next to a Bible passage (<b>▾ sermon</b> next to sermon paragraphs) shows the rest around it too, in grey; the blue button that stays in sight goes back.
         <b>▾ Show texts</b> at the top unfolds every passage at once (<b>▴ Hide texts</b> folds them all); the notes open that way again next time. Write anywhere: under a passage that has no note yet too (“Add a note…”).
-        <b>Word</b> and <b>PDF</b> at the top make a document of it (the references and your notes; for the full texts too, use Outline).
+        <b>Word</b> and <b>PDF</b> at the top make a document of it (the references and your notes; for the full texts too, use Export).
         Tap <b>Hide notes</b> (the same button) to see the Bible or sermon again.</li>
     <li>The language box at the top of the notes (<b>As added</b>, <b>NL</b>, <b>EN</b>, <b>FR</b>) shows the passages in another language:
         the reference, the first words and the unfolded text. Dutch uses the Dutch Bible the passage was formatted in, else an added one (e.g. the HSV) before the SV;
@@ -4926,7 +5059,7 @@ const HELP = [
     <li><b>Find</b> (the magnifying glass) finds a word in all your notes of the list and jumps to it with ‹ and ›. <b>Replace</b> changes one, <b>All</b> changes all of them; <b>Undo</b> takes it back.</li>
     <li><b>Outlines</b>: the two arrows in the toolbar move a line of a list one level in or out (keyboard: Tab, Shift+Tab). The <b>▾</b> at the right of a heading folds up
         everything under it, <b>▸</b> opens it again. Nothing is removed: folding is only how this device shows your notes.</li>
-    <li><b>A− / A+</b> at the top make the text of the notes smaller or larger (this device).</li>
+    <li><b>−</b> and <b>+</b> at the top make the text of the notes smaller or larger (this device); tap the percentage between them for the normal size.</li>
     <li>The toolbar: the button that says <b>Body</b> (or the style the cursor is in) opens Title, Heading, Subheading and Body, with a keyboard also Ctrl+Alt+1, 2, 3 and 0
         (Mac, iPad: Cmd+Option); <b>B</b> <i>I</i> <u>U</u>; the marker (tap <b>A</b>: the colours stay open, so you can select other words and tap a colour again; ✕ removes it; <b>A</b> closes them);
         <b>Aa</b> for the colour of the text, the font (Serif, Rounded, Typewriter, Handwriting) and <s>strikethrough</s>; the list button for bullets, numbers and a checklist (tap the circle to tick it off).
@@ -4989,8 +5122,8 @@ const HELP = [
         Verses are always sent from the SV, KJV or LSG. The text of a Bible you added yourself, like the HSV, never leaves this device.</li>
     <li>“All verses about …” gives the most important ones found, not surely every one. For every verse with a word: the search box in the Bible tab.</li>
     <li><b>NotebookLM ↗</b> at the bottom opens the shared NotebookLM notebook (Google account) in a new tab.</li></ul>`],
-  ["Outline, Word, PDF and slides", `
-    <p><b>Outline</b> (under the list) shows the whole list as you will go through it: your notes, the references and the full texts.
+  ["Export: Word, PDF and slides", `
+    <p><b>Export</b> (under the list) shows the whole list as you will go through it: your notes, the references and the full texts.
        Choose what goes in: <i>Bible and sermon texts</i>, <i>Their formatting</i> (bold, colours as made with <b>Aa</b>) and
        <i>My notes</i>. Word, PDF and Share follow the same choices; for example only the verses and quotes, without notes.</p>
     <p><b>Language</b> puts the book names, the Bible text (SV, KJV or LSG) and the sermon texts in that language; your notes stay as you wrote them.
@@ -5030,7 +5163,7 @@ const HELP = [
     <li>The languages on the screen are the laptop's (see <i>Finding Bible verses</i>). The three language buttons in the console choose
        whether the screen shows both, or only the top or the bottom one. From Bible Present 1.9.0 on, the laptop can give sermons their own choice (Settings → Presentation → Show sermons); then this is for what is on the screen now.</li>
     <li>Your notes stay on the iPad: the console shows them in their places in the service list, only for you.
-        Under the list are the same buttons as in the notetaker: <b>＋ Note</b>, <b>Show notes</b> and <b>Outline</b>.
+        Under the list are the same buttons as in the notetaker: <b>＋ Note</b>, <b>Show notes</b> and <b>Export</b>.
         With the notes open, tapping an item to present it goes to that passage in the notes,
         and so does tapping a study-only item.</li>
     <li>During presenting you can still change what goes on the screen: tap an item's <b>number</b> to take it off the laptop's list
@@ -6002,7 +6135,7 @@ function initAsk() {
 }
 /** Where each part of the help goes on in the manual. */
 const HELP_MANUAL = { "Getting started": "m-screen", "Finding Bible verses": "m-bible-search", "Adding a Bible (e.g. the HSV)": "m-safe", "Sermon quotes": "m-sermons",
-  "Making a list": "m-select", "Formatting the text on the screen": "m-format", "Notes": "m-notes", "Ask (AI, beta)": "m-ask", "Outline, Word, PDF and slides": "m-lists",
+  "Making a list": "m-select", "Formatting the text on the screen": "m-format", "Notes": "m-notes", "Ask (AI, beta)": "m-ask", "Export: Word, PDF and slides": "m-lists",
   "Getting the list to the laptop": "m-present", "Keeping your notes safe": "m-safe", "Syncing your iPad, laptop and phone": "m-laptop-sync" };
 /* The manual, in the app (docs/manual, made by tools/build_web_manual.py). It fills the screen, with a search of its own: an app on
    the Home Screen has no Find on page. The place where it was closed is kept until the app closes. */
@@ -6360,7 +6493,7 @@ async function sendText(text, title, copied) {
   catch { prompt("Copy this text:", text); }
 }
 
-// ---------------------------------------------------------------- the outline: the whole list to read through
+// ---------------------------------------------------------------- Export (the outline): the whole list to read through
 /** [[number, text]] of a passage, or null for a sermon that is not loaded yet. */
 function passageParas(it) {
   if (it.kind === "sermon") {
@@ -6379,7 +6512,7 @@ const homeScreenApp = () => navigator.standalone === true || matchMedia("(displa
 function showOutline(list = currentList(), texts = null) {
   if (!list.items.length) return toast("The list is empty.");
   textsOverride = texts;
-  showDialog(`<h2>${esc(list.name || "Outline")}</h2>
+  showDialog(`<h2>${esc(list.name || "Export")}</h2>
     <div class="o-options"><label class="o-texts"><input type="checkbox" id="o-texts" ${withTexts() ? "checked" : ""}> Bible and sermon texts</label>
       <label class="o-texts"><input type="checkbox" id="o-fmt" ${outlineFmt() ? "checked" : ""}> Their formatting</label>
       <label class="o-texts"><input type="checkbox" id="o-notes" ${withNotes() ? "checked" : ""}> My notes</label>
@@ -6406,7 +6539,7 @@ function showOutline(list = currentList(), texts = null) {
       ready.then(() => renderOutline(list));
     };
     d.querySelector("#o-share").onclick = () =>
-      sendText(outlineText(list), list.name || "Outline", "Copied the outline.");
+      sendText(outlineText(list), list.name || "Outline", "Copied the list.");
     d.querySelector("#o-slides").onclick = () => showSlides(list, () => showOutline(list, texts));  // slides.js
     d.querySelector("#o-word").onclick = () => exportFile(d, list, "Outline", ".docx", () => outlineDocx(list));
     // PDF: a file, through the share sheet (Print, Save to Files, Mail…). Print: the print screen with
@@ -9306,7 +9439,8 @@ addEventListener("pointerup", (e) => {
     going on), and a page moved out of place put back. */
 function watchTaps() {
   addEventListener("pointerdown", (e) => {
-    if (!conn.info) return;
+    if (!conn.info || !e.isTrusted) return;
+    logSize();  // iPadOS does not always say so when it changes
     if (dragging && dragEnd && e.pointerId !== dragPointer.id && Date.now() - dragPointer.last > 1000) {
       blog("a drag whose finger was lost was still going on: ended");
       dragEnd();
@@ -9918,11 +10052,17 @@ async function init() {
     $("note-pane").style.setProperty("--nz", z);
     $("note-smaller").disabled = z <= 0.85;
     $("note-bigger").disabled = z >= 1.6;
+    $("note-zoom").textContent = `${Math.round(100 * z)}%`;
     return z;
   };
   zoom(store.get("noteZoom", 1));
-  $("note-smaller").onclick = () => toast(`Text size ${Math.round(100 * zoom(store.get("noteZoom", 1) - 0.15))}%`);
-  $("note-bigger").onclick = () => toast(`Text size ${Math.round(100 * zoom(store.get("noteZoom", 1) + 0.15))}%`);
+  const zoomTo = (z) => {  // no room for the percentage between the buttons: it is said then
+    z = zoom(z);
+    if (!$("note-zoom").offsetWidth) toast(`Text size ${Math.round(100 * z)}%`);
+  };
+  $("note-smaller").onclick = () => zoomTo(store.get("noteZoom", 1) - 0.15);
+  $("note-bigger").onclick = () => zoomTo(store.get("noteZoom", 1) + 0.15);
+  $("note-zoom").onclick = () => zoomTo(1);
   $("list-menu").onclick = showMenu;
   $("help-btn").onclick = showHelp;
   $("list-outline").onclick = () => showOutline();

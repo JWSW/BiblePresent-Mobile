@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=2.08">
+<link rel="stylesheet" href="style.css?v=2.11">
 <title>Bible Present Notetaker</title>
 <script>
 /* Opened to present, or back from presenting: covered until the page is complete (see cover() in app.js) */
@@ -166,8 +166,8 @@
     <div class="note-pane hidden" id="note-pane">
       <div class="note-head">
         <span class="note-title" id="note-title">Note</span>
-        <span class="zoom-btns"><button id="note-smaller" class="ghost small" aria-label="Smaller text" title="Smaller text">A−</button><button
-          id="note-bigger" class="ghost small" aria-label="Larger text" title="Larger text">A+</button></span>
+        <span class="zoom-btns" role="group" aria-label="Text size"><button id="note-smaller" aria-label="Smaller text" title="Smaller text">−</button><button
+          id="note-zoom" aria-label="Text size: back to 100%" title="Text size: tap for 100%">100%</button><button id="note-bigger" aria-label="Larger text" title="Larger text">+</button></span>
         <button id="note-delete" class="ghost small">Delete</button>
         <select id="note-lang" class="small hidden" title="The passages in another language" aria-label="Language of the passages">
           <option value="">As added</option><option value="nl">NL</option><option value="en">EN</option><option value="fr">FR</option>
@@ -326,7 +326,7 @@
       <div class="list-tools">
         <button id="list-note" class="ghost">＋ Note</button>
         <button id="list-all-notes" class="ghost">Show notes</button>
-        <button id="list-outline" class="ghost">Outline</button>
+        <button id="list-outline" class="ghost">Export</button>
       </div>
       <div class="list-actions">
         <button id="share-file" class="primary">Send as file</button>
@@ -339,7 +339,7 @@
     <div class="list-tools conn-only">
       <button id="remote-note" class="ghost">＋ Note</button>
       <button id="remote-notes" class="ghost">Show notes</button>
-      <button id="remote-outline" class="ghost">Outline</button>
+      <button id="remote-outline" class="ghost">Export</button>
     </div>
     <div class="console conn-only">
       <div id="control-bar" class="control-bar hidden"><span id="control-text"></span><button id="take-control" class="primary small">Take control</button></div>
@@ -374,7 +374,7 @@
 <div id="overlay" class="overlay hidden"><div class="dialog" id="dialog"></div></div>
 <div id="toast" role="status"></div>
 <div id="lost-bar" class="lost-bar hidden" role="alert"></div>
-<script src="app.js?v=2.08"></script>
-<script src="slides.js?v=2.08"></script>
+<script src="app.js?v=2.11"></script>
+<script src="slides.js?v=2.11"></script>
 </body>
 </html>

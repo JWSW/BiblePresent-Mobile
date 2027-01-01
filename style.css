@@ -330,10 +330,15 @@ html.kb-edit .top { display: none; }
 html.kb-edit .note-pane:not(.hidden) { position: fixed; top: 0; bottom: auto; left: var(--ed-left); right: auto;
   width: var(--ed-width); height: var(--vv-h); transform: translateY(var(--vv-top)); border-radius: 0; z-index: 50;
   padding-top: 8px; }
-.zoom-btns { display: inline-flex; gap: 2px; flex: none; }
-.zoom-btns button { min-width: 38px; padding: 4px 6px; font-weight: 700; }
+/* the text size of the notes, one button in three parts (− 100% +): --nz on the note pane */
+.zoom-btns { display: inline-flex; flex: none; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.zoom-btns button { min-height: 34px; min-width: 38px; padding: 0 6px; border: none; border-radius: 0; background: transparent; font-size: 20px; font-weight: 700; line-height: 1; }
+.zoom-btns #note-zoom { min-width: 48px; font-size: 13px; color: var(--muted); border-left: 1px solid var(--border); border-right: 1px solid var(--border); }
 .zoom-btns button:disabled { opacity: .35; }
-/* the text size of the notes (A− / A+): --nz on the note pane */
+/* no room for the percentage: only the two buttons (the toast says it then); reading along there are fewer other buttons */
+.note-head { container: notehead / inline-size; }
+@container notehead (max-width: 420px) { .zoom-btns #note-zoom { display: none; } .zoom-btns #note-bigger { border-left: 1px solid var(--border); } }
+@container notehead (max-width: 560px) { body:not(.service) .zoom-btns #note-zoom { display: none; } body:not(.service) .zoom-btns #note-bigger { border-left: 1px solid var(--border); } }
 .note-pane .all-ref .ref { font-size: calc(16px * var(--nz, 1)); }
 .note-pane .all-ref .sub, .note-pane .all-ref .passage-full summary { font-size: calc(13px * var(--nz, 1)); }
 .note-pane .note-passage-text { font-size: calc(15px * var(--nz, 1)); }

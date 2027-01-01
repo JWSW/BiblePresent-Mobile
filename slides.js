@@ -1,4 +1,4 @@
-/* The list as slides: a PowerPoint file (.pptx), which Keynote and Google Slides open too. Outline → Slides….
+/* The list as slides: a PowerPoint file (.pptx), which Keynote and Google Slides open too. Export → Slides….
    Made here, without a library (like the Word document in app.js, whose helpers it uses): slidesOf() divides the list
    into slides, slidesPptx() writes them in one of the app's own looks (with a picture behind the text if wanted) and
    slidesInTemplate() in a PowerPoint file of the user. All sizes are in points; a slide is 540 high. */
@@ -1123,7 +1123,7 @@ function slidePreview(s, look, o, font, n) {
   return wrap;
 }
 
-/** Outline → Slides…: every choice, with the slides as they will be. */
+/** Export → Slides…: every choice, with the slides as they will be. */
 function showSlides(list, back) {
   if (!list.items.length) return toast("The list is empty.");
   const o = slideOpts(), sel = (id, label, all, cls = "") => `<label class="field ${cls}">${label}<select id="sl-${id}">${all.map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(o[id]) ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`;
@@ -1159,7 +1159,7 @@ function showSlides(list, back) {
     <p class="o-loading hidden" id="o-wait"></p>
     <div class="sl-grid" id="sl-grid"></div>
     ${exportField(list, "Slides", ".pptx")}
-    <div class="buttons"><span class="sl-count" id="sl-count"></span><button id="sl-close" class="ghost">‹ Outline</button><button id="sl-go" class="primary">Make the slides</button></div>`, (d) => {
+    <div class="buttons"><span class="sl-count" id="sl-count"></span><button id="sl-close" class="ghost">‹ Export</button><button id="sl-go" class="primary">Make the slides</button></div>`, (d) => {
     d.classList.add("wide", "slides");
     const q = (s) => d.querySelector(s);
     let made = null, timer = 0, twoWait = "", tplSaid = "";

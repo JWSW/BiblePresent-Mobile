@@ -89,7 +89,7 @@
 
 <header class="cover">
   <h1>BIBLE PRESENT</h1>
-  <p><b>Manual</b> · the laptop app <b>Bible Present 1.10.0</b> and the iPad app <b>Bible Present Notetaker 2.08</b> · 1 January 2027</p>
+  <p><b>Manual</b> · the laptop app <b>Bible Present 1.10.0</b> and the iPad app <b>Bible Present Notetaker 2.11</b> · 1 January 2027</p>
 </header>
 <div class="note">The newest laptop version you can install is <b>Bible Present 1.9.0</b>. What is marked <i>not out yet</i> comes with the next one.</div>
 
@@ -121,7 +121,7 @@ prepare lists and notes anywhere, and during the service it works as a remote co
   <a href="#m-select"><span>Choosing verses and making a list</span><span class="pg" data-for="m-select"></span></a>
   <a href="#m-notes"><span>Notes</span><span class="pg" data-for="m-notes"></span></a>
   <a href="#m-sermons"><span>Sermon quotes</span><span class="pg" data-for="m-sermons"></span></a>
-  <a href="#m-lists"><span>My lists, Outline, Word, PDF and slides</span><span class="pg" data-for="m-lists"></span></a>
+  <a href="#m-lists"><span>My lists, Export: Word, PDF and slides</span><span class="pg" data-for="m-lists"></span></a>
   <a href="#m-safe"><span>Keeping your lists safe</span><span class="pg" data-for="m-safe"></span></a>
   <a href="#m-ask"><span>Ask (beta)</span><span class="pg" data-for="m-ask"></span></a>
   <a href="#m-present"><span>Presenting from the iPad</span><span class="pg" data-for="m-present"></span></a>
@@ -132,7 +132,7 @@ prepare lists and notes anywhere, and during the service it works as a remote co
 
 <h2 id="new">What's new</h2>
 <div class="rel">
-<h4 id="v1-10-0">Bible Present 1.10.0 · Bible Present Notetaker 2.08 <span class="date">· 1 January 2027</span> <span class="soon">laptop 1.10.0: not out yet</span></h4>
+<h4 id="v1-10-0">Bible Present 1.10.0 · Bible Present Notetaker 2.11 <span class="date">· 1 January 2027</span> <span class="soon">laptop 1.10.0: not out yet</span></h4>
 <span class="tag new">NEW</span>
 <ul><li>iPad and laptop: <a href="#m-look">prepare the look of the big screen on the iPad</a>, at home. The laptop uses it while that iPad presents, and then has its own look again.</li>
 <li>Laptop: <a href="#l-settings-pictures">a picture behind the text</a> on the screen, a different one for the Bible and the sermons if you like. The text goes on the calm
@@ -142,7 +142,12 @@ part of the picture by itself, and you can move it.</li>
 <li>Laptop: Bible verses can be left-aligned, and the reference can have its own font and capitals.</li>
 <li>iPad: <a href="#m-slides">the list as slides</a> for PowerPoint or Keynote, with a preview and your choice of verses per slide, bullet points, background and template,
 <a href="#m-slides-two">in one language or in two</a>.</li>
-<li>iPad: <a href="#m-manual">this manual in the app</a>, with a search field. It works without internet too.</li></ul>
+<li>iPad: <a href="#m-manual">this manual in the app</a>, with a search field. It works without internet too.</li>
+<li><b>Outline</b> is now called <a href="#m-lists"><b>Export</b></a>, on the iPad and the laptop. The text size of the notes has the buttons <b>−</b> and <b>+</b>, with the percentage between them.</li>
+<li>Laptop: <a href="#l-heartbeat"><b>Reload iPad</b></a> also works for an iPad that follows along. With several devices connected, you choose which one.</li></ul>
+<span class="tag fix">FIXED</span>
+<ul><li>iPad: after a long time in the background it could happen that nothing could be tapped, although the app showed everything and scrolled.
+The app now notices this, <a href="#l-heartbeat">passes your taps on and loads itself again</a>.</li></ul>
 </div>
 <div class="rel">
 <h4 id="v1-9-1">Bible Present 1.9.1 · Bible Present Notetaker 2.02 <span class="date">· 31 December 2026</span> <span class="soon">laptop 1.9.1: not out yet</span></h4>
@@ -326,20 +331,20 @@ languages. <a href="#m-format">Check and correct it</a> with the language button
 </ol>
 <div class="tip">Passages that have been live turn grey with a ✓. <b>N</b> / <kbd>Ctrl+→</kbd> and <b>P</b> / <kbd>Ctrl+←</kbd> jump to the next and previous passage in the list; Next steps through the verses around a passage.</div>
 <h4 id="l-list-opening-saving-and-pasting-lists">Opening, saving and pasting lists</h4>
-<figure class="small"><img loading="lazy" width="616" height="1148" src="img/laptop-list-menu.40888b7c.webp" alt="The service list menu"></figure>
+<figure class="small"><img loading="lazy" width="616" height="1148" src="img/laptop-list-menu.d2923a64.webp" alt="The service list menu"></figure>
 <ol class="steps">
   <li>Click <b>⋯</b> above the service list.</li>
   <li><b>Lists</b>: your saved lists, and the recent ones. A list that is replaced, cleared or opened over is kept 30 days.</li>
-  <li><b>Paste list</b>: adds a list copied as text, e.g. from the iPad's <a href="#m-select"><i>Share as text</i></a> or <a href="#m-lists"><i>Outline → Share</i></a>.</li>
-  <li><b>Outline as Word or PDF…</b>: the list as a document (see below).</li>
+  <li><b>Paste list</b>: adds a list copied as text, e.g. from the iPad's <a href="#m-select"><i>Share as text</i></a> or <a href="#m-lists"><i>Export → Share</i></a>.</li>
+  <li><b>Export as Word or PDF…</b>: the list as a document (see below).</li>
 </ol>
 <h4 id="l-list-export">The list as a Word document or PDF</h4>
-<figure class="small"><img loading="lazy" width="660" height="420" src="img/laptop-export.1c8a76a0.webp" alt="Outline as Word or PDF"></figure>
-<p>Click <b>⋯ → Outline as Word or PDF…</b>. Choose whether the Bible and sermon texts go in it or only the references, with or
+<figure class="small"><img loading="lazy" width="660" height="420" src="img/laptop-export.7979ab14.webp" alt="Export as Word or PDF"></figure>
+<p>Click <b>⋯ → Export as Word or PDF…</b>. Choose whether the Bible and sermon texts go in it or only the references, with or
 without their formatting, and in both languages of the screen or one of them. Notes are left out, unless you tick
 <b>Notes that are shown on the screen</b> (the text slides on the list). Then click <b>Word…</b> or <b>PDF…</b> and choose where to save it.</p>
 <div class="note">Your other notes stay on the iPad. For a document with all your notes, use
-<a href="#m-lists"><b>Outline</b></a> on the iPad.</div>
+<a href="#m-lists"><b>Export</b></a> on the iPad.</div>
 
 <a class="up" href="#contents">↑ Contents</a>
 <h3 id="l-format">Formatting text on the screen</h3>
@@ -516,7 +521,8 @@ with the button <b>Use this laptop's look now</b>. Don't want it at all? Take th
 <table>
 <tr><th>What you see</th><th>What to do</th></tr>
 <tr><td>Laptop, red at the top left: <b>iPad … is not responding</b></td><td>Carry on from the laptop. On the iPad, swipe the app away and open it again, or check its Wi-Fi. The message goes away when the iPad is back; <b>✕</b> hides it.</td></tr>
-<tr><td>The iPad shows what happens, but doesn't react to touch</td><td>On the laptop: <b>iPad → Reload iPad</b>. The iPad comes back at the item on the screen.</td></tr>
+<tr><td>The iPad shows what happens, but doesn't react to touch</td><td>Go to the iPad's home screen and open the app again: that usually helps at once. If not, on the laptop: <b>iPad → Reload iPad</b>, and choose the iPad if several are connected. It comes back at the item on the screen.</td></tr>
+<tr><td>iPad: <b>The iPad lost track of your taps</b></td><td>Just carry on: the app passes your taps on, and loads itself again once you stop tapping for a moment. The big screen stays as it is. If the message comes back, go to the iPad's home screen and open the app again.</td></tr>
 <tr><td>iPad, red bar: <b>The laptop is not responding</b></td><td>Bible Present hangs on the laptop. Taps on the iPad do nothing until the bar is gone. If it stays, close Bible Present on the laptop and start it again; the big screen is then empty until you present again.</td></tr>
 <tr><td>iPad, red bar: <b>No connection to the laptop</b></td><td>The iPad reconnects by itself. Check that both are on the same Wi-Fi.</td></tr>
 </table>
@@ -606,7 +612,7 @@ for your notes. Clearing the browser's data (cookies and site data) also deletes
 
 <a class="up" href="#contents">↑ Contents</a>
 <h3 id="m-screen">The screen</h3>
-<figure><img loading="lazy" width="2049" height="1536" src="img/ipad-overview.fb724de1.webp" alt="Bible Present Notetaker"></figure>
+<figure><img loading="lazy" width="2049" height="1536" src="img/ipad-overview.1c03c95d.webp" alt="Bible Present Notetaker"></figure>
 <ol class="steps">
   <li><b>Bible / Sermons / Ask</b>.</li>
   <li><b>Go to</b>: <code>joh 3:16-18</code>, <code>ps 23</code>, <code>56-0401M 12</code>. Next to it, the Bible.</li>
@@ -624,11 +630,11 @@ go to the previous and next place. The app keeps the manual on the device, so it
 
 <a class="up" href="#contents">↑ Contents</a>
 <h3 id="m-select">Choosing verses and making a list</h3>
-<figure><img loading="lazy" width="1509" height="1442" src="img/ipad-select-1.85182f3b.webp" alt="Tapping the first verse"></figure>
+<figure><img loading="lazy" width="1509" height="1442" src="img/ipad-select-1.e05233e4.webp" alt="Tapping the first verse"></figure>
 <ol class="steps">
   <li>Tap the first verse.</li>
 </ol>
-<figure><img loading="lazy" width="1509" height="1442" src="img/ipad-select-2.31ae447a.webp" alt="Tapping the last verse"></figure>
+<figure><img loading="lazy" width="1509" height="1442" src="img/ipad-select-2.96636371.webp" alt="Tapping the last verse"></figure>
 <ol class="steps" style="counter-reset: s 1">
   <li>Tap the last verse: everything in between is selected. Tap a single selected verse again to clear it.</li>
   <li><b>＋ Add to list</b>.</li>
@@ -645,12 +651,12 @@ go to the previous and next place. The app keeps the manual on the device, so it
   <li>Only a Testament or one book.</li>
   <li>Tap a verse: its chapter opens here with the verse selected, to add or copy it. The results stay. <b>×</b> in the search box closes them.</li>
 </ol>
-<figure class="small"><img loading="lazy" width="546" height="1442" src="img/ipad-list.c04868c3.webp" alt="The list"></figure>
+<figure class="small"><img loading="lazy" width="546" height="1442" src="img/ipad-list.d25173fa.webp" alt="The list"></figure>
 <ol class="steps">
   <li>The <b>name</b> of the list (e.g. the date of the service). The laptop shows it too.</li>
   <li>An item: drag it by <b>⠿</b>, <b>Aa</b> formats its text on the screen, <b>✎</b> gives it a note, <b>✕</b> removes it (with Undo).</li>
   <li><b>＋ Note</b>: a note of its own between the passages (an intro, a bridge, a reminder).</li>
-  <li><b>Outline</b>: the whole list to read through or share.</li>
+  <li><b>Export</b>: the whole list to read through, share, or save as Word, PDF or slides.</li>
   <li>Without Wi-Fi: <b>Send as file</b> (AirDrop, mail) or <b>Share as text</b>; on the laptop, <a href="#l-list-opening-saving-and-pasting-lists"><i>⋯ → Open list…</i> or <i>Paste list</i></a>.</li>
 </ol>
 <p id="m-hidden"><b>On the screen or not?</b> A number in front of an item: it goes to the laptop. A crossed-out eye <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px" role="img" aria-label="crossed-out eye"><path d="M10.585 10.587a2 2 0 0 0 2.829 2.828M16.681 16.673A8.717 8.717 0 0 1 12 18c-3.6 0-6.6-2-9-6 1.272-2.12 2.712-3.678 4.32-4.674M10.18 6.18A9.055 9.055 0 0 1 12 6c3.6 0 6.6 2 9 6-.666 1.11-1.379 2.067-2.138 2.87M3 3l18 18"/></svg>: only you see it, on your iPad.
@@ -667,18 +673,18 @@ it: <a href="#l-format-languages">In the other language</a>.</p>
 
 <a class="up" href="#contents">↑ Contents</a>
 <h3 id="m-notes">Notes</h3>
-<figure><img loading="lazy" width="2049" height="1536" src="img/ipad-note.85079c38.webp" alt="The note editor"></figure>
+<figure><img loading="lazy" width="2049" height="1536" src="img/ipad-note.6d45a643.webp" alt="The note editor"></figure>
 <ol class="steps">
   <li>The toolbar: undo/redo, text style, <b>B</b> <i>I</i> <u>U</u>, marker, <b>Aa</b> (colours, fonts, strikethrough), lists, <a href="#m-outline">levels</a> and <a href="#m-find">Find</a>. Typing <code>- </code>, <code>1. </code> or <code>[] </code> also starts a list.</li>
   <li>Text style: title, heading, subheading, body, and numbers for the headings (1.1). On a keyboard: <kbd>Ctrl+Alt+1</kbd>, <kbd>2</kbd>, <kbd>3</kbd> and <kbd>0</kbd> (Apple: <kbd>Cmd+Option</kbd>).</li>
   <li><b>Done</b>. Everything is saved while you type.</li>
 </ol>
-<figure><img loading="lazy" width="2049" height="1536" src="img/ipad-note-passage.daffd041.webp" alt="A note on a passage"></figure>
+<figure><img loading="lazy" width="2049" height="1536" src="img/ipad-note-passage.d72352f8.webp" alt="A note on a passage"></figure>
 <ol class="steps">
   <li>A note on a passage (<b>✎</b>) shows the passage's text above it. Above a Bible note you can also show the KJV with Strong's numbers and tap a word for the Hebrew or Greek.</li>
 </ol>
 <h4 id="m-outline" style="break-before: page">Outlines: levels and folding</h4>
-<figure><img loading="lazy" width="1509" height="1442" src="img/ipad-note-outline.a4ae58d7.webp" alt="An outline with levels and a folded heading"></figure>
+<figure><img loading="lazy" width="1509" height="1442" src="img/ipad-note-outline.fb3b3380.webp" alt="An outline with levels and a folded heading"></figure>
 <ol class="steps">
   <li><b>One level out</b> and <b>one level in</b>, for the line of a list the cursor is in. On a keyboard: <kbd>Shift+Tab</kbd> and <kbd>Tab</kbd>.
   Numbers become 1., a., i. On a normal line, <b>one level in</b> makes it a bullet.</li>
@@ -688,7 +694,7 @@ it: <a href="#l-format-languages">In the other language</a>.</p>
 <div class="note">Folding only changes how this iPad shows your notes: nothing is removed, and Word and PDF always have everything. Going to an item or a
 found word inside it opens it by itself. In Word the levels are real lists, and the headings can be folded there too.</div>
 <h4 id="m-links" style="break-before: page">Bible references in your notes</h4>
-<figure><img loading="lazy" width="1509" height="1442" src="img/ipad-note-links.eb9020bd.webp" alt="A Bible reference in a note, tapped"></figure>
+<figure><img loading="lazy" width="1509" height="1442" src="img/ipad-note-links.dd39b854.webp" alt="A Bible reference in a note, tapped"></figure>
 <ol class="steps">
   <li>Type a reference in a note, for example <code>Joh 3:16</code>, <code>1 Kor. 13:4-7</code> or <code>Psalm 23</code>. It turns into a blue link by itself. Dutch, English and French names work.</li>
   <li>Tap it to read the verse. <b>Open in the Bible</b> shows it in its chapter, <b>Add to list</b> puts it in your list right after this note.
@@ -697,7 +703,7 @@ found word inside it opens it by itself. In Word the levels are real lists, and 
 <div class="note">A link is only text in your note. Nothing goes to the list or the screen until you tap one of these buttons.
 To change a reference, tap it once more: the cursor then goes into it.</div>
 <h4 id="m-find">Find and replace in your notes</h4>
-<figure><img loading="lazy" width="1509" height="1442" src="img/ipad-note-find.22ec921c.webp" alt="Find in the notes"></figure>
+<figure><img loading="lazy" width="1509" height="1442" src="img/ipad-note-find.d42f2fb8.webp" alt="Find in the notes"></figure>
 <ol class="steps">
   <li>The magnifying glass, or <b>Ctrl+F</b> (Apple: <b>Cmd+F</b>). It searches all notes of the list with <b>Show notes</b> open, otherwise the open note. When presenting it is at the top.</li>
   <li>The word to find. <b>‹</b> and <b>›</b> go to the previous and the next one.</li>
@@ -717,17 +723,17 @@ To change a reference, tap it once more: the cursor then goes into it.</div>
 <div class="tip"><b>Download all…</b> keeps the sermons on the iPad, so search also works offline and faster. <a href="#m-safe"><b>⋯ → Sermon languages</b></a> chooses which languages are shown.</div>
 
 <a class="up" href="#contents">↑ Contents</a>
-<h3 id="m-lists">My lists, Outline, Word, PDF and slides</h3>
+<h3 id="m-lists">My lists, Export: Word, PDF and slides</h3>
 <figure class="small"><img loading="lazy" width="1176" height="478" src="img/ipad-mylists.32228d09.webp" alt="My lists"></figure>
 <p><b>My lists</b> shows all lists, last changed first, with their passages and the start of the notes. You can search them, and tap one to continue with it.</p>
-<figure><img loading="lazy" width="1176" height="1322" src="img/ipad-outline.f2f26a89.webp" alt="Outline"></figure>
-<p><b>Outline</b> shows the whole list (notes, references and, if you want, the full texts) in Dutch, English or French.
+<figure><img loading="lazy" width="1176" height="1322" src="img/ipad-outline.8cf73981.webp" alt="Export"></figure>
+<p><b>Export</b> shows the whole list (notes, references and, if you want, the full texts) in Dutch, English or French.
 <b>Word</b> and <b>PDF</b> make a document to share or print. <b>Show notes</b> shows every note of the list as one document; <b>Hide notes</b> closes it.
 While it is open, tap a passage in the list to go to that passage, or tap its yellow note to go straight to the note.</p>
 <h4 id="m-slides">The list as slides for PowerPoint or Keynote</h4>
-<figure><img loading="lazy" width="1596" height="1316" src="img/ipad-slides.165402a6.webp" alt="Slides for PowerPoint or Keynote"></figure>
+<figure><img loading="lazy" width="1596" height="1316" src="img/ipad-slides.69360516.webp" alt="Slides for PowerPoint or Keynote"></figure>
 <ol class="steps">
-  <li>Tap <b>Outline → Slides…</b>.</li>
+  <li>Tap <b>Export → Slides…</b>.</li>
   <li>Choose what goes on a slide: as many verses as fit or at most 1 to 4, below each other, with bullet points or running on. Long sermon paragraphs are cut in parts, as on the laptop.</li>
   <li>Choose a <b>Background</b>: a plain one, <b>A picture…</b> (one for the Bible and one for the sermons; the text goes on the calm part, or where you put it),
   or <a href="#m-slides-own"><b>My own PowerPoint file…</b></a>.</li>
@@ -747,7 +753,7 @@ show on the screen get a slide of their own.</div>
 <p>Slides, Word and PDF get the name of the list; type another one in <b>File name</b>. Characters that a file name can't have (such as <b>: ? /</b>) are replaced.
 Did you make a file with that name before, then the app asks whether to add a number or to use the same name: saved in the same place, that replaces the earlier file.</p>
 <h4 id="m-slides-two">Slides in two languages</h4>
-<figure><img loading="lazy" width="1596" height="1316" src="img/ipad-slides-two.0ff96b75.webp" alt="Slides in two languages"></figure>
+<figure><img loading="lazy" width="1596" height="1316" src="img/ipad-slides-two.c6b1bea4.webp" alt="Slides in two languages"></figure>
 <ol class="steps">
   <li>Choose a <b>Second language</b>.</li>
   <li>Choose whether the two go <b>one above the other</b> or <b>side by side</b>. Each has its own reference.</li>
@@ -820,7 +826,7 @@ window with the address comes back, or tap the button once more to get it.</p>
 <div class="note">The laptop needs Bible Present 1.10.0 or newer. Fonts don't go along: a font that isn't on the laptop is replaced by a similar one. Try a new look once on the church laptop before the service.</div>
 <h4>The presenting screen</h4>
 <p>The iPad starts in the <a href="#m-service">display view</a>, for during the service. <b>Edit view</b> gives you this:</p>
-<figure><img loading="lazy" width="2049" height="1536" src="img/ipad-console.bd14389f.webp" alt="Presenting from the iPad"></figure>
+<figure><img loading="lazy" width="2049" height="1536" src="img/ipad-console.26559391.webp" alt="Presenting from the iPad"></figure>
 <ol class="steps">
   <li><b>● Go live</b>: puts the selected verses or paragraphs on the screen right away. <b>＋ Add to service list</b> adds them to the laptop's list.</li>
   <li>The <b>laptop's service list</b>: tap an item to put it live. Your notes show in their places (only on the iPad); tap a yellow note to read it in your notes. That puts nothing on the screen. An item's number takes it off the laptop's list; the crossed-out eye <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px" role="img" aria-label="crossed-out eye"><path d="M10.585 10.587a2 2 0 0 0 2.829 2.828M16.681 16.673A8.717 8.717 0 0 1 12 18c-3.6 0-6.6-2-9-6 1.272-2.12 2.712-3.678 4.32-4.674M10.18 6.18A9.055 9.055 0 0 1 12 6c3.6 0 6.6 2 9 6-.666 1.11-1.379 2.067-2.138 2.87M3 3l18 18"/></svg> puts it back. <b>✕</b> removes an item or a note (with <a href="#m-undo">Undo</a>).</li>
@@ -830,7 +836,7 @@ window with the address comes back, or tap the button once more to get it.</p>
   <li><b>■ Stop presenting</b> blanks the screen; <b>▶ Present</b> brings it back.</li>
   <li><b>Both / SV / KJV</b>: the languages on the screen. The laptop can <a href="#l-languages">switch them by itself</a> for sermons.</li>
 </ol>
-<figure class="small"><img loading="lazy" width="546" height="1442" src="img/ipad-console-live.9672c3d8.webp" alt="Live from the iPad"></figure>
+<figure class="small"><img loading="lazy" width="546" height="1442" src="img/ipad-console-live.4e095b76.webp" alt="Live from the iPad"></figure>
 <ol class="steps">
   <li>A tapped item blinks with a dashed frame until the laptop shows it, then the live card shows it.</li>
   <li><b>Next</b> goes through the verses or paragraph parts.</li>
@@ -845,7 +851,7 @@ iPad says at <b>Start presenter mode</b> which version it had last time. If it w
 <p>Also set the iPad's Auto-Lock to Never
 (<i>Settings → Display &amp; Brightness</i>), so it doesn't go to sleep in between.</p>
 <h4 id="m-service">During the service: the display view</h4>
-<figure class="small"><img loading="lazy" width="1251" height="1617" src="img/ipad-display-view.120a1bdd.webp" alt="The display view"></figure>
+<figure class="small"><img loading="lazy" width="1251" height="1617" src="img/ipad-display-view.9123194d.webp" alt="The display view"></figure>
 <p>All your notes are on the left, to read along. The list is on the right.</p>
 <ol class="steps">
   <li>The laptop you are connected to. Tap it to <a href="#m-check">check that everything is ready</a>.</li>
@@ -855,26 +861,26 @@ iPad says at <b>Start presenter mode</b> which version it had last time. If it w
   <li><b>Hide notes</b> shows the Bible and the sermons, to look something up. <b>Show notes</b> brings the notes back.</li>
   <li><b>Edit view</b> lets you change things; <b>Display view</b> goes back.</li>
 </ol>
-<p><b>A−</b> and <b>A+</b> make the notes smaller or larger. <b>▾ Show texts</b> opens the text of all passages at once, <b>▴ Hide texts</b> closes them.</p>
+<p><b>−</b> and <b>+</b> make the notes smaller or larger; tap the percentage for the normal size. <b>▾ Show texts</b> opens the text of all passages at once, <b>▴ Hide texts</b> closes them.</p>
 <h4 id="m-verse">Back to an earlier verse, and the rest of the chapter or sermon</h4>
 <p>You have read verses 1 to 5 and want verse 3 back on the screen? Tap <b>▾ show text</b> next to the passage in your notes, and then
 the number <b>3</b>. The verse on the screen is coloured. <b>Next</b> and <b>Previous</b> go on from there. With sermons, tap the paragraph number.
 A tap on the text itself shows nothing, so you can scroll without worry; its number then lights up.</p>
-<figure class="small"><img loading="lazy" width="786" height="1522" src="img/ipad-parts.3f667b18.webp" alt="A sermon paragraph in parts in the notes"></figure>
+<figure class="small"><img loading="lazy" width="786" height="1522" src="img/ipad-parts.7404ff37.webp" alt="A sermon paragraph in parts in the notes"></figure>
 <ol class="steps">
   <li>A long sermon paragraph is on the screen in parts. Your notes show where each part starts: tap its <b>letter</b> to put that part on the screen.
   The part on the screen is coloured. (How long a part is, you set on the laptop: Settings → App → Sermons. In the notetaker, before you connect, there are no letters.)</li>
 </ol>
 <p>Tap <b>▾ chapter</b> next to a Bible passage, or <b>▾ sermon</b> next to sermon paragraphs, to see what is around it. Your own passage keeps its colour and the rest is grey. You can
 tap the grey numbers too.</p>
-<figure class="small"><img loading="lazy" width="786" height="1522" src="img/ipad-chapter.d7f17178.webp" alt="The rest of the chapter in the notes"></figure>
+<figure class="small"><img loading="lazy" width="786" height="1522" src="img/ipad-chapter.c1824435.webp" alt="The rest of the chapter in the notes"></figure>
 <ol class="steps">
   <li>This button stays in sight, wherever you are in the chapter or sermon. It goes back to your passage only.</li>
 </ol>
 <h4 id="m-edge">At the end of your passage: a light button</h4>
 <p><b>Next</b> and <b>Previous</b> are solid blue as long as they stay in the passage of the item. Light blue means: this goes to a verse or paragraph outside it.
 With John 3:5–8 on your list, <b>Next</b> turns light blue at verse 8. An item of one verse has two light buttons. (With the iPad in dark mode, it is dark blue instead of light blue.)</p>
-<figure class="small"><img loading="lazy" width="1251" height="1617" src="img/ipad-edge.c55b49c0.webp" alt="Next is light blue at the last verse of the passage"></figure>
+<figure class="small"><img loading="lazy" width="1251" height="1617" src="img/ipad-edge.f207f7aa.webp" alt="Next is light blue at the last verse of the passage"></figure>
 <ol class="steps">
   <li>The last verse of the passage is on the screen.</li>
   <li><b>Next</b> is light blue: it leaves the passage. <b>Previous</b> stays in it.</li>
