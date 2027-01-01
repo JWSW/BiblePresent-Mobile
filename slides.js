@@ -1260,7 +1260,7 @@ function showSlides(list, back) {
 }
 
 // ================================================================ the look of the big screen, prepared here
-/* ⋯ → Look of the big screen…: a PowerPoint file or a picture gives the text on the laptop's screen its look while this device
+/* ⋯ → Presentation layout…: a PowerPoint file or a picture gives the text on the laptop's screen its look while this device
    presents (ipad_look.py on the laptop lays it over its own settings). The notetaker (https) can only pass things to the laptop's page
    in the address, so what goes along is small and finished: lkBuild() makes the slide without its text as a picture, with the places
    and the letters as pptx_template.look() gives them. The laptop's page keeps it (lkReceive) and hands it over (sendLook). */
@@ -1398,14 +1398,14 @@ function lkFileRow(key, none, paint, extra) {
   return e;
 }
 
-/** ⋯ → Look of the big screen… */
+/** ⋯ → Presentation layout… */
 function showScreenLook(back) {
   const o = lkOpts(), keep = () => store.set("screenLook", o);
   let changed = false;
   const tick = (key, label = "") => `<label class="lk-tick"><input type="checkbox" data-take="${key}" ${lkTakes(o, key) ? "checked" : ""}${label ? "" : ` aria-label="${key}"`}>${label ? ` ${label}` : ""}</label>`;
-  showDialog(`<h2>Look of the big screen</h2>
-    <p>Prepare here how the text looks on the screen in the church. While you present with this device, the laptop uses it; after that the laptop has its own look again. It needs Bible Present 1.10.0 or newer on the laptop.</p>
-    <div class="sl-opts"><label class="field">Take the look from<select id="lk-source"><option value="none">The laptop itself</option><option value="template">A PowerPoint file</option><option value="picture">A picture</option></select></label>
+  showDialog(`<h2>Presentation layout</h2>
+    <p>Prepare here how the text looks on the screen in the church. As long as this device is connected, the laptop uses it; after that the laptop has its own layout again. It needs Bible Present 1.10.0 or newer on the laptop.</p>
+    <div class="sl-opts"><label class="field">Take the layout from<select id="lk-source"><option value="none">The laptop itself</option><option value="template">A PowerPoint file</option><option value="picture">A picture</option></select></label>
       <label class="field lk-pic">Text on the picture<select id="lk-place">${[["auto", "Automatic: the calm part"], ["left", "Left half"], ["right", "Right half"], ["middle", "Middle"], ["top", "Top half"], ["bottom", "Bottom half"], ["whole", "Whole screen"]].map(([v, t]) => `<option value="${v}">${t}</option>`).join("")}</select></label>
       <label class="field lk-tpl">Bible verses and texts look like<select id="lk-bible"></select></label>
       <label class="field lk-tpl">Sermons look like<select id="lk-sermon"></select></label></div>
@@ -1453,7 +1453,7 @@ function showScreenLook(back) {
       files();
       if (T) for (const kind of ["bible", "sermon"]) { const s = q(`#lk-${kind}`); s.innerHTML = T.models.map((m) => `<option value="${esc(m.key)}">${esc(m.name)}</option>`).join(""); s.value = lkModel(o, kind).key; }
       q('[data-take="places"]').disabled = !lkTakes(o, "design");
-      const show = q("#lk-show"), need = { template: lkFiles.template ? "" : "Choose a PowerPoint file first.", picture: lkFiles.bible || lkFiles.sermon ? "" : "Choose a picture first.", none: "The laptop keeps the look that is set there." }[o.source];
+      const show = q("#lk-show"), need = { template: lkFiles.template ? "" : "Choose a PowerPoint file first.", picture: lkFiles.bible || lkFiles.sermon ? "" : "Choose a picture first.", none: "The laptop keeps the layout that is set there." }[o.source];
       if (need) { show.innerHTML = ""; return show.append(el("p", "sl-need", need)); }
       try {
         if (T) for (const kind of ["bible", "sermon"]) {
@@ -1483,8 +1483,8 @@ function showScreenLook(back) {
           const made = await lkBuild(o);
           await slDb("readwrite", (s) => (made ? s.put(made, "screen-look") : s.delete("screen-look")));
           blog(`look: ${made ? `${o.source}, ${made.pics.length} pictures, ${Math.round(made.pics.join("").length / 1024)} kB` : "none"}`);
-          if (made) toast("The look goes along when you start presenter mode");
-        } catch (e) { blog(`ERROR look: ${(e && e.stack) || e}`); toast("The look could not be saved on this device."); }
+          if (made) toast("Your presentation layout goes along when you start presenter mode");
+        } catch (e) { blog(`ERROR look: ${(e && e.stack) || e}`); toast("The presentation layout could not be saved on this device."); }
       }
       if (back) back(); else closeDialog();
     };
@@ -1509,7 +1509,7 @@ async function lkReceive(packed, fromApp) {
 async function sendLook(s) {
   const c = s.controller, id = conn.look ? conn.look.id : "";
   if (conn.look === undefined || !s.look || !c || c.sid !== deviceId() || conn.lookBusy) return;
-  if (s.look.on && conn.lookSaid !== id) { conn.lookSaid = id; toast("The big screen has your look"); }
+  if (s.look.on && conn.lookSaid !== id) { conn.lookSaid = id; toast("The big screen has your presentation layout"); }
   if ((s.look.id || "") === id || Date.now() - (conn.lookAt || 0) < 6000) return;
   conn.lookBusy = true; conn.lookAt = Date.now();
   const ctl = new AbortController(), stop = setTimeout(() => ctl.abort(), 30000);

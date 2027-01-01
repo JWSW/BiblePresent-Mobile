@@ -263,7 +263,7 @@ function tellAway(front) {
 function watchMark() {
   let timer = 0, down = 0;
   const pill = $("conn-pill");
-  pill.onclick = () => { if (Date.now() - marked > 1500) { if (conn.info) showCheck(); else connectDialog(false); } };
+  pill.onclick = () => { if (Date.now() - marked > 1500) { if (conn.info) showCheck(); else if (keptPlace()) placeDialog(); else connectDialog(false); } };
   let marked = 0;
   const mark = (late) => {
     marked = Date.now();
@@ -4738,7 +4738,7 @@ function showMenu() {
       <button id="m-backup">Back up all lists and notes</button>
       <button id="m-restore">Restore from a backup file…</button>
       <button id="m-laptop">Restore from the laptop…</button>
-      <button id="m-look">Look of the big screen…${lkOpts().source !== "none" ? lkOpts().on ? " (on)" : " (off)" : ""}</button>
+      <button id="m-look">Presentation layout…${lkOpts().source !== "none" ? lkOpts().on ? " (on)" : " (off)" : ""}</button>
       <button id="m-langs">Sermon languages… (${SERMON_LANGS.map(langTag).join(", ")})</button>
       <button id="m-bible">Add a Bible from a file…</button>
       ${ownBibles().map((b) => `<button class="m-own" data-id="${esc(b.id)}">Remove ${esc(b.id)} (${esc(b.name)}) from this iPad</button>`).join("")}
@@ -5181,7 +5181,7 @@ const HELP = [
        Tap the <b>live box</b> (■) to make the screen blank; tap it again (▶) to show the text.</li>
     <li><b>Again with one tap:</b> for a day after you presented, that same button goes straight there. Another laptop, or another name for
        this device: tap <i>Not connected</i>.</li>
-    <li><b>Connected or not?</b> The box next to <b>Start presenter mode</b> and <b>Back to notetaker</b> says so: grey <i>Not connected</i>, green <i>Connected</i> with the laptop's name.</li>
+    <li><b>Connected or not?</b> The box next to <b>Start presenter mode</b> and <b>Back to notetaker</b> says so: grey <i>Not connected</i>, green <i>Connected</i> or <i>Standby</i> with the laptop's name. In the notetaker you stay connected; to stop, tap the laptop's name and then <b>Disconnect</b>.</li>
     <li><b>Several iPads or phones:</b> one of them has control. Connecting while another one is presenting? You see its name, and choose
        <b>Follow along</b> or <b>Take over</b>. After taking over, what the other one put on the screen stops (from Bible Present 1.9.0 on). (Without that question, a setting on the laptop, the last one that connects has control.) Who follows along (yellow) can look around freely; <b>Go to live</b> in the bar goes to what is on the screen now, and <b>Take control</b> takes over. When the list of the other one is another list than yours, your own list and notes are kept out of it; what you write meanwhile comes at the end of your list. The laptop shows the names of the connected devices: to change yours, tap the name of the laptop at the top.
        When another device put its list on the laptop, your own list stays as it is on your iPad.</li>
@@ -5205,7 +5205,7 @@ const HELP = [
         (it stays in your notes as study only, ${HIDDEN_ICON}); tap the crossed-out eye to put it back in its place, or to show a note as text.
         <b>✎</b> at a note on the screen changes its text; the laptop shows the change straight away.
         Every row can be dragged by <b>⠿</b>, the notes and study-only passages too.</li>
-    <li><b>‹ Back to notetaker</b> (at the left of the bar) brings the list back, with the changes and your notes.</li>
+    <li><b>‹ Back to notetaker</b> (at the left of the bar) brings the list back, with the changes and your notes. You stay connected, and <b>Back to presenter</b> takes you back with one tap.</li>
     <li>Without Wi-Fi: <b>Send as file</b> (AirDrop, mail) and open it on the laptop with Service list ⋯ → Open list, or <b>Share as text</b> and Paste list.</li></ul>`],
   ["Keeping your notes safe", `
     <ul><li>Everything is saved straight away, a note after every letter you type.</li>
@@ -8830,7 +8830,8 @@ function askTakeControl(connecting = false) {
   const items = ownPlan().map(fromPlan), own = otherList() ? screenItems(items) : [];
   const c = theController() || {}, who = realName(c.name);
   const others = who || (c.name ? `Another device (${c.name})` : "Another device");
-  showDialog(`<h2>${connecting ? `${esc(others)} is presenting` : who ? `Take control from ${esc(who)}?` : "Take control?"}</h2>
+  const doing = c.notes ? "is connected, and in the notetaker now" : "is presenting";
+  showDialog(`<h2>${connecting ? `${esc(others)} ${doing}` : who ? `Take control from ${esc(who)}?` : "Take control?"}</h2>
     <p>${connecting ? "You can follow along here, or take over. After taking over, the other device can only follow along, and what"
     : `${who ? esc(who) : "The other device"} can then only follow along, and what`} it put on the screen stops.</p>
     ${own.length ? `<p>${connecting ? "If you take over, your" : "Your"} list “${esc(conn.retList.name || "List")}” takes the place of the list that is on the laptop now. The laptop keeps that one under Lists → Recent.</p>` : ""}
@@ -8847,7 +8848,7 @@ function paintControl() {
   const mine = inControl(), c = theController();
   document.body.classList.toggle("following", !mine);
   $("control-bar").classList.toggle("hidden", mine);
-  if (!mine) $("control-text").innerHTML = `<b>${esc(whoControls())} has control</b>${isForeign() ? "You follow along. Your own list and notes are kept." : "You follow along."}`;
+  if (!mine) $("control-text").innerHTML = `<b>${esc(whoControls())} has control${c.notes ? " (in the notetaker now)" : ""}</b>${isForeign() ? "You follow along. Your own list and notes are kept." : "You follow along."}`;
   paintGoLive();
   if (conn.remote && conn.wasMine !== mine) paintConsoleBar(conn.remote);  // what the live box says and does
   if (conn.wasMine !== undefined && conn.wasMine !== mine) blog(mine ? "this device has control" : `${c.name} has control now`);
@@ -8894,33 +8895,52 @@ async function goToLive() {
 /** In the bar, always in the same place: is this device connected to a laptop? */
 function paintConn() {
   const lost = $("conn").classList.contains("lost");
-  const [cls, word] = !conn.info ? ["off", "Not connected"] : lost ? ["lost", "No connection"]
+  const place = placeState(), kept = keptPlace();  // in the notetaker
+  const [cls, word] = !conn.info ? { on: ["on", "Connected"], hold: ["hold", "Standby"], lost: ["lost", "No connection"] }[place] || ["off", "Not connected"] : lost ? ["lost", "No connection"]
     : conn.remote && !inControl() ? ["follow", "Following"] : conn.token ? ["on", "Connected"] : ["off", "Not connected"];
   $("conn").dataset.state = cls;
   $("conn-state").textContent = word;
-  $("conn-name").textContent = conn.info ? conn.info.name || "Laptop" : "";
+  $("conn-name").textContent = conn.info ? conn.info.name || "Laptop" : kept ? kept.name || "Laptop" : "";
+  if (!conn.info) $("conn-pill").title = kept ? "Tap to disconnect, or for another laptop" : "Tap to choose the laptop to present with";
 }
 
 /** The button Presenter / Back to notetaker. In the display view (during the service) not by one accidental tap. */
 function askBackToLists() {
   if (!inService()) return backToLists();
   showDialog(`<h2>Back to notetaker?</h2>
-    <p>This device then stops presenting. What is on the screen stays there.</p>
+    <p>${keepsPlace() ? "You stay connected: what is on the screen stays there, and the laptop keeps your list and your place." : "What is on the screen stays there."}</p>
     <div class="buttons"><button id="bl-stay" class="ghost">Keep presenting</button><button id="bl-go" class="primary">Back to notetaker</button></div>`, (d) => {
     d.querySelector("#bl-stay").onclick = closeDialog;
-    d.querySelector("#bl-go").onclick = backToLists;
+    d.querySelector("#bl-go").onclick = () => backToLists();
   });
 }
-/** Back to the list app (on GitHub), taking the laptop's service list along, with the notes. */
-function backToLists() {
+/** Does the laptop keep this device's place when it goes to the notetaker? Only for the one that presents, and when the app
+    there knows about it. */
+function keepsPlace() {
+  const c = theController();
+  return !!(c && c.sid === deviceId() && !olderThan((store.get("compat", null) || {}).app || "0", "2.13"));
+}
+/** Stop presenting altogether, from the check. */
+function askDisconnect() {
+  showDialog(`<h2>Disconnect from ${esc(conn.info.name || "the laptop")}?</h2>
+    <p>You go back to the notetaker, with your list. What is on the screen stays there, and another device can present without asking.</p>
+    <div class="buttons"><button id="dc-cancel" class="ghost">Cancel</button><button id="dc-ok" class="primary">Disconnect</button></div>`, (d) => {
+    d.querySelector("#dc-cancel").onclick = closeDialog;
+    d.querySelector("#dc-ok").onclick = () => backToLists(true);
+  });
+}
+/** Back to the list app (on GitHub), taking the laptop's service list along, with the notes. The laptop keeps this device's
+    place meanwhile (place, see checkPlace), unless off: disconnected. */
+function backToLists(off = false) {
+  const key = !off && keepsPlace() ? [...crypto.getRandomValues(new Uint8Array(16))].map((n) => n.toString(16).padStart(2, "0")).join("") : "";
   const list = conn.retList || {};
   // another device (or the laptop) put another list there: that one must not take the place of this iPad's own list
   const items = [...(otherList() || isForeign() ? ownPlan() : wovenItems(conn.remote ? conn.remote.service : [], ownPlan())), ...notesFromFollowing()];
-  try {  // the other devices need not ask for control then
+  try {  // without a place the other devices need not ask for control
     fetch("api/cmd", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json", "X-BP-Token": conn.token || "" },
-                       body: JSON.stringify({ action: "release_control", sid: deviceId(), seq: Date.now() }) }).catch(() => {});
+                       body: JSON.stringify({ action: "release_control", sid: deviceId(), seq: Date.now(), ...(key ? { keep: true, key } : {}) }) }).catch(() => {});
   } catch { /* the page goes away anyway */ }
-  leaveTo(`${conn.ret}#return=${b64enc({ id: list.id, name: list.name, items, woven: true, studyKnown: true, laptop: conn.info.version, host: location.host, laptopName: conn.info.name || "",
+  leaveTo(`${conn.ret}#return=${b64enc({ id: list.id, name: list.name, items, woven: true, studyKnown: true, laptop: conn.info.version, host: location.host, laptopName: conn.info.name || "", place: key,
                                                  backedUp: store.get("backedUp", 0) })}`,
           "Back to the notetaker…", navigator.onLine ? "" : "No internet: the notetaker did not open.");
 }
@@ -9355,8 +9375,9 @@ function initService() {
    missing on an older one, in the words of the user. Add to it with every laptop version. */
 const LAPTOP_NEEDS = [
   // Bible Present 1.10.0 (with 1.9.1 in it) is not released yet: take the // away in the version that goes out with it
-  // ["1.10.0", "The look of the big screen that you prepared on this iPad is not used."],
+  // ["1.10.0", "The presentation layout that you prepared on this iPad is not used."],
   // ["1.10.0", "While presenting, the buttons stand at their old places: no bar at the bottom, and no live box that you can tap."],
+  // ["1.10.0", "Back to notetaker ends the connection: the laptop does not keep your place."],
   // ["1.10.0", "With two laptops on the network, you can't choose which one to use."],
   // ["1.10.0", "The text in your notes can move a little when you choose another language for the screen."],
   // ["1.9.1", "A swipe in your notes can fail now and then, and a lost connection shows later."],
@@ -9405,12 +9426,12 @@ function laptopMissing() {
 /** Before a service: is everything ready? (Tap the laptop's name in the bar.) */
 async function showCheck() {
   showDialog(`<h2>Ready for the service?</h2><ul class="check-list" id="chk"><li class="wait"><i>…</i><div>Checking…</div></li></ul>
-    <div class="buttons">${conn.ret ? `<button id="chk-back" class="ghost">‹ Back to notetaker</button>` : ""}<button id="chk-name" class="ghost">Name of this device</button><button id="chk-again" class="ghost">Check again</button><button id="chk-close" class="primary">Close</button></div>`, (d) => {
+    <div class="buttons">${conn.ret ? `<button id="chk-off" class="ghost">Disconnect…</button>` : ""}<button id="chk-name" class="ghost">Name of this device</button><button id="chk-again" class="ghost">Check again</button><button id="chk-close" class="primary">Close</button></div>`, (d) => {
     d.querySelector("#chk-name").onclick = () => askName();
     d.querySelector("#chk-close").onclick = closeDialog;
     d.querySelector("#chk-again").onclick = showCheck;
-    const back = d.querySelector("#chk-back");
-    if (back) back.onclick = backToLists;
+    const off = d.querySelector("#chk-off");
+    if (off) off.onclick = askDisconnect;
   });
   const ul = $("chk"), rows = [];
   const add = (level, title, text = "", list = null) => rows.push([level, title, text, list]);
@@ -9446,11 +9467,11 @@ async function showCheck() {
       else if (missing.length) add("bad", `${missing.length} of ${n} items without text`, `Not downloaded on the laptop yet: ${missing.map((x) => x.label).join(", ")}`);
       else add("ok", "Service list", `${n} items, all with their text${r.service.some((x) => x.done) ? `; ${r.service.filter((x) => x.done).length} already presented (✓)` : ""}`);
       if (conn.look && inControl() && r.look) {
-        if (r.look.on) add("ok", "Look of the screen", `As prepared on this device: ${conn.look.name}`);
-        else if (r.look.bad) add("warn", "Your look of the screen can't be used", "The laptop shows its own look. Make it once more: notetaker → ⋯ → Look of the big screen.");
-        else if (r.look.off) add("tip", "The laptop's own look", "Your look of the screen is switched off on the laptop (iPad, or Settings).");
-        else if (r.look.id === conn.look.id) add("ok", "Look of the screen", "Your look comes with the next text on the screen.");
-        else add("warn", "Your look of the screen is not on the laptop yet", "Tap Check again in a moment.");
+        if (r.look.on) add("ok", "Presentation layout", `As prepared on this device: ${conn.look.name}`);
+        else if (r.look.bad) add("warn", "Your presentation layout can't be used", "The laptop shows its own. Make it once more: notetaker → ⋯ → Presentation layout.");
+        else if (r.look.off) add("tip", "The laptop's own layout", "Your presentation layout is switched off on the laptop (iPad, or Settings).");
+        else if (r.look.id === conn.look.id) add("ok", "Presentation layout", "Your layout comes with the next text on the screen.");
+        else add("warn", "Your presentation layout is not on the laptop yet", "Tap Check again in a moment.");
       }
       const same = !r.web || r.web === appVersion(), miss = laptopMissing(), app = (store.get("compat", null) || {}).app;
       const versions = `Laptop ${conn.info.version}, this page ${appVersion()}${app ? `, the app on this iPad ${app}` : ""}`;
@@ -9463,7 +9484,7 @@ async function showCheck() {
     }
   }
   const others = conn.info.others ? await fetch("api/laptops", { cache: "no-store" }).then((r) => r.json()).catch(() => []) : [];
-  if (others.length) add("tip", `You present with ${conn.info.name}`, `Bible Present is also open on ${others.map((x) => x.name).join(" and ")}. To change: Back to notetaker, tap Not connected, then Start.`);
+  if (others.length) add("tip", `You present with ${conn.info.name}`, `Bible Present is also open on ${others.map((x) => x.name).join(" and ")}. To change: Back to notetaker, tap the name of the laptop there, then Another laptop.`);
   add("tip", "Not checked: Auto-Lock", "On the iPad: Settings → Display & Brightness → Auto-Lock → Never. Otherwise the iPad goes to sleep in between.");
   blog(`check: ${rows.map(([l, t, x, m]) => `${l} ${t}${x ? ` (${x}${m ? ` ${m.join(" / ")}` : ""})` : ""}`).join(" · ")}`);
   if (!ul.isConnected) return;  // closed meanwhile
@@ -9792,13 +9813,14 @@ function connectDialog(restore = false) {
     ${restore ? "" : list.items.length ? `<div class="takes"><b>“${esc(list.name || "This list")}” goes along</b> (${countText(list.items)}).
       ${screenItems(list.items).length ? "It takes the place of the laptop's service list; the laptop keeps the old one under Lists → Recent." : "It has nothing for the screen yet, so the laptop keeps its own list."}</div>`
       : `<div class="takes">Your list is empty: the laptop keeps the list it has.</div>`}
-    ${restore || lkOpts().source === "none" ? "" : `<label class="o-texts"><input type="checkbox" id="c-look" ${lkOpts().on ? "checked" : ""}> Use my look of the big screen (⋯ → Look of the big screen)</label>`}
+    ${restore || lkOpts().source === "none" ? "" : `<label class="o-texts"><input type="checkbox" id="c-look" ${lkOpts().on ? "checked" : ""}> Use my presentation layout (⋯ → Presentation layout)</label>`}
     <div class="buttons"><button id="c-cancel" class="ghost">Cancel</button>
       <button id="c-go" class="primary">${restore ? "Connect" : "Start"}</button></div>`, (d) => {
     d.querySelector("#c-cancel").onclick = closeDialog;
     d.querySelector("#c-go").onclick = () => {
       const addr = d.querySelector("#addr").value.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
       if (!addr) return;
+      if (keptPlace() && keptPlace().host !== addr) dropPlace("", true);  // another laptop
       store.set("laptop", addr);
       const nameBox = d.querySelector("#c-name"), lookBox = d.querySelector("#c-look");
       if (lookBox) store.set("screenLook", { ...lkOpts(), on: lookBox.checked });
@@ -9808,17 +9830,21 @@ function connectDialog(restore = false) {
     };
   });
 }
-/* The button at the top, Start presenter mode. For a day after coming back from presenting it needs one tap, without
-   the pop-up, to the address that worked (a network address, quicker than the laptop's name). A web app can't see which
-   Wi-Fi it is on: when the laptop isn't there, the pop-up comes after all. */
+/* The button Start presenter mode. For a day after coming back from presenting it needs one tap, without the pop-up, to
+   the address that worked (a network address, quicker than the laptop's name). A web app can't see which Wi-Fi it is
+   on: when the laptop isn't there, the pop-up comes after all. */
 const RECONNECT_MS = 24 * 3600 * 1000;
 function lastLaptop() {
   const r = store.get("reconnect", null);
   return r && r.host && Date.now() - r.at < RECONNECT_MS && Date.now() >= r.at ? r : null;
 }
 function paintConnect() {
-  const r = lastLaptop();
-  $("connect-btn").title = r ? `Straight to ${r.name || "the laptop"}, with this list. Another laptop: tap Not connected` : "Choose from this device what the laptop shows on the big screen";
+  const r = lastLaptop(), p = keptPlace(), btn = $("connect-btn");
+  const words = p ? ["Back to presenter ›", "To presenter ›", "Present ›"] : ["Start presenter mode", "Start presenter mode", "Present ›"];
+  ["w3", "w2", "w1"].forEach((c, i) => { btn.querySelector(`.${c}`).textContent = words[i]; });
+  btn.setAttribute("aria-label", `Notetaker. ${p ? "Back to presenter" : "Start presenter mode"}`);
+  btn.title = p ? `Back to ${p.name || "the laptop"}, with this list` : r ? `Straight to ${r.name || "the laptop"}, with this list. Another laptop: tap Not connected`
+    : "Choose from this device what the laptop shows on the big screen";
 }
 function connectOrReconnect() {
   const r = lastLaptop();
@@ -9830,6 +9856,93 @@ function connectOrReconnect() {
     connectDialog(false);
     toast("The laptop did not answer. Is Bible Present open there, on the same Wi-Fi, with iPad switched on?");
   });
+}
+
+/* Connected in the notetaker too: the laptop keeps this device's place (control, list, ✓, presentation layout) until Disconnect,
+   until another device takes over, or until it can't be reached any more. The notetaker is a secure page from the internet, and
+   the laptop's is not: a browser lets the one talk to the other only when it knows targetAddressSpace (Chrome from 142
+   on; for Safari not known yet, January 2027), and may ask the user first. Where that has worked once on this device (placeChecks), the status is a real one:
+   Connected, or No connection. Where it never did, nobody can know: it says Standby. */
+const PLACE_MS = 3 * 3600 * 1000;  // (PLACE_S in bible_present.py)
+const placing = { ok: false, fails: 0, no: 0, busy: false, next: 0, offline: 0 };
+function keptPlace() {
+  const p = conn.info ? null : store.get("place", null);
+  return p && p.key && p.host && Math.abs(Date.now() - p.seen) < PLACE_MS ? p : null;
+}
+/** "": not connected; "on": it answers; "lost": it did, and doesn't now; "hold": kept, but not to be checked from here. */
+function placeState() {
+  const p = keptPlace();
+  if (!p) return "";
+  if (!store.get("placeChecks", false)) return "hold";
+  return placing.fails >= 2 ? "lost" : placing.ok || Date.now() - p.seen < 60000 ? "on" : "hold";
+}
+const placeUrl = (p, more = "") => `http://${p.host}/api/place?key=${p.key}${more}`;
+const placeAsk = (p, more) => ({ targetAddressSpace: /^(127\.|localhost)/.test(p.host) ? "loopback" : "local", cache: "no-store", credentials: "omit", ...more });
+async function checkPlace() {
+  const p = keptPlace();
+  if (!p || placing.busy || document.visibilityState !== "visible") return;
+  placing.busy = true;
+  const ctl = new AbortController(), stop = setTimeout(() => ctl.abort(), 4000);
+  let s = null;
+  try { const res = await fetch(placeUrl(p), placeAsk(p, { signal: ctl.signal })); s = res.ok ? await res.json() : null; } catch { /* not there, or not allowed */ }
+  clearTimeout(stop);
+  placing.busy = false;
+  const now = keptPlace(), works = store.get("placeChecks", false);
+  if (!now || now.key !== p.key) return;
+  if (s && typeof s.kept === "boolean") {
+    if (!works) { store.set("placeChecks", true); blog("the notetaker can ask the laptop whether it is there"); }
+    if (placing.fails >= 2) blog("the laptop answers again");
+    placing.fails = 0;
+    placing.next = Date.now() + (s.kept ? 10000 : 2500);
+    if (s.kept) { placing.no = 0; placing.ok = true; store.set("place", { ...now, seen: Date.now() }); }
+    else if (++placing.no >= 2) {  // (the first time the laptop may still be busy with the message that it must keep it)
+      return dropPlace(s.by ? `${realName(s.by) || "Another device"} presents on ${p.name || "the laptop"} now` : `${p.name || "The laptop"} was started again: not connected any more`);
+    }
+  } else {
+    placing.fails++;
+    placing.next = Date.now() + (works ? 10000 : 30000);
+    if (works && placing.fails === 2) blog("the laptop does not answer");
+    if (works && placing.fails >= 30) return dropPlace(`${p.name || "The laptop"} can't be reached: not connected any more`);  // five minutes with the app in front
+  }
+  paintPlace();
+}
+function paintPlace() { if (!conn.info) { paintConn(); paintConnect(); } }
+/** Not connected any more. tell: the laptop hears it too, when this browser lets it. */
+function dropPlace(text = "", tell = false) {
+  const p = keptPlace();
+  store.set("place", null);
+  Object.assign(placing, { ok: false, fails: 0, no: 0 });
+  if (p) blog(`not connected any more: ${text || "chosen here"}`);
+  if (p && tell) fetch(placeUrl(p, "&leave=1"), placeAsk(p, { keepalive: true })).catch(() => {});
+  paintPlace();
+  if (p && text) toast(text);
+}
+/** A tap on the connection in the notetaker, while the laptop keeps this device's place. */
+function placeDialog() {
+  const p = keptPlace(), is = placeState(), name = p.name || "the laptop";
+  showDialog(`<h2>${is === "on" ? `Connected to ${esc(name)}` : is === "lost" ? `No connection to ${esc(name)}` : `${esc(name)} keeps your place`}</h2>
+    <p>${is === "lost" ? "It tries again by itself. After five minutes without an answer it disconnects."
+    : "While you work in the notetaker, the laptop keeps your place: your list with its ✓ marks, what is on the screen, and your presentation layout."}</p>
+    ${is === "hold" ? "<p>This browser can't check from the notetaker whether the laptop still answers. You see that when you go back.</p>" : ""}
+    <p><b>Disconnect</b> when you are done, or when somebody else is going to present.</p>
+    <div class="buttons"><button id="pl-close" class="ghost">Close</button><button id="pl-other" class="ghost">Another laptop…</button><button id="pl-off" class="ghost">Disconnect</button><button id="pl-go" class="primary">Back to presenter</button></div>`, (d) => {
+    d.classList.add("wide");
+    d.querySelector("#pl-close").onclick = closeDialog;
+    d.querySelector("#pl-other").onclick = () => connectDialog(false);
+    d.querySelector("#pl-off").onclick = () => { closeDialog(); dropPlace("", true); toast(`Disconnected from ${name}`); };
+    d.querySelector("#pl-go").onclick = () => { closeDialog(); connectOrReconnect(); };
+  });
+}
+function watchPlace() {
+  const soon = () => { placing.next = 0; checkPlace(); };
+  setInterval(() => { if (Date.now() >= placing.next) checkPlace(); paintPlace(); }, 2500);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { placing.fails = Math.min(placing.fails, 1); paintPlace(); soon(); } });
+  addEventListener("online", () => { clearTimeout(placing.offline); soon(); });
+  addEventListener("offline", () => {  // another Wi-Fi, or none: where it can't be checked, that is all there is to go by
+    clearTimeout(placing.offline);
+    placing.offline = setTimeout(() => { if (!navigator.onLine && placeState() === "hold") dropPlace("No Wi-Fi: not connected any more"); }, 5000);
+  });
+  soon();
 }
 /** To the laptop's page, with this list and its notes. failed: a text, or what to do when nothing comes of it. */
 async function connectTo(addr, restore, failed) {
@@ -9851,7 +9964,10 @@ async function connectTo(addr, restore, failed) {
     if (long < 1900000) params.set("look", packed);  // Chrome's addresses end at 2 MB
     blog(`look of the screen ${long < 1900000 ? "goes along" : "left out: too large"} (${Math.round(packed.length / 1024)} kB)`);
   }
-  leaveTo(`http://${addr}/#${params}`, "Starting presenter mode…", failed);
+  leaveTo(`http://${addr}/#${params}`, keptPlace() ? "Back to presenter mode…" : "Starting presenter mode…", () => {
+    dropPlace();
+    if (typeof failed === "function") failed(); else if (failed) toast(failed);
+  });
 }
 
 /** Back from the laptop: the list comes back as it is on the laptop now (or the lists of a backup). Returns what to tell. */
@@ -9870,7 +9986,10 @@ async function handleReturn() {
   store.set("laptopVersions", { ...store.get("laptopVersions", {}), [store.get("laptop", "biblepresent.local:8080")]: data.laptop || "1.8.4 or older" });  // told from 1.8.5 on
   // it worked just now: the next time with one tap (an older laptop doesn't tell its address)
   store.set("reconnect", { host: data.host || store.get("laptop", "biblepresent.local:8080"), name: data.laptopName || "", at: Date.now() });
-  paintConnect();
+  const at = Date.now();
+  store.set("place", data.place && data.host ? { key: String(data.place), host: data.host, name: data.laptopName || "", at, seen: at } : null);
+  Object.assign(placing, { ok: false, fails: 0, no: 0, next: 0 });
+  paintPlace();
   let list = state.lists.find((l) => l.id === data.id);
   if (!list) { list = newList(data.name || "From the laptop"); state.lists.push(list); }
   if (list.items.some((it) => isNote(it) || it.note)) trashPut({ type: "list", list, why: "the version before the laptop" });
@@ -10197,6 +10316,7 @@ async function init() {
   renderList();
   let told = "";
   if (/[#&](return|restore)=/.test(location.hash)) told = await handleReturn(); else remindBackup();
+  watchPlace();
   const titles = loadOnDevice().then(loadSermonIndex);  // (the list marks the sermons on this device)
   Promise.race([titles.catch(() => {}), new Promise((r) => setTimeout(r, 1500))]).then(() => settle()).then(() => { if (told) toast(told); });
   const joinCode = cleanSyncCode(new URLSearchParams(location.hash.slice(1)).get("sync") || "");

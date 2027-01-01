@@ -1035,6 +1035,8 @@ body.service .console .seg button { min-height: 54px; }
 .conn[data-state="off"] .dot { background: #9AA5B4; }
 .conn[data-state="off"] .conn-pill { color: var(--muted); }
 .conn[data-state="on"] .conn-pill { background: color-mix(in srgb, #2FB36D 18%, var(--surface)); border-color: #2FB36D; }
+.conn[data-state="hold"] .conn-pill { border: 1px dashed #2FB36D; }
+.conn[data-state="hold"] .dot { background: none; box-shadow: inset 0 0 0 2.5px #2FB36D; }
 .conn[data-state="follow"] .conn-pill { background: color-mix(in srgb, #E0A100 20%, var(--surface)); border-color: #E0A100; }
 .conn[data-state="follow"] .dot { background: #E0A100; }
 .conn[data-state="lost"] .conn-pill { background: color-mix(in srgb, #B3261E 16%, var(--surface)); border-color: #B3261E; }
@@ -1282,7 +1284,7 @@ body.following .live-card { cursor: default; } body.following .live-card:active 
   .ctl-row .nav { min-height: 66px; } #ctl-next { flex: 1.35; font-size: 19px; }
 }
 @media (max-width: 520px) {
-  body.connected .conn-words #conn-name { display: none; }
+  .conn-words #conn-name { display: none; }
   .conn:is([data-state="off"], [data-state="lost"]) #conn-state { white-space: normal; width: min-content; line-height: 1.1; }
   .conn:is([data-state="off"], [data-state="lost"]) .dot { display: none; }
 }
