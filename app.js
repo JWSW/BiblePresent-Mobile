@@ -4570,6 +4570,7 @@ function showMenu() {
       <button id="m-backup">Back up all lists and notes</button>
       <button id="m-restore">Restore from a backup file…</button>
       <button id="m-laptop">Restore from the laptop…</button>
+      <button id="m-look">Look of the big screen…${lkOpts().source !== "none" ? lkOpts().on ? " (on)" : " (off)" : ""}</button>
       <button id="m-langs">Sermon languages… (${SERMON_LANGS.map(langTag).join(", ")})</button>
       <button id="m-bible">Add a Bible from a file…</button>
       ${ownBibles().map((b) => `<button class="m-own" data-id="${esc(b.id)}">Remove ${esc(b.id)} (${esc(b.name)}) from this iPad</button>`).join("")}
@@ -4591,6 +4592,7 @@ function showMenu() {
     d.querySelector("#m-laptop").onclick = () => connectDialog(true);
     d.querySelector("#m-bible").onclick = addBibleFromFile;
     d.querySelector("#m-langs").onclick = sermonLangsDialog;
+    d.querySelector("#m-look").onclick = () => showScreenLook();
     for (const b of d.querySelectorAll(".m-own")) b.onclick = () => removeOwnBible(b.dataset.id);
     d.querySelector("#m-help").onclick = showHelp;
     d.querySelector("#m-close").onclick = closeDialog;
@@ -8197,6 +8199,7 @@ async function initConnected(info) {
   readCompat(h);
   $("conn-pill").classList.toggle("old", !!laptopMissing());  // an orange ! at the laptop's name: tap it for the check
   conn.backup = h.get("backup");    // all lists, for the laptop to keep
+  if (!h.get("restore")) lkReceive(h.get("look"), !!h.get("ret"));  // the look of the screen (slides.js)
   conn.restore = h.get("restore");  // asked for a backup from the laptop (this iPad's id)
   conn.retList = store.get("returnList", null);
   $("back-btn").classList.toggle("hidden", !conn.ret);
@@ -8294,6 +8297,7 @@ function afterState(s) {
     askName(true);
   }
   if (conn.handoff) sendHandoff();
+  sendLook(s);
   if (!conn.handoff && !conn.sending && (!conn.sentList || s.list_from === me)) settle();
 }
 /** Which sermon paragraphs the screen shows in parts (a, b, c…): the laptop decides, with its settings. */
@@ -9146,7 +9150,8 @@ function initService() {
    needs): the laptop's page shows what is newer than the laptop. LAPTOP_NEEDS: per laptop version, what goes wrong or is
    missing on an older one, in the words of the user. Add to it with every laptop version. */
 const LAPTOP_NEEDS = [
-  // Bible Present 1.9.1 is not released yet: take the // away in the version that goes out with it
+  // Bible Present 1.10.0 (with 1.9.1 in it) is not released yet: take the // away in the version that goes out with it
+  // ["1.10.0", "The look of the big screen that you prepared on this iPad is not used."],
   // ["1.9.1", "A swipe in your notes can fail now and then, and a lost connection shows later."],
   ["1.9.0", "Formatting (Aa) shows only in the language it was made in, not on the matching words of the other one."],
   ["1.9.0", "Following along: your own notes stand between the other one's list, and there is no Go to live."],
@@ -9233,6 +9238,13 @@ async function showCheck() {
       if (!n) add("warn", "The service list is empty");
       else if (missing.length) add("bad", `${missing.length} of ${n} items without text`, `Not downloaded on the laptop yet: ${missing.map((x) => x.label).join(", ")}`);
       else add("ok", "Service list", `${n} items, all with their text${r.service.some((x) => x.done) ? `; ${r.service.filter((x) => x.done).length} already presented (✓)` : ""}`);
+      if (conn.look && inControl() && r.look) {
+        if (r.look.on) add("ok", "Look of the screen", `As prepared on this device: ${conn.look.name}`);
+        else if (r.look.bad) add("warn", "Your look of the screen can't be used", "The laptop shows its own look. Make it once more: notetaker → ⋯ → Look of the big screen.");
+        else if (r.look.off) add("tip", "The laptop's own look", "Your look of the screen is switched off on the laptop (iPad, or Settings).");
+        else if (r.look.id === conn.look.id) add("ok", "Look of the screen", "Your look comes with the next text on the screen.");
+        else add("warn", "Your look of the screen is not on the laptop yet", "Tap Check again in a moment.");
+      }
       const same = !r.web || r.web === appVersion(), miss = laptopMissing(), app = (store.get("compat", null) || {}).app;
       const versions = `Laptop ${conn.info.version}, this page ${appVersion()}${app ? `, the app on this iPad ${app}` : ""}`;
       if (miss) add("warn", `The laptop has an older version (${conn.info.version})`,
@@ -9559,6 +9571,7 @@ function connectDialog(restore = false) {
     ${restore ? "" : list.items.length ? `<div class="takes"><b>“${esc(list.name || "This list")}” goes along</b> (${countText(list.items)}).
       ${screenItems(list.items).length ? "It takes the place of the laptop's service list; the laptop keeps the old one under Lists → Recent." : "It has nothing for the screen yet, so the laptop keeps its own list."}</div>`
       : `<div class="takes">Your list is empty: the laptop keeps the list it has.</div>`}
+    ${restore || lkOpts().source === "none" ? "" : `<label class="o-texts"><input type="checkbox" id="c-look" ${lkOpts().on ? "checked" : ""}> Use my look of the big screen (⋯ → Look of the big screen)</label>`}
     <div class="buttons"><button id="c-cancel" class="ghost">Cancel</button>
       <button id="c-go" class="primary">${restore ? "Connect" : "Start"}</button></div>`, (d) => {
     d.querySelector("#c-cancel").onclick = closeDialog;
@@ -9566,7 +9579,8 @@ function connectDialog(restore = false) {
       const addr = d.querySelector("#addr").value.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
       if (!addr) return;
       store.set("laptop", addr);
-      const nameBox = d.querySelector("#c-name");
+      const nameBox = d.querySelector("#c-name"), lookBox = d.querySelector("#c-look");
+      if (lookBox) store.set("screenLook", { ...lkOpts(), on: lookBox.checked });
       if (nameBox) store.set("deviceName", nameBox.value.trim().slice(0, 30));
       closeDialog();
       connectTo(addr, restore, "The laptop does not answer. Is Bible Present open there, on the same Wi-Fi, with iPad switched on?");
@@ -9609,6 +9623,12 @@ async function connectTo(addr, restore, failed) {
   if (restore) params.set("restore", deviceId());
   else if (hasLists()) {  // the automatic backup (a laptop up to 1.6 ignores it)
     try { params.set("backup", await pack({ device: deviceId(), saved: new Date().toISOString(), lists: state.lists })); } catch { }
+  }
+  const look = !restore && lkOpts().on && lkOpts().source !== "none" && await lkKept();  // slides.js
+  if (look) {
+    const packed = await pack(look).catch(() => ""), long = params.toString().length + packed.length;
+    if (long < 1900000) params.set("look", packed);  // Chrome's addresses end at 2 MB
+    blog(`look of the screen ${long < 1900000 ? "goes along" : "left out: too large"} (${Math.round(packed.length / 1024)} kB)`);
   }
   leaveTo(`http://${addr}/#${params}`, "Starting presenter mode…", failed);
 }

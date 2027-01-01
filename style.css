@@ -1200,3 +1200,23 @@ body.service .note-replace { display: none; }
 .ask-verse sup, .ask-pop-text sup { color: var(--muted); font-size: 11px; }
 .ask-offline { margin: 8px 0 0; padding: 8px 12px; border-left: 3px solid var(--coral); border-radius: 6px; background: var(--field); font-size: 14px; }
 #ask-go:disabled, #ask-pane .chip:disabled, .ask-again:disabled { opacity: .4; cursor: default; }
+
+/* the look of the big screen */
+.dialog.look { width: min(1040px, 100%); max-height: calc(100dvh - 40px); overflow-y: auto; }
+.dialog.look select { color: var(--text); }
+.dialog.look .buttons { position: sticky; bottom: -20px; z-index: 1; background: var(--surface); padding: 10px 0 20px; margin-bottom: -20px; }
+.look .sl-opts { grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+.look .hidden { display: none; }
+.lk-body { display: flex; flex-wrap: wrap; gap: 14px 20px; align-items: flex-start; }
+.lk-takes { flex: 0 1 300px; min-width: 260px; }
+.lk-head { display: flex; gap: 8px; align-items: center; margin-bottom: 4px; }
+.lk-head b { flex: 1; font-size: 14px; }
+.lk-tick { display: inline-flex; gap: 8px; align-items: center; min-height: 34px; font-size: 15px; }
+.lk-takes > .lk-tick { display: flex; }
+.lk-tick input { width: 22px; height: 22px; margin: 0; flex: none; }
+.lk-takes table { width: 100%; border-collapse: collapse; margin-top: 4px; font-size: 15px; }
+.lk-takes th { font-size: 12px; font-weight: 500; color: var(--muted); padding: 2px 4px; }
+.lk-takes td { padding: 0 4px; height: 36px; }
+.lk-takes td + td { text-align: center; }
+.lk-show { flex: 1 1 380px; min-width: 0; }
+.lk-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
