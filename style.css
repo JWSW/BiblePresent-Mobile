@@ -109,8 +109,8 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; d
 /* words found by "Find in this sermon" or the text search, inside the paragraphs */
 .items mark { background: rgba(227, 129, 95, .28); color: inherit; font-weight: 700; border-radius: 3px;
               padding: 0 1px; }
-.items li.sel.edge mark { background: #fff; color: #05344D; }
-.items li.sel.edge .found-in { background: #fff; color: #05344D; border-color: #fff; }
+.items li.sel mark { background: #fff; color: #05344D; }
+.items li.sel .found-in { background: #fff; color: #05344D; border-color: #fff; }
 .cols { flex: 1; display: flex; gap: 10px; min-height: 0; }
 .col { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .col-title { font-size: 12px; font-weight: 700; letter-spacing: 1.5px; color: var(--muted);
@@ -144,9 +144,8 @@ body.splitting, body.splitting * { user-select: none; -webkit-user-select: none;
             border: 2px solid transparent; }
 .items li .n { color: var(--coral); font-weight: 700; min-width: 30px; text-align: right; }
 .items li .t { flex: 1; white-space: pre-line; }
-.items li.sel { background: var(--sel); }
-.items li.sel.edge { background: var(--blue); color: #fff; }
-.items li.sel.edge .n { color: #fff; }
+.items li.sel { background: var(--blue); color: #fff; }
+.items li.sel .n { color: #fff; }
 .items li.flash { border-color: var(--coral); }
 .items li.info { color: var(--muted); cursor: default; justify-content: center; }
 
@@ -493,6 +492,19 @@ button.on#list-all-notes, button.on#remote-notes { color: var(--blue); border-co
 .help-body code { background: var(--field); border-radius: 4px; padding: 0 4px; font-size: 14px; }
 .list-tools { display: flex; gap: 8px; margin-top: 10px; }
 .list-tools button { flex: 1; }
+.list-tools .pic-btn { flex: 0 0 46px; display: grid; place-items: center; padding-left: 0; padding-right: 0; }
+/* a picture as a note */
+.pic-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.pic-thumb { flex: none; width: 84px; height: 52px; object-fit: contain; background: #000; border-radius: 6px; -webkit-user-drag: none; }
+.pic-thumb.none { background: var(--field); visibility: visible; }
+.pic-side { min-width: 0; } #list-items .pic-side .label { white-space: normal; overflow-wrap: anywhere; }
+.note-pic { --pic-high: min(44vh, 420px); margin: 6px 0 10px; }
+.note-pic img { display: block; max-width: 100%; max-height: var(--pic-high); border-radius: 8px; background: #000; object-fit: contain; }
+.note-pic .hint { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
+.note-pic .field { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 14px; color: var(--muted); }
+.note-pic .field input { flex: 1; min-width: 0; font: inherit; font-size: 16px; color: var(--text); background: var(--field); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; }
+.o-pic { display: block; max-width: 100%; max-height: 300px; border-radius: 6px; margin: 4px 0 8px; break-inside: avoid; }
+#live-pic { flex: none; width: 76px; height: 46px; object-fit: contain; background: #000; border-radius: 6px; }
 .list-empty { color: var(--muted); text-align: center; padding: 18px 10px; }
 .li-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; } .dialog .li-row button { min-height: 42px; margin: 4px 0 10px; padding: 4px 12px; } .li-row input { flex: 1; min-width: 104px; font: inherit; color: var(--text); background: var(--field); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; min-height: 42px; -webkit-appearance: none; appearance: none; }
 .li-places { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 14px; } .li-places button { padding: 6px 12px; min-height: 38px; }
@@ -1225,6 +1237,7 @@ body.service .note-replace { display: none; }
 .lk-words span { font-size: .5em; } .lk-words .lk-note { font-size: 1em; } .lk-words b + span { margin-top: .7em; }
 .lk-line { width: 2.6em; height: .07em; min-height: 2px; margin: .35em 0 .1em; background: currentColor; opacity: .6; } .lk-words .lk-line + span { margin-top: .5em; }
 .sl-sub { white-space: pre-line; }
+.lk-foot { position: absolute; right: 2.8%; bottom: 4%; max-width: 70%; font-size: 1.5cqw; line-height: 1.2; text-align: right; }
 .lk-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
 
 /* ---------------- the bar. With room (an iPad): one line at the bottom, in reach of the thumb: which screen this is and the way to the

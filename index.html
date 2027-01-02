@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=2.15">
+<link rel="stylesheet" href="style.css?v=2.17">
 <title>Bible Present Notetaker</title>
 <script>
 /* Opened to present, or back from presenting: covered until the page is complete (see cover() in app.js) */
@@ -45,6 +45,7 @@
   </div>
   <div class="deck conn-only">
     <div class="live-card" id="live-card" role="button" tabindex="0">
+      <img id="live-pic" class="hidden" alt="">
       <div class="live-in">
         <div class="live-head"><span class="badge" id="live-badge">NOT LIVE</span><span id="live-ref"></span></div>
         <div class="live-text" id="live-text">Nothing on screen yet</div>
@@ -339,6 +340,7 @@
     <div class="prep-only">
       <div class="list-tools">
         <button id="list-note" class="ghost">＋ Note</button>
+        <button id="list-pic" class="ghost pic-btn" title="Add a picture" aria-label="Add a picture"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h7"/><path d="M4 17l4.5-4.5 3.5 3.5 2-2 4.5 4.5"/><path d="M18.5 2.5v6M15.5 5.5h6"/></svg></button>
         <button id="list-all-notes" class="ghost">Show notes</button>
         <button id="list-outline" class="ghost">Export</button>
       </div>
@@ -347,6 +349,7 @@
     <!-- the same buttons in the same place as when preparing -->
     <div class="list-tools conn-only">
       <button id="remote-note" class="ghost">＋ Note</button>
+      <button id="remote-pic" class="ghost pic-btn" title="Add a picture" aria-label="Add a picture"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h7"/><path d="M4 17l4.5-4.5 3.5 3.5 2-2 4.5 4.5"/><path d="M18.5 2.5v6M15.5 5.5h6"/></svg></button>
       <button id="remote-notes" class="ghost">Show notes</button>
       <button id="remote-outline" class="ghost">Export</button>
     </div>
@@ -372,7 +375,7 @@
 <div id="overlay" class="overlay hidden"><div class="dialog" id="dialog"></div></div>
 <div id="toast" role="status"></div>
 <div id="lost-bar" class="lost-bar hidden" role="alert"></div>
-<script src="app.js?v=2.15"></script>
-<script src="slides.js?v=2.15"></script>
+<script src="app.js?v=2.17"></script>
+<script src="slides.js?v=2.17"></script>
 </body>
 </html>

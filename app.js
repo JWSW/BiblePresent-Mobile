@@ -75,12 +75,28 @@ if (MH_RELAY) try { localStorage.setItem("bp.mhRelay", "1"); } catch { }
 const MH_API = MH_RELAY ? new URL("mhrelay/api/languages/", location.href).href : "https://search.messagehub.info/api/languages/";
 let API = MH_API;  // when connected, sermons go through the laptop (works without internet too)
 /* Sermon languages: Message Hub has about 70; the ones shown are chosen in ⋯ → Sermon languages (this device).
-   French is "Français-A" (fra): nearly all sermons, where the older "fr" has about 130. */
+   Message Hub has French twice: "fr" (Français, about 130 sermons) and "fra" (Français-A, nearly all). Here they are one
+   language, "fra": a sermon that exists in "fr" is taken from there, the others from "fra" (the paragraphs have the same numbers).
+   frCodes: the sermons of "fr"; these, until its list has been loaded. */
+const FR_ORIGINAL = (
+  "47-1102 52-0725 53-0509 53-1110 53-1130 54-0217 54-0304 54-0306 54-0320 54-0719E 54-0721 54-1204 58-0330A 60-0221 " +
+  "60-0228 60-0303 60-0310 60-0329 60-0417M 60-0604 60-0606 60-0626 60-0729 60-0804 60-0807 60-0911M 60-1231 61-0112 " +
+  "63-0317E 63-0317M 63-0318 63-0319 63-0320 63-0321 63-0322 63-0323 63-0324E 63-0324M 63-0421 63-0601 63-0628E 63-0707M " +
+  "63-0714E 63-0714M 63-0721 63-0724 63-0728 63-0801 63-0803E 63-0804A 63-0818 63-0825E 63-0825M 63-0901M 63-1110E " +
+  "63-1110M 63-1115 63-1117 63-1130B 63-1201E 63-1222 63-1226 63-1229E 63-1229M 64-0112 64-0125 64-0126 64-0206E 64-0209 " +
+  "64-0304 64-0305 64-0306 64-0307 64-0308 64-0311 64-0312 64-0315 64-0319 64-0320 64-0321B 64-0402 64-0411 64-0412 " +
+  "64-0415 64-0614E 64-0614M 64-0617 64-0618 64-0620E 64-0629 64-0705 64-0719E 64-0719M 64-0726E 64-0726M 64-0802 64-1221 " +
+  "65-0118 65-0119 65-0120 65-0125 65-0217 65-0218 65-0220 65-0221E 65-0221M 65-0418E 65-0418M 65-0426 65-0427 65-0429E " +
+  "65-0718M 65-0725E 65-0725M 65-0801E 65-0801M 65-0815 65-0822M 65-0829 65-0919 65-1031A 65-1031M 65-1121 65-1125 " +
+  "65-1127B 65-1128E 65-1204 65-1212").split(" ");
+let frCodes = new Set(FR_ORIGINAL);
+/** Message Hub's language to take this sermon from (connected, the laptop sees to it). */
+const mhSource = (lang, code) => (lang === "fra" && !conn.info && frCodes.has(code) ? "fr" : lang);
 const DEFAULT_SERMON_LANGS = ["nl", "en", "fra"];
 let SERMON_LANGS = DEFAULT_SERMON_LANGS;  // set from this device's choice below (connected: the laptop's)
 const mhLang = (l) => (l === "fr" ? "fra" : l);  // a Bible / export language → its sermon language
 const langTag = (l) => (l === "fra" ? "FR" : String(l).toUpperCase());
-const LANG_NAMES = { nl: "Dutch", en: "English", fra: "French", fr: "French (older)", de: "German", es: "Spanish" };
+const LANG_NAMES = { nl: "Dutch", en: "English", fra: "French", fr: "French", de: "German", es: "Spanish" };
 let BIBLES = [{ id: "SV", name: "Statenvertaling", lang: "nl" },
               { id: "KJV", name: "King James Version", lang: "en" },
               { id: "LSG", name: "Louis Segond 1910", lang: "fr" }];
@@ -92,7 +108,8 @@ const store = {
   get(key, fallback) { try { const v = localStorage.getItem("bp." + key); return v ? JSON.parse(v) : fallback; } catch { return fallback; } },
   set(key, value) { try { localStorage.setItem("bp." + key, JSON.stringify(value)); } catch { /* full or blocked */ } },
 };
-{ const l = store.get("sermonLangs", null); if (Array.isArray(l) && l.length) SERMON_LANGS = l; }
+{ const l = store.get("sermonLangs", null); if (Array.isArray(l) && l.length) SERMON_LANGS = [...new Set(l.map(mhLang))]; }
+{ const l = store.get("frCodes", null); if (Array.isArray(l) && l.length) frCodes = new Set(l); }
 /** "German" for de: from Message Hub's own list (kept on the device), else the code. */
 function langName(l) {
   const mh = (store.get("mhLanguages", null) || []).find((x) => x.code === l);
@@ -654,15 +671,59 @@ function renderVerses() {
 function openChapter(b, c, selectRange) {
   state.book = b;
   state.chapter = Math.max(1, Math.min(c, chapterCount(b) || 1));
-  if (selectRange) state.sel = { kind: "bible", b, c: state.chapter, ...selectRange };
+  if (selectRange) state.sel = chosen({ kind: "bible", b, c: state.chapter, ...(selectRange.from ? { from: selectRange.from } : {}) }, selectRange.ns || upTo(selectRange.start, selectRange.end));
   else if (state.sel && state.sel.kind === "bible") state.sel = null;
   renderBooks(); renderChapters(); renderVerses();
   const ul = $("book-list").querySelector("li.active");
   if (ul) scrollInList(ul, "nearest");
   const g = $("chapter-grid").querySelector("button.active");
   if (g) scrollInList(g, "nearest");
-  if (selectRange) scrollToItem("verse-list", selectRange.start);
+  if (selectRange) scrollToItem("verse-list", state.sel.start);
   else $("verse-list").scrollTop = 0;
+}
+/** Another Bible: the same place in it. The verses that were selected stay selected (where that Bible numbers them differently,
+    the ones with the same text), at the same height; nothing selected: the verse at the top stays there. */
+async function switchBible(id) {
+  try {
+    if (!bibleCache[id]) toast("Opening the Bible…");
+    await Promise.all([loadVerseTables(), loadBibleData(id)]);
+  } catch (e) {
+    blog(`the Bible ${id} can't be opened (${(e && e.message) || e})`);
+    if ($("bible-select").value === id) $("bible-select").value = state.bibleId;
+    return toast("This Bible can't be opened now. It needs internet the first time.");
+  }
+  if ($("bible-select").value !== id) return;  // another one chosen meanwhile
+  const was = state.bibleId, list = $("verse-list"), b = state.book, c = state.chapter, sel = state.sel && state.sel.kind === "bible" ? state.sel : null;
+  const top = list.getBoundingClientRect().top, rows = [...list.querySelectorAll("li[data-n]")], y = (li) => li.getBoundingClientRect().top - top;
+  const seen = (li) => li && y(li) + li.offsetHeight > 1 && y(li) < list.clientHeight;
+  const mine = sel && rows[sel.start - 1], row = !list.offsetParent ? null : seen(mine) ? mine : sel ? null : list.scrollTop > 4 && rows.find(seen);
+  const n = row ? +row.dataset.n : 0, height = row ? y(row) : 0;
+  await loadBible(id);
+  // from the Bible it was selected in, so that going to and fro always gives the same verses again
+  const from = sel && (sel.from || { id: was, c, ns: sel.ns });
+  const same = (x, ch, v1, v2) => {
+    const A = bibleCache[x], got = x === id ? [] : convertVerses(A, state.bible, b, ch, v1, v2);
+    if (got.length) return got;
+    const C = Math.max(1, Math.min(ch, chapterCount(b))), last = Math.max(1, verseCount(b, C));  // the heading of a psalm: to its first verse
+    const one = b === 18 && x !== id && numbering(A, b, ch) === "org" && numbering(state.bible, b, C) === "eng";
+    return one ? [[C, 1]] : Array.from({ length: v2 - v1 + 1 }, (_, i) => [C, Math.min(v1 + i, last)]);
+  };
+  let to = null, chapter = c;
+  if (from) {
+    const got = runs(from.ns).flatMap(([v1, v2]) => same(from.id, from.c, v1, v2)), per = new Map();
+    for (const [ch, v] of got) per.set(ch, [...(per.get(ch) || []), v]);
+    const [ch, vs] = [...per].sort((p, q) => q[1].length - p[1].length || p[0] - q[0])[0];  // a selection is in one chapter
+    chapter = ch;
+    to = { ns: vs, start: Math.min(...vs), from };
+    if (per.size > 1) toast(`In the ${id}, a part of this is in ${bookName(b)} ${[...per.keys()].filter((k) => k !== ch).join(", ")}.`);
+  }
+  const at = !n ? null : from && n === sel.start ? [chapter, to.start] : same(was, c, n, n)[0];
+  if (!to && at) chapter = at[0];
+  openChapter(b, chapter, to);
+  const li = at && at[0] === state.chapter && list.querySelector(`li[data-n="${at[1]}"]`);
+  if (li) list.scrollTop += li.getBoundingClientRect().top - list.getBoundingClientRect().top - height;
+  if (to) clearOfAddbar("verse-list", to.start);
+  renderList();
 }
 function scrollToItem(listId, n) {
   const li = $(listId).querySelector(`li[data-n="${n}"]`);
@@ -928,13 +989,28 @@ function initBibleSearch() {
 }
 
 // ---------------------------------------------------------------- selection (verses & paragraphs)
-/** Tap once: that verse. Tap another: the range between them. Tap the single selected one: clear. */
+const upTo = (a, b) => Array.from({ length: Math.max(1, (b || a) - a + 1) }, (_, i) => a + i);
+/** What is chosen: {...ctx, ns: the numbers in order, start, end: the first and the last of them}; null for none. */
+function chosen(ctx, numbers) {
+  const ns = [...new Set(numbers)].sort((p, q) => p - q);
+  return ns.length ? { ...ctx, ns, start: ns[0], end: ns[ns.length - 1] } : null;
+}
+/** [[first, last]…] of the numbers that are next to each other. all: every number there is (a sermon can skip one). */
+function runs(ns, all = null) {
+  const out = [], place = new Map((all || []).map((n, i) => [n, i])), at = (n) => (place.has(n) ? place.get(n) : n);
+  for (const n of ns) {
+    const last = out[out.length - 1];
+    if (last && at(n) === at(last[1]) + 1) last[1] = n; else out.push([n, n]);
+  }
+  return out;
+}
+const runsOf = (s) => runs(s.ns, s.kind === "sermon" ? (paraCache[`${s.lang}/${s.code}`] || []).map(([n]) => n) : null);
+const runsText = (s) => runsOf(s).map(([a, b]) => range(a, b)).join(", ");
+/** A tap chooses a verse or paragraph; a tap on a chosen one takes it out again. */
 function tapItem(ctx, n) {
   const s = state.sel;
   const same = s && s.kind === ctx.kind && (ctx.kind === "bible" ? s.b === ctx.b && s.c === ctx.c : s.code === ctx.code);
-  if (!same || s.start !== s.end) state.sel = { ...ctx, start: n, end: n };
-  else if (s.start === n) state.sel = null;
-  else state.sel = { ...ctx, start: Math.min(s.start, n), end: Math.max(s.start, n) };
+  state.sel = chosen(ctx, !same ? [n] : s.ns.includes(n) ? s.ns.filter((x) => x !== n) : [...s.ns, n]);
   paintSelection();
   if (state.sel) clearOfAddbar(ctx.kind === "bible" ? "verse-list" : "para-list", n);
 }
@@ -964,14 +1040,12 @@ function clearOfAddbar(listId, n) {
     list.scrollTop += bar.classList.contains("top") ? r.top - (b.bottom + 8) : r.bottom - (b.top - 8);
 }
 function paintSelection() {
-  const s = state.sel;
+  const s = state.sel, ns = new Set(s ? s.ns : []);
   for (const [listId, kind] of [["verse-list", "bible"], ["para-list", "sermon"]]) {
+    const here = s && s.kind === kind && (kind === "bible" ? s.b === state.book && s.c === state.chapter : state.sermon && s.code === state.sermon.code);
     for (const li of $(listId).children) {
-      const n = +li.dataset.n;
-      const on = s && s.kind === kind && n >= s.start && n <= s.end &&
-        (kind === "bible" ? s.b === state.book && s.c === state.chapter : state.sermon && s.code === state.sermon.code);
-      li.classList.toggle("sel", !!on);
-      li.classList.toggle("edge", !!on && (n === s.start || n === s.end));
+      const n = +li.dataset.n, on = !!here && ns.has(n);
+      li.classList.toggle("sel", on);
     }
   }
   if (conn.info) paintLive();  // connected: also the coral frame on what is live
@@ -979,15 +1053,15 @@ function paintSelection() {
   if (!s) { bar.classList.add("hidden"); placeAddbar(); return; }
   bar.classList.remove("hidden");
   $("addbar-label").textContent = s.kind === "bible"
-    ? `${bookName(s.b)} ${s.c}:${range(s.start, s.end)}`
-    : `${s.code} ¶${range(s.start, s.end)}  ${sermonTitle(s.code, s.lang)}`;
+    ? `${bookName(s.b)} ${s.c}:${runsText(s)}`
+    : `${s.code} ¶${runsText(s)}  ${sermonTitle(s.code, s.lang)}`;
   placeAddbar();
 }
 function addSelection() {
   const s = state.sel;
   if (!s) return;
-  if (s.kind === "bible") addItem({ kind: "bible", b: s.b, c: s.c, v1: s.start, v2: s.end });
-  else addItem({ kind: "sermon", code: s.code, v1: s.start, v2: s.end, lang: s.lang });
+  // verses that are not next to each other: an item for each group
+  addItem(...runsOf(s).map(([v1, v2]) => (s.kind === "bible" ? { kind: "bible", b: s.b, c: s.c, v1, v2 } : { kind: "sermon", code: s.code, v1, v2, lang: s.lang })));
   state.sel = null;
   paintSelection();
 }
@@ -997,12 +1071,12 @@ async function copySelection() {
   if (!s) return;
   let head, lines = [];
   if (s.kind === "bible") {
-    head = `${bookName(s.b)} ${s.c}:${range(s.start, s.end)} (${state.bibleId})`;
-    for (let v = s.start; v <= s.end; v++) lines.push(s.start === s.end ? verseText(s.b, s.c, v) : `${v} ${verseText(s.b, s.c, v)}`);
+    head = `${bookName(s.b)} ${s.c}:${runsText(s)} (${state.bibleId})`;
+    for (const v of s.ns) lines.push(s.start === s.end ? verseText(s.b, s.c, v) : `${v} ${verseText(s.b, s.c, v)}`);
   } else {
-    head = `${s.code} ¶${range(s.start, s.end)} ${sermonTitle(s.code, s.lang)}`.trim();
+    head = `${s.code} ¶${runsText(s)} ${sermonTitle(s.code, s.lang)}`.trim();
     const paras = new Map(paraCache[`${s.lang}/${s.code}`] || (state.sermon ? state.sermon.paras : []));
-    for (let n = s.start; n <= s.end; n++) if (paras.has(n)) lines.push(s.start === s.end ? paras.get(n) : `${n} ${paras.get(n)}`);
+    for (const n of s.ns) if (paras.has(n)) lines.push(s.start === s.end ? paras.get(n) : `${n} ${paras.get(n)}`);
   }
   const text = `${head}\n${lines.join("\n")}`;
   try {
@@ -1019,19 +1093,29 @@ async function copySelection() {
   }
   toast(`Copied: ${head}`);
 }
-/** Connected: put the selected verse / paragraph on the screen right away. */
+/** Connected: put the selected verse / paragraph on the screen right away. Next goes through the chosen ones, then to the next item. */
 function presentSelection() {
   const s = state.sel;
   if (!s) return;
   const ref = s.kind === "bible" ? { kind: "bible", b: s.b, c: s.c, v1: s.start }
                                  : { kind: "sermon", code: s.code, v1: s.start };
   if (!canControl()) return;
-  cmd("present", { ref });
+  cmd("present", { ref, vs: s.ns });
   toast(`Live: ${$("addbar-label").textContent}`);
 }
 
 // ---------------------------------------------------------------- sermons
 async function api(path) {
+  const m = path.match(/^fra\/sermons\/([^/?]+)\/blocks$/), code = m && decodeURIComponent(m[1]).toUpperCase();
+  if (m && mhSource("fra", code) === "fr") {
+    try {
+      const data = await mhGet(`fr/sermons/${code}/blocks`);
+      if ((data.blocks || []).length) return data;
+    } catch { /* not now (no internet): the other French, which may be on this device */ }
+  }
+  return mhGet(path);
+}
+async function mhGet(path) {
   const res = await fetch(API + path, conn.info ? { headers: { "X-BP-Token": conn.token || "" } } : undefined);
   if (!res.ok) throw new Error(`Message Hub: ${res.status}`);
   return res.json();
@@ -1046,6 +1130,15 @@ function cleanText(t) {
 function sermonTitle(code, lang) {
   const info = state.sermonIndex[code] || {};
   return ((lang && (info[lang] || (moreTitles[lang] || {})[code])) || sermonInfo(info) || [""])[0];
+}
+/** Message Hub's list of the sermons in a language (French: both lists as one). */
+async function mhList(lang) {
+  if (lang !== "fra") return api(`${lang}/sermons`);
+  const [all, first] = await Promise.all([api("fra/sermons"), api("fr/sermons").catch(() => [])]), of = (s) => s.dateCode.toUpperCase();
+  if (!first.length) return all;
+  frCodes = new Set(first.map(of));
+  store.set("frCodes", [...frCodes]);
+  return [...all.filter((s) => !frCodes.has(of(s))), ...first];
 }
 /** [title, place, date] of an index entry: in the language last chosen, else the first language shown that has it. */
 function sermonInfo(info, lang = state.sermonLang) {
@@ -1062,7 +1155,7 @@ async function loadTitles(lang) {
   if (!had || Date.now() - kept.t > 30 * 24 * 3600 * 1000) {
     try {
       data = {};
-      for (const s of await api(`${lang}/sermons`)) data[s.dateCode.toUpperCase()] = [s.title, s.location, s.date];
+      for (const s of await mhList(lang)) data[s.dateCode.toUpperCase()] = [s.title, s.location, s.date];
       store.set(key, { t: Date.now(), data });
     } catch (e) {
       blog(`titles of the sermons (${lang}): not loaded (${(e && e.message) || e})`);
@@ -1108,13 +1201,13 @@ async function readSermonIndex() {
   renderSermonList();
   renderList();  // the list shows sermon titles
   const week = 7 * 24 * 3600 * 1000;
-  // v3: the languages chosen on this device (French-A instead of the old French)
-  if (!cached || cached.v !== 3 || cached.langs !== SERMON_LANGS.join() || Date.now() - cached.t > week) refreshSermonIndex();
+  // v4: the two French translations as one
+  if (!cached || cached.v !== 4 || cached.langs !== SERMON_LANGS.join() || Date.now() - cached.t > week) refreshSermonIndex();
 }
 async function refreshSermonIndex() {
   const langs = SERMON_LANGS.slice();
   try {
-    const lists = await Promise.all(langs.map((l) => api(`${l}/sermons`)));
+    const lists = await Promise.all(langs.map(mhList));
     if (langs.join() !== SERMON_LANGS.join()) return;  // the choice changed meanwhile: that one fetches its own
     const index = {};
     langs.forEach((lang, k) => {
@@ -1122,7 +1215,7 @@ async function refreshSermonIndex() {
     });
     state.sermonIndex = index;
     for (const k of Object.keys(cabMemo)) delete cabMemo[k];
-    store.set("sermonIndex", { t: Date.now(), v: 3, langs: langs.join(), data: index });
+    store.set("sermonIndex", { t: Date.now(), v: 4, langs: langs.join(), data: index });
     if (!state.hits) renderSermonList();
     renderList();
   } catch { /* offline or slow server: keep the copy we have */ }
@@ -1236,7 +1329,7 @@ function firstParaMatch() {
   const li = [...$("para-list").children].find((x) => x.dataset.n && !x.classList.contains("hidden"));
   if (!li || !state.sermon) return;
   const n = Number(li.dataset.n);
-  state.sel = { kind: "sermon", code: state.sermon.code, lang: state.sermon.lang, start: n, end: n };
+  state.sel = chosen({ kind: "sermon", code: state.sermon.code, lang: state.sermon.lang }, [n]);
   paintSelection();
   scrollInList(li);
 }
@@ -1306,9 +1399,9 @@ async function openSermon(code, num, lang, searchText = null, flash = true) {
   }
   if (ticket !== sermonOpening) return;  // another sermon or language was chosen meanwhile
   state.sermon = { code, lang, paras: paraCache[key], searchText };
-  const keep = state.sel && state.sel.kind === "sermon" && state.sel.code === code && num === state.sel.start ? state.sel.end : num;
+  const keep = state.sel && state.sel.kind === "sermon" && state.sel.code === code && num === state.sel.start ? state.sel.ns : [num];
   if (state.sel && state.sel.kind === "sermon" && (state.sel.code !== code || state.sel.lang !== lang)) state.sel = null;
-  if (num) state.sel = { kind: "sermon", code, lang, start: num, end: keep || num };
+  if (num) state.sel = chosen({ kind: "sermon", code, lang }, keep);
   ol.innerHTML = "";
   for (const [n, text] of state.sermon.paras) {
     const li = el("li");
@@ -1382,6 +1475,22 @@ function mhSearch(lang, text, match, page) {
   if (mhMemo.size > 200) mhMemo.delete(mhMemo.keys().next().value);
   return p;
 }
+/* French is searched in both translations: in "fr", and in "fra" without the sermons that "fr" has. How many that leaves is
+   only known when all is on one page; else about as many as "fra" finds in all its sermons. */
+const frRest = (r) => (r.offline ? r.quotes || [] : (r.quotes || []).filter((x) => !frCodes.has(x.dateCode.toUpperCase())));
+function frTotal(r, first) {
+  const all = (r.pageInfo && r.pageInfo.totalHits) || 0, one = ((r.pageInfo && r.pageInfo.pageCount) || 0) <= 1;
+  return { total: one || r.offline ? (r.offline ? all : frRest(r).length) : Math.max(all - first, frRest(r).length), about: !one && !r.offline };
+}
+const asFrench = (quotes) => quotes.map((x) => ({ ...x, languageCode: "fra" }));
+/** A page of Message Hub's search, for French of both translations together. */
+async function mhSearchAll(lang, text, match, page) {
+  if (lang !== "fra") return mhSearch(lang, text, match, page);
+  const [r, f] = await Promise.all([mhSearch("fra", text, match, page), mhSearch("fr", text, match, page).catch(() => ({}))]);
+  const n = (f.pageInfo && f.pageInfo.totalHits) || 0;
+  return { quotes: asFrench([...(f.quotes || []), ...frRest(r)]),
+           pageInfo: { totalHits: n + frTotal(r, n).total, pageCount: Math.max(...[r, f].map((x) => (x.pageInfo && x.pageInfo.pageCount) || 0)) } };
+}
 async function searchSermons(text, more = false) {
   const year = wantedYear();
   const q = (lang, match, page) => mhSearch(lang, text, match, page);
@@ -1404,6 +1513,7 @@ async function searchSermons(text, more = false) {
         }
         try { h.local[l] = await job; } catch { /* then online */ }
       }
+      if (SEARCH_LANGS.includes("fra") && !h.local.fra) SEARCH_LANGS.splice(SEARCH_LANGS.indexOf("fra"), 0, "fr");  // both translations
       const first = async (l, match) => {
         const ix = h.local[l];
         if (ix) {
@@ -1412,6 +1522,7 @@ async function searchSermons(text, more = false) {
         }
         let r;
         try { r = await q(l, match, 1); } catch (e) {
+          if (l === "fr") return { total: 0, pages: 0 };
           if (!onDeviceCount(l)) throw e;
           h.local[l] = await localIndex(l);  // no connection: the sermons on this device
           h.partial = true;
@@ -1428,6 +1539,12 @@ async function searchSermons(text, more = false) {
         res = await Promise.all(SEARCH_LANGS.map((l) => first(l, match)));
       }
       h.match = match;
+      const both = SEARCH_LANGS.indexOf("fr"), rest = res[SEARCH_LANGS.indexOf("fra")];
+      if (both >= 0 && rest && rest.r) {
+        const n = frTotal(rest.r, res[both].total);
+        rest.total = n.total;
+        h.about = n.about;
+      }
       h.total = res.reduce((n, x) => n + x.total, 0);
       // all on this device: also the count of the other way (exact / all words), to see the difference
       h.other = words.length > 1 && SEARCH_LANGS.every((l) => h.local[l])
@@ -1449,9 +1566,10 @@ async function searchSermons(text, more = false) {
         return localQuotes(l, h.local[l], n.ks.slice(n.page * 50, n.page * 50 + 50), words, h.match === 1);
       }
       const r = n.cached || await q(l, h.match, n.page);
-      const quotes = r.quotes || [];
+      let quotes = r.quotes || [];
       const past = year && quotes.length && hitYear(quotes[quotes.length - 1]) > year;
       h.next[l] = n.page < n.pages && !past ? { page: n.page + 1, pages: n.pages } : null;
+      if (l === "fr" || (l === "fra" && SEARCH_LANGS.includes("fr"))) quotes = asFrench(l === "fr" ? quotes : frRest(r));
       return year ? quotes.filter((x) => hitYear(x) === year) : quotes;
     }));
     for (const g of got) h.items.push(...g);
@@ -1467,7 +1585,7 @@ async function searchSermons(text, more = false) {
 function renderHits() {
   const h = state.hits, ul = $("sermon-list");
   ul.innerHTML = "";
-  const count = h.year ? `${h.items.length}${h.more ? "+" : ""}` : `${h.total}`;
+  const count = h.year ? `${h.items.length}${h.more ? "+" : ""}` : `${h.about ? "about " : ""}${h.total}`;
   const n = h.year ? h.items.length : h.total;
   $("sermon-list-title").textContent = `FOUND · ${count} paragraph${n === 1 ? "" : "s"}` +
     (h.year ? ` in ${h.year === 9999 ? "other" : h.year}` : "") +
@@ -1674,7 +1792,7 @@ function paintSuggest() {
   if (online.length && navigator.onLine && phrase.length >= 3) {
     onlineTimer = setTimeout(async () => {
       try {
-        const rs = await Promise.all(online.map((l) => mhSearch(l, typed.trim(), exact ? 1 : 0, 1)));
+        const rs = await Promise.all(online.map((l) => mhSearchAll(l, typed.trim(), exact ? 1 : 0, 1)));
         if (seq !== suggestSeq) return;
         const n = rs.reduce((s, r) => s + ((r.pageInfo && r.pageInfo.totalHits) || 0), 0);
         exactCount.textContent = String(localExact + n);
@@ -1724,9 +1842,10 @@ function localIndex(lang) {
           const m = await c.match(`idx/${lang}/meta`), t = m && await c.match(`idx/${lang}/text`);
           if (t) { meta = await m.json(); text = await t.text(); }
         }
+        if (meta && meta.v === IDX_VERSION && onDevice && lang === "fra") text = idxReplaced(text, meta);
         if (meta && meta.v === IDX_VERSION && onDevice) {
           const now = codesOnDevice(lang), had = new Set(meta.codes);
-          const gone = meta.codes.some((x) => !onDevice.has(`${lang}/${x}`)), add = now.filter((x) => !had.has(x));
+          const gone = meta.codes.some((x) => x && !onDevice.has(`${lang}/${x}`)), add = now.filter((x) => !had.has(x));
           if (!gone && add.length < 300) {
             if (add.length) {
               ({ text, meta } = await indexSermons(lang, add, { text, meta }));
@@ -1743,17 +1862,35 @@ function localIndex(lang) {
   }
   return lidxJob[lang];
 }
+/** French sermons whose other translation is here since: what the index had of them is wiped (and the new text added, as for a
+    sermon that came later). */
+function idxReplaced(text, meta) {
+  const own = new Set(meta.own || []), old = new Set();
+  meta.codes.forEach((x, i) => { if (x && !own.has(x) && frCodes.has(x) && onDevice.has(`fr/${x}`)) old.add(i); });
+  if (!old.size) return text;
+  const out = [];
+  let from = 0;
+  meta.starts.forEach((at, k) => {
+    if (!old.has(meta.sermon[k])) return;
+    const end = k + 1 < meta.starts.length ? meta.starts[k + 1] - 3 : text.length - 3;
+    out.push(text.slice(from, at), " ".repeat(end - at));
+    from = end;
+  });
+  for (const i of old) meta.codes[i] = "";
+  return out.join("") + text.slice(from);
+}
 /** The index of these sermons (the plain words of their paragraphs), or an index (from) with them added at its end. */
 async function indexSermons(lang, codes, from) {
   const cache = await caches.open(SERMON_STORE);
   const m = from ? from.meta : { codes: [], starts: [], sermon: [], nums: [], df: [] };
   const chunks = [from ? from.text : " "], starts = m.starts.slice(), sermon = m.sermon.slice(), nums = m.nums.slice();
-  const df = new Map(m.df), all = m.codes.slice();
+  const df = new Map(m.df), all = m.codes.slice(), own = (m.own || []).slice();  // own: French sermons in the other translation
   let pos = from ? from.text.length : 1;
   if (!from) lidxProgress[lang] = 0;
   for (let i = 0; i < codes.length; i++) {
     let data = null;
-    try { const res = await cache.match(blocksUrl(lang, codes[i])); if (res) data = await res.json(); } catch { /* skip it */ }
+    try { const res = await storedBlocks(cache, lang, codes[i]); if (res) data = await res.json(); } catch { /* skip it */ }
+    if (mhSource(lang, codes[i]) !== lang && onDevice && onDevice.has(`fr/${codes[i]}`)) own.push(codes[i]);
     const s = all.length;
     all.push(codes[i]);
     for (const b of (data && data.blocks) || []) {
@@ -1770,7 +1907,7 @@ async function indexSermons(lang, codes, from) {
     }
   }
   // added at the end: no longer in date order (the results are sorted then)
-  const meta = { v: IDX_VERSION, n: all.length, codes: all, starts, sermon, nums, df: [...df], sorted: !from || (m.sorted !== false && !codes.length) };
+  const meta = { v: IDX_VERSION, n: all.filter(Boolean).length, codes: all, own, starts, sermon, nums, df: [...df], sorted: !from || (m.sorted !== false && !codes.length) };
   return { text: chunks.join(""), meta };
 }
 async function saveIndex(lang, text, meta) {
@@ -1865,7 +2002,7 @@ async function localQuotes(lang, ix, ks, words, exact) {
 async function cachedParas(lang, code) {
   const key = `${lang}/${code}`;
   if (!paraCache[key]) {
-    const res = await (await caches.open(SERMON_STORE)).match(blocksUrl(lang, code));
+    const res = await storedBlocks(await caches.open(SERMON_STORE), lang, code);
     const data = res ? await res.json() : { blocks: [] };
     paraCache[key] = (data.blocks || []).map((b) => [b.blockNumber, cleanText(b.blockText)]);
   }
@@ -1905,7 +2042,7 @@ const passages = (items) => items.filter((it) => !isNote(it));
 /* A passage can be "study only" (it.study): it stays in the list and the notes, but never goes to the laptop's
    screen (not in its service list, not numbered). A note can be shown on the screen (it.screen, with an id of its
    own, it.tid): then it goes to the laptop as a text slide. Tapping the number in the list switches either. */
-const onScreen = (it) => (isNote(it) ? !!it.screen && !!(it.title ? titleText(it) : noteText(it.text)) : !it.study);
+const onScreen = (it) => (isNote(it) ? !!it.screen && !!(it.pic || (it.title ? titleText(it) : noteText(it.text))) : !it.study);
 const screenItems = (items) => items.filter(onScreen);
 /** A note for the screen: its lines (bullets as •) and, like a verse formatted with Aa, its bold, italic, underline,
     text colours and marker (headings show as normal text). {text, fmt}: fmt = {src: "text", units: {"1": html}} or null. */
@@ -2081,19 +2218,24 @@ function itemSnippet(it) {
   if (it.kind === "sermon") return it.snippet || "";
   return verseText(it.b, it.c, it.v1);
 }
-function addItem(it) {
+function addItem(...its) {
+  const names = its.length > 3 ? `${its.length} items` : its.map((it) => (isNote(it) ? `the ${noteWord(it)}` : itemLabel(it))).join(" and ");
   if (conn.info) {  // connected: straight into the laptop's service list
-    cmd("list", { mode: "append", service: [toService(it)] });
-    toast(`Added to the laptop: ${itemLabel(it)}`);
+    cmd("list", { mode: "append", service: its.map(toService) });
+    toast(`Added to the laptop: ${names}`);
     return;
   }
-  if (it.kind === "sermon") {
-    const p = state.sermon && state.sermon.code === it.code ? state.sermon.paras.find(([n]) => n === it.v1) : null;
-    it.snippet = p ? p[1].slice(0, 160) : "";
-    if (!p) fillSnippet(it);
+  let first = null;
+  for (const it of its) {
+    if (it.kind === "sermon") {
+      const p = state.sermon && state.sermon.code === it.code ? state.sermon.paras.find(([n]) => n === it.v1) : null;
+      it.snippet = p ? p[1].slice(0, 160) : "";
+      if (!p) fillSnippet(it);
+    }
+    const after = putInList(it);
+    if (it === its[0]) first = after;
   }
-  const after = putInList(it);
-  toast(`Added ${isNote(it) ? "the note" : itemLabel(it)}${after ? ` after ${isNote(after) ? "the note" : itemLabel(after)}` : ""}`);
+  toast(`Added ${names}${first ? ` after ${isNote(first) ? `the ${noteWord(first)}` : itemLabel(first)}` : ""}`);
 }
 /* The item chosen last in a list (tapped, added, or its note written in) has a blue line under it: what is added comes
    there, and is then the chosen one itself, so several in a row keep their order. Nothing chosen: at the end. Per list,
@@ -2171,7 +2313,7 @@ function deleteList(l) {
 /** All lists at a glance, the last changed first: tap one to continue with it. */
 function showMyLists() {
   const what = (l) => {
-    const notes = l.items.map((it) => noteText(isNote(it) ? it.text : it.note)).filter(Boolean);
+    const notes = l.items.map((it) => [it.pic ? picName(it) : "", noteText(noteOf(it))].filter(Boolean).join(" ")).filter(Boolean);
     return { refs: passages(l.items).map(itemLabel).join(" · "), notes: notes.join(" · ") };
   };
   showDialog(`<h2>My lists</h2>
@@ -2265,6 +2407,11 @@ function renderList(at = null) {
       edit.title = "Extra lines on the title slide";
       edit.onclick = () => editListNote(it);
       buttons.push(edit);
+    } else if (it.pic) {
+      li.classList.add("picture");
+      body.append(picRow(it, onScreen(it)));
+      if (it.note) body.append(noteLine(it.note, () => inAllNotes(it, true) || editListNote(it)));
+      body.onclick = () => inAllNotes(it, true) || editListNote(it);
     } else if (isNote(it)) {
       body.append(el("div", "note-text", noteText(it.text) || "Empty note"));
       if (onScreen(it)) body.append(el("div", "screen-tag", "On the screen, as text"));
@@ -2283,12 +2430,12 @@ function renderList(at = null) {
     del.title = "Remove";
     del.onclick = () => {
       if (noteSession && noteSession.target === it) { noteSession = null; $("note-pane").classList.add("hidden"); }
-      const kept = noteText(isNote(it) ? it.text : it.note)
+      const kept = it.pic || noteText(noteOf(it))
         ? trashPut({ type: "item", listId: list.id, listName: list.name, item: it, index: i }) : null;
       if (picked.get(list.id) === it) { if (i) picked.set(list.id, list.items[i - 1]); else picked.delete(list.id); }
       list.items.splice(i, 1); saveLists(); renderList();
       if (noteSession && noteSession.all) reopenAllNotes();  // the document follows the list
-      toastUndo(`Removed: ${it.title ? "title slide" : isNote(it) ? "note" : itemLabel(it)}`, () => {
+      toastUndo(`Removed: ${it.title ? "title slide" : isNote(it) ? noteWord(it) : itemLabel(it)}`, () => {
         trashDrop(kept);
         const l = state.lists.find((x) => x.id === list.id);
         if (!l || l.items.includes(it)) return;
@@ -2303,14 +2450,16 @@ function renderList(at = null) {
     if (!shown) hiddenMark(numEl);
     if (isNote(it)) {
       numEl.classList.add("num-toggle", "note-toggle");
-      numEl.title = onScreen(it) ? "Shown on the screen as text. Tap to keep it as a note only"
+      numEl.title = it.pic ? (it.screen ? "Shown on the screen. Tap to keep it in your list only" : "Tap to show this picture on the laptop's screen")
+        : onScreen(it) ? "Shown on the screen as text. Tap to keep it as a note only"
         : "Tap to show this note on the laptop's screen, as text (e.g. a Strong's description)";
       numEl.onclick = (e) => {
         e.stopPropagation();
-        if (!it.screen && !it.title && !noteText(it.text)) return toast("Write the note first: then it can be shown on the screen.");
+        if (!it.screen && !it.title && !it.pic && !noteText(it.text)) return toast("Write the note first: then it can be shown on the screen.");
         if (it.screen) delete it.screen; else { it.screen = true; it.tid = it.tid || newTid(); }
         saveLists(); renderList(i);
         if (it.title) return toast(it.screen ? "The title slide is shown on the screen" : "The title slide is not shown on the screen (tap the crossed-out eye to change)");
+        if (it.pic) return toast(it.screen ? "The picture is shown on the screen (tap its number to change)" : "The picture is not shown on the screen (tap the crossed-out eye to change)");
         toast(it.screen ? "This note is shown on the screen as text (tap its number to change)" : "This note is a note only again: not on the screen (tap the crossed-out eye to change)");
       };
     } else {
@@ -2891,7 +3040,7 @@ function fmtUnit(it, fmt, dst, key, text) {
   if (!fmt || !fmt.units) return [bare, ""];
   if (fmt.src === dst) {
     const segs = fmt.units[key] ? fmtSegments(fmt.units[key]) : null;
-    return segs && same(segs) ? [segs, "own"] : [bare, ""];
+    if (!segs || same(segs) || dst !== "fra") return segs && same(segs) ? [segs, "own"] : [bare, ""];
   }
   const item = { ...it, fmt }, lang = fmtLang(item, dst);
   const carried = (html, a, whole) => {
@@ -2902,6 +3051,10 @@ function fmtUnit(it, fmt, dst, key, text) {
     }
     return carryKnown.get(known);
   };
+  if (fmt.src === dst) {  // made in the other French translation
+    const [segs, missed] = carried(fmt.units[key], lang, true);
+    return [segs, missed ? "unsure" : "suggested"];
+  }
   const fix = ((fmt.other || {})[dst] || {})[key], fixed = fix && (fix.html ? fmtSegments(fix.html) : bare);
   if (fix && same(fixed)) {
     if (fmtChecked(it, fmt, dst, key) !== null) return [fixed, "checked"];
@@ -3142,7 +3295,7 @@ function openNoteEditor(s) {
   noteSession = s;
   s.backMode = back;
   $("note-title").textContent = s.title;
-  $("note-delete").classList.toggle("hidden", !!s.all);
+  $("note-delete").classList.toggle("hidden", !!s.all || !!(s.pic && s.itemId));  // (on the laptop's list: ✕ there)
   for (const id of ["note-word", "note-pdf"]) $(id).classList.toggle("hidden", !s.all);
   $("note-fold").classList.toggle("hidden", !(s.all && s.sessions.some((n) => n.passage)));
   $("note-fold").textContent = store.get("notesUnfold", false) ? "▴ Hide texts" : "▾ Show texts";
@@ -3174,12 +3327,13 @@ function openNoteEditor(s) {
           ref.onclick = (e) => { e.stopPropagation(); showPassageFromNotes(n.passage, h); };
         }
         body.append(h);
+        if (n.pic) body.append(picBox(n));
       }
       if (ed && !n.heading) { ed.classList.add("free"); ed._key = n.itemId || n.target; }  // a note of its own, not under a passage
       if (ed) body.append(ed);
     }
     fillOpenTexts();  // now, not a moment later: the notes have their full height before they are scrolled
-  } else body.append(makeEditor(s));
+  } else body.append(...(s.pic ? [picBox(s)] : []), makeEditor(s));
   $("note-lang").classList.toggle("hidden", !(s.all && s.sessions.some((n) => n.passage)));
   $("note-lang").value = notesLang();
   if (s.all && notesLang()) {  // the texts of that language not here yet: load them, then show All notes again
@@ -3546,7 +3700,7 @@ function openRefCard(r, ed) {
   btn(conn.info ? "＋ Add to service list" : "＋ Add to list", "ghost", () => addFromNote(it, ed));
   if (conn.info) btn("● Go live", "live", () => {
     if (!canControl()) return;
-    cmd("present", { ref: { kind: "bible", b: it.b, c: it.c, v1: it.v1 } });
+    cmd("present", { ref: { kind: "bible", b: it.b, c: it.c, v1: it.v1 }, vs: upTo(it.v1, it.v2) });
     toast(`Live: ${itemLabel({ ...it, v2: it.v1 })}`);
   });
   box.append(head, text, row);
@@ -3791,17 +3945,28 @@ function fillOpenTexts() {
   finally { fillingTexts = false; }
   paintLive();
 }
-/** The All notes buttons show whether All notes is open: tapped again, they close it (back to the Bible / Sermons). */
+/** The All notes buttons show whether All notes is open: tapped again, they close it (back to the Bible / Sermons). For who presents
+    it is then "Live search": something else is looked up, and the people don't keep looking at the old text meanwhile. */
 function paintNotesButtons() {
   const open = !!(noteSession && noteSession.all);
   for (const id of ["list-all-notes", "remote-notes"]) {
     const b = $(id);
     if (!b) continue;
-    b.textContent = open ? "Hide notes" : "Show notes";
+    const live = open && id === "remote-notes" && inControl();
+    b.textContent = live ? "Live search" : open ? "Hide notes" : "Show notes";
+    b.title = live ? "Makes the screen blank, and shows the Bible and the sermons to look something up" : "";
     b.classList.toggle("on", open);
   }
 }
-const toggleAllNotes = (open) => () => (noteSession && noteSession.all ? closeNoteEditor() : open());
+function liveSearch() {
+  const L = conn.remote && conn.remote.live, search = inControl();
+  closeNoteEditor();
+  if (!search || !L || !L.on_air) return;
+  blog("live search: the screen blank");
+  cmd("blank_on");
+  toast("The screen is blank. Choose a verse or paragraph and tap Go live.");
+}
+const toggleAllNotes = (open) => () => (!(noteSession && noteSession.all) ? open() : conn.info ? liveSearch() : closeNoteEditor());
 /** A reference in All notes, tapped: All notes closes and the passage opens on the left, selected (Go live, Add…).
     All notes, opened again, comes back at this passage. */
 async function showPassageFromNotes(it, h) {
@@ -3812,7 +3977,8 @@ async function showPassageFromNotes(it, h) {
   if (it.kind === "sermon") {
     setTab("sermons");
     await openSermon(it.code, it.v1, it.lang || undefined);
-    state.sel = { kind: "sermon", code: state.sermon.code, lang: state.sermon.lang, start: it.v1, end: it.v2 || it.v1 };
+    const there = new Set(state.sermon.paras.map(([n]) => n)), ns = upTo(it.v1, it.v2).filter((n) => there.has(n));
+    state.sel = chosen({ kind: "sermon", code: state.sermon.code, lang: state.sermon.lang }, ns.length ? ns : [it.v1]);
   } else {
     setTab("bible");
     openChapter(it.b, it.c, { start: it.v1, end: it.v2 || it.v1 });
@@ -3855,7 +4021,7 @@ function closeNoteEditor(switching) {
   noteSession = null;
   closeToolMenu();
   scheduleSync(500);  // what other devices changed meanwhile comes in now
-  for (const ed of $("note-body").querySelectorAll(".note-editor")) if (!noteText(ed.innerHTML) && ed._note && ed._note.remove) ed._note.remove();
+  for (const ed of $("note-body").querySelectorAll(".note-editor")) if (!noteText(ed.innerHTML) && ed._note && ed._note.remove && !ed._note.pic) ed._note.remove();
   $("note-pane").classList.add("hidden");
   if (document.activeElement) document.activeElement.blur();
   $("note-body").innerHTML = "";
@@ -3869,11 +4035,11 @@ function deleteOpenNote() {
   const s = noteSession, ed = $("note-body").querySelector(".note-editor");
   if (!s || s.all || !ed) return;
   const html = cleanNote(ed.innerHTML);
-  const kept = noteText(html) && s.trash ? s.trash(html) : null;
+  const kept = (s.pic || noteText(html)) && s.trash ? s.trash(html) : null;
   const undo = s.remove(html);
   ed.innerHTML = "";
   closeNoteEditor();
-  if (undo && noteText(html)) toastUndo("Note deleted", () => { trashDrop(kept); undo(); });
+  if (undo && (s.pic || noteText(html))) toastUndo(s.pic ? "Picture deleted" : "Note deleted", () => { trashDrop(kept); undo(); });
 }
 function noteChanged(ed) {
   if (!noteSession || !ed || !ed._note) return;
@@ -4261,6 +4427,7 @@ function initNoteEditor() {
 
 /** The note of an item of the list being prepared: a free note (kind "note") or the note on a passage. */
 function listNote(it, list) {
+  if (it.pic) return picNote(it, list);
   const free = isNote(it);
   return {
     target: it, title: it.title ? "Title slide: extra lines" : free ? "Note" : itemLabel(it), html: free ? it.text : it.note, passage: free ? null : it,
@@ -4285,11 +4452,30 @@ function listNote(it, list) {
     },
   };
 }
+/** A picture of the list: shown above what is written with it. */
+function picNote(it, list) {
+  return {
+    target: it, pic: it, title: "Picture", html: it.note || "", passage: null, heading: picName(it), sub: onScreen(it) ? "Picture" : "Picture, not on the screen",
+    save: (h) => { if (noteText(h)) it.note = h; else delete it.note; saveLists(); },
+    rename: (name) => { it.name = name; saveLists(); },
+    trash: () => trashPut({ type: "item", listId: list.id, listName: list.name, item: it, index: list.items.indexOf(it) }),
+    remove: () => {
+      const at = list.items.indexOf(it);
+      if (at >= 0) list.items.splice(at, 1);
+      saveLists();
+      return () => {
+        if (!list.items.includes(it)) list.items.splice(Math.min(at, list.items.length), 0, it);
+        state.current = list.id;
+        saveLists(); renderList();
+      };
+    },
+  };
+}
 function editListNote(it) {
   const list = currentList(), n = listNote(it, list);
-  n.focus = !n.html;
+  n.focus = !n.html && !n.pic;
   n.numList = list;
-  n.before = () => list.items.slice(0, Math.max(0, list.items.indexOf(it))).map((x) => (isNote(x) ? x.text : x.note));
+  n.before = () => list.items.slice(0, Math.max(0, list.items.indexOf(it))).map(noteOf);
   openNoteEditor(n);
 }
 
@@ -4379,7 +4565,7 @@ function trashLabel(x) {
   if (x.type === "list") return [`List “${x.list.name || "unnamed"}”`, countText(x.list.items) + (x.why ? ` · ${x.why}` : "")];
   if (x.type === "note") return [`Note on ${x.label}`, noteText(x.html)];
   const it = x.item;
-  return [it.title ? "Title slide" : isNote(it) ? "Note" : itemLabel(it), noteText(isNote(it) ? it.text : it.note) + (x.why ? ` · ${x.why}` : "")];
+  return [it.title ? "Title slide" : it.pic ? `Picture: ${picName(it)}` : isNote(it) ? "Note" : itemLabel(it), noteText(noteOf(it)) + (x.why ? ` · ${x.why}` : "")];
 }
 function restoreTrash(x) {
   if (x.type === "list") {
@@ -4429,7 +4615,8 @@ function showTrash() {
 /** All lists with their notes in one file, to keep in Files, iCloud Drive, mail… */
 async function backupLists() {
   const date = new Date().toISOString().slice(0, 10);
-  const data = { app: "bible-present-mobile", saved: new Date().toISOString(), lists: state.lists };
+  const pictures = await picsOf(state.lists.flatMap((l) => l.items));
+  const data = { app: "bible-present-mobile", saved: new Date().toISOString(), lists: state.lists, ...(Object.keys(pictures).length ? { pictures } : {}) };
   const file = new File([JSON.stringify(data, null, 1)], `Bible Present backup ${date}.json`, { type: "application/json" });
   if (await sendFile(file, "Bible Present backup")) store.set("lastBackup", Date.now());
 }
@@ -4444,6 +4631,7 @@ function restoreBackup() {
     let data;
     try { data = JSON.parse(await f.text()); } catch { return toast("That file is not a backup."); }
     if (!data || !Array.isArray(data.lists)) return toast("That file is not a Bible Present Notetaker backup.");
+    await picsUnpack(data.pictures);
     importLists(data.lists);
   };
   input.click();
@@ -4671,6 +4859,7 @@ async function runSync() {
       if (keep.length) state.lists = keep;
     }
     changed = (await syncPush(st, key, group, editing)) || changed;
+    await syncPics(st, key, group, editing).catch((e) => blog(`pictures not synced: ${(e && e.message) || e}`));  // the lists are
     st.last = Date.now();
     st.error = "";
   } catch (e) {
@@ -4709,6 +4898,12 @@ async function syncTakeIn(st, key, id, ver, data) {
   if (rec && rec.ver >= ver) return false;  // sent from here, or had already
   let p;
   try { p = await syncOpen(data, key); } catch { return false; }
+  if (p.pic && id === `pic${p.pic}`) {  // a picture
+    await picsUnpack({ [p.pic]: p.data });
+    (st.pics = st.pics || {})[p.pic] = ver;
+    return state.lists.some((l) => l.items.some((it) => it.pic === p.pic));
+  }
+  if (p.deleted && st.pics && id.startsWith("pic")) delete st.pics[id.slice(3)];  // no list has it any more
   const local = state.lists.find((l) => l.id === id);
   const dirty = local && (!rec || rec.deleted || rec.hash !== listHash(local));
   if (p.deleted) {
@@ -4922,9 +5117,9 @@ async function sermonLangsDialog() {
       box.innerHTML = "";
       // the chosen ones first (in their order), then the others as Message Hub lists them
       const rows = [...SERMON_LANGS.map((c) => all.find((x) => x.code === c) || { code: c, name: c }),
-                    ...all.filter((x) => !SERMON_LANGS.includes(x.code))];
+                    ...all.filter((x) => !SERMON_LANGS.includes(x.code) && x.code !== "fr")];  // (French: both as one)
       for (const x of rows) {
-        const label = `${x.name}${x.englishName && x.englishName !== x.name ? ` · ${x.englishName}` : ""}`;
+        const label = x.code === "fra" ? "Français · French" : `${x.name}${x.englishName && x.englishName !== x.name ? ` · ${x.englishName}` : ""}`;
         if (q && !fold(`${label} ${x.code}`).includes(q)) continue;
         const row = el("label", "check");
         const cb = el("input");
@@ -4932,7 +5127,7 @@ async function sermonLangsDialog() {
         cb.checked = chosen.has(x.code);
         cb.onchange = () => { if (cb.checked) chosen.add(x.code); else chosen.delete(x.code); count(); };
         const span = el("span", "", label);
-        span.append(el("span", "sub", x.code === "fra" ? "French: nearly all sermons" : x.code === "fr" ? "the older French: about 130 sermons" : langTag(x.code)));
+        span.append(el("span", "sub", x.code === "fra" ? `nearly all sermons: ${frCodes.size} in Message Hub's “Français”, the others in “Français-A”` : langTag(x.code)));
         row.append(cb, span);
         box.append(row);
       }
@@ -4970,7 +5165,11 @@ async function sermonLangsDialog() {
 /* Sermons are kept in the same cache the service worker keeps opened sermons in, under Message Hub's
    own address, so they open from the device without internet (also in the console's notes). */
 const SERMON_STORE = "bp-lists-sermons";
-const blocksUrl = (lang, code) => `${MH_API}${lang}/sermons/${code}/blocks`;
+const blocksUrl = (lang, code) => `${MH_API}${mhSource(lang, code)}/sermons/${code}/blocks`;
+/** A sermon kept on this device (French: also when only the African translation is here). */
+const storedBlocks = async (cache, lang, code) => await cache.match(blocksUrl(lang, code)) || (mhSource(lang, code) !== lang ? cache.match(`${MH_API}${lang}/sermons/${code}/blocks`) : undefined);
+/** Not on this device yet, or only the other French translation. */
+const toDownload = (lang, code) => !onDevice.has(`${lang}/${code}`) || !onDevice.has(`${mhSource(lang, code)}/${code}`);
 let onDevice = null;  // Set of "lang/CODE" on this device (null until known)
 async function loadOnDevice() {
   if (!("caches" in window) || conn.info) return;
@@ -4979,7 +5178,10 @@ async function loadOnDevice() {
     const set = new Set();
     for (const r of keys) {
       const m = r.url.match(/\/languages\/([a-z]+)\/sermons\/([^/?]+)\/blocks/);
-      if (m) set.add(`${m[1]}/${decodeURIComponent(m[2]).toUpperCase()}`);
+      if (!m) continue;
+      const code = decodeURIComponent(m[2]).toUpperCase();
+      set.add(`${m[1]}/${code}`);
+      if (m[1] === "fr" && frCodes.has(code)) set.add(`fra/${code}`);
     }
     onDevice = set;
   } catch { onDevice = new Set(); }
@@ -5022,7 +5224,7 @@ async function downloadDialog() {
     <div class="buttons"><button id="dl-close" class="ghost">Close</button><button id="dl-go" class="primary">Download</button></div>`, (d) => {
     const chosen = () => [...d.querySelectorAll(".dl-lang:checked")].map((x) => x.value);
     const size = () => {
-      const todo = chosen().reduce((n, l) => n + sermonsIn(l).filter((c) => !onDevice.has(`${l}/${c}`)).length, 0);
+      const todo = chosen().reduce((n, l) => n + sermonsIn(l).filter((c) => toDownload(l, c)).length, 0);
       const mb = Math.max(1, Math.round(todo * KB_PER_SERMON / 1024));
       d.querySelector("#dl-size").textContent = todo ? `To download: ${todo} sermon${todo === 1 ? "" : "s"}, about ${mb} MB.` :
         chosen().length ? "All chosen sermons are on this device." : "Choose a language.";
@@ -5046,7 +5248,7 @@ async function downloadSermons(langs) {
   if (dl.running || !langs.length) return;
   await loadOnDevice();
   const todo = [];
-  for (const l of langs) for (const c of sermonsIn(l)) if (!onDevice.has(`${l}/${c}`)) todo.push([l, c]);
+  for (const l of langs) for (const c of sermonsIn(l)) if (toDownload(l, c)) todo.push([l, c]);
   todo.sort((a, b) => a[1].localeCompare(b[1]) || a[0].localeCompare(b[0]));
   Object.assign(dl, { running: true, stop: false, done: 0, total: todo.length, failed: 0, msg: "", pct: 0 });
   let lock = null;
@@ -5067,6 +5269,12 @@ async function downloadSermons(langs) {
         JSON.parse(body);  // the server sometimes cuts a response short: then try again
         await cache.put(url, new Response(body, { headers: { "Content-Type": "application/json" } }));
         onDevice.add(`${lang}/${code}`);
+        if (mhSource(lang, code) !== lang) {  // in the place of the other French translation
+          onDevice.add(`${mhSource(lang, code)}/${code}`);
+          delete paraCache[`${lang}/${code}`];
+          delete lidx[lang];  // (loaded again, with this text)
+          await cache.delete(`${MH_API}${lang}/sermons/${code}/blocks`).catch(() => {});
+        }
         ok = true;
         unreachable = 0;
       } catch (e) {
@@ -5109,7 +5317,8 @@ const HELP = [
     <p><b>Add it to the Home Screen</b> (Safari: Share → Add to Home Screen). It then opens as an app, works offline,
        and Safari keeps your lists and notes.</p>`],
   ["Finding Bible verses", `
-    <ul><li>Choose a book, a chapter and a verse. Tap a second verse to select the verses in between; tap the selected verse again to clear it.</li>
+    <ul><li>Choose a book, a chapter and the verses: tap each verse you want. Tap a selected verse again to take it out. They don't have to be next to each other.
+        Many verses in a row go faster with <b>Go to…</b>: <code>ps 119:1-24</code> selects them all at once.</li>
     <li><b>Copy</b> in the bar at the bottom copies the selected verses (or sermon paragraphs) with the reference, to paste in another app.</li>
     <li>Or type in <b>Go to…</b>: <code>joh 3:16-18</code>, <code>ps 23</code>, <code>1 kor 13</code>. Dutch, English and French book names work.</li>
     <li><b>Search the Bible text</b>: type words you remember. Verses with the words together come first, then verses with all the words,
@@ -5159,18 +5368,18 @@ const HELP = [
         Tap one to search it again, type above to find one, ✕ removes one, <b>Clear</b> removes all (Undo brings them back).
         Tapping the empty search field also shows the last ones.</li>
     <li><b>Sermon languages</b>: ⋯ → <b>Sermon languages…</b> chooses which of Message Hub's languages are shown and searched
-        (Dutch, English and French at first; also German, Spanish and many more). French is Message Hub's “Français-A”, which has nearly all sermons.</li>
+        (Dutch, English and French at first; also German, Spanish and many more). French comes from Message Hub's “Français” where that has the sermon (about 130), and from “Français-A” for all the others.</li>
     <li><b>Find in this sermon</b>: words or a paragraph number (<code>14</code>). It also looks in the other language:
         English words find the paragraph while you read Dutch (marked “found in EN”), and the other way round.</li>
     <li>Clear <b>Find in this sermon</b> (×) to see all paragraphs again: the list stays at the paragraph you selected.</li>
     <li>NL / EN / FR above the paragraphs switches the language you read on the iPad (the iPad remembers it for the next sermon).
-        A language button shows where Message Hub has that sermon. Tap paragraphs to select them, like verses;
+        A language button shows where Message Hub has that sermon. Tap paragraphs to select them, and again to take them out, like verses;
         <b>Copy</b> copies them with the sermon code and title.</li></ul>
     <p class="note-box">On the screen the laptop shows the paragraph in its own two languages, whichever language you read here
        (Settings → App → Sermons on the laptop). Paragraph numbers are the same in every language.</p>
     <img class="help-anim" data-src="help/sermon-quote.webp" alt="Finding sermon 47-0412, finding “zuiver geloof” in it and adding paragraph 38 to the list">`],
   ["Making a list", `
-    <ul><li>Select verses or paragraphs and tap <b>＋ Add to list</b>. Typing several in Go to… adds them all: <code>joh 3:16; ps 23:1-4; 56-0401M 12</code>.</li>
+    <ul><li>Select verses or paragraphs and tap <b>＋ Add to list</b>. Verses that are not next to each other become separate items. Typing several in Go to… adds them all: <code>joh 3:16; ps 23:1-4; 56-0401M 12</code>.</li>
     <li>Drag <b>⠿</b> to change the order, <b>✕</b> removes (<b>Undo</b> in the message at the bottom puts it back, note and all). Tap an item to see it on the left.</li>
     <li>Keep as many lists as you like, each with its notes: one per service, Bible study or topic. <b>New list</b> starts one.</li>
     <li><b>My lists</b> shows all of them, the last changed first, with their passages and the start of the notes.
@@ -5182,6 +5391,8 @@ const HELP = [
         songs. A note shows ${HIDDEN_ICON} in front of it, like a study-only passage; tap it and the note gets a number and goes to the laptop like a passage (“Text · …”).
         Its bold, italic, underline, text colours and marker go along (headings show as normal text). A long note is shown in parts, like a long paragraph.
         Tap the number to make it only a note again.</li>
+    <li><b>A picture on the screen</b>: tap the picture button next to <b>＋ Note</b> and choose a photo or an image (several at once is fine). It is an item of
+        the list like the others and fills the laptop's screen. Tap it to give it a name, or to write a note with it; that note stays with you.</li>
     <li><b>The dividers</b> between the parts (e.g. between the sermons and their paragraphs, and before the list) can be dragged
         to make a part wider. Double-tap a divider to put it back. On a phone the divider between sermons and paragraphs moves up and down.</li></ul>
     <img class="help-anim" data-src="help/add-passage.webp" alt="Selecting John 3:16 to 18 and adding it to the list">
@@ -5216,7 +5427,7 @@ const HELP = [
         <b>▾ chapter</b> next to a Bible passage (<b>▾ sermon</b> next to sermon paragraphs) shows the rest around it too, in grey; the blue button that stays in sight goes back.
         <b>▾ Show texts</b> at the top unfolds every passage at once (<b>▴ Hide texts</b> folds them all); the notes open that way again next time. Write anywhere: under a passage that has no note yet too (“Add a note…”).
         <b>Word</b> and <b>PDF</b> at the top make a document of it (the references and your notes; for the full texts too, use Export).
-        Tap <b>Hide notes</b> (the same button) to see the Bible or sermon again.</li>
+        Tap <b>Hide notes</b> (the same button; <b>Live search</b> while you present) to see the Bible or sermon again.</li>
     <li>The language box at the top of the notes (<b>As added</b>, <b>NL</b>, <b>EN</b>, <b>FR</b>) shows the passages in another language:
         the reference, the first words and the unfolded text. Dutch uses the Dutch Bible the passage was formatted in, else an added one (e.g. the HSV) before the SV;
         English the KJV, French the Louis Segond. A sermon shows in that language when Message Hub has it, otherwise as added.
@@ -5314,7 +5525,7 @@ const HELP = [
   ["Getting the list to the laptop", `
     <ul><li><b>Start presenter mode</b> (at the bottom left; on a phone at the top: <b>Present</b>; same Wi-Fi as the laptop): on the laptop, Bible Present → <b>iPad</b> → switch it on, then enter the address and the 4-digit code.
        Your list goes along and takes the place of the laptop's service list (the laptop keeps the old one under Lists → Recent), and the iPad
-       becomes the presenting console: tap an item to put it on the screen, Next/Previous, languages.
+       becomes the presenting console: tap an item to put it on the screen, Next/Previous, languages. At the end of an item <b>Next</b> goes to the next item.
        Tap the <b>live box</b> (■) to make the screen blank; tap it again (▶) to show the text.</li>
     <li><b>Again with one tap:</b> for a day after you presented, that same button goes straight there. Another laptop, or another name for
        this device: tap <i>Not connected</i>.</li>
@@ -5323,7 +5534,8 @@ const HELP = [
        <b>Follow along</b> or <b>Take over</b>. After taking over, what the other one put on the screen stops (from Bible Present 1.9.0 on). (Without that question, a setting on the laptop, the last one that connects has control.) Who follows along (yellow) can look around freely; <b>Go to live</b> in the bar goes to what is on the screen now, and <b>Take control</b> takes over. When the list of the other one is another list than yours, your own list and notes are kept out of it; what you write meanwhile comes at the end of your list. The laptop shows the names of the connected devices: to change yours, tap the name of the laptop at the top.
        When another device put its list on the laptop, your own list stays as it is on your iPad.</li>
     <li><b>Display view</b>: for during the service; the iPad starts in it when you connect. Your notes on the left to read along, the list on the right: tap an item
-       or a note to go there. Nothing can be removed, moved or changed by accident. <b>Hide notes</b> gives the Bible and the sermons,
+       or a note to go there. Nothing can be removed, moved or changed by accident. <b>Live search</b> makes the screen blank and gives the Bible and the sermons, to look something up;
+       choose a verse and tap <b>● Go live</b>. <b>Show notes</b> brings your notes back.
        <b>Edit view</b> (above the list) lets you change things.</li>
     <li><b>Back to an earlier verse:</b> with a passage's text open in the notes (<b>▾ show text</b>), tap a <b>verse number</b> (or a sermon's paragraph number) to put
        that one on the screen. <b>▾ chapter</b> or <b>▾ sermon</b> shows the rest of the chapter or sermon in grey; those numbers can be tapped too. The verse on the screen is coloured.
@@ -5566,13 +5778,13 @@ async function askOnline(lang, terms, pages) {
   const pool = new Map(), weights = [];
   await Promise.all(terms.map(async (t) => {
     let match = searchWords(t).length > 1 ? 1 : 0;
-    let r = await mhSearch(lang, t, match, 1).catch(() => null);
-    if (match && r && !(r.quotes || []).length) { match = 0; r = await mhSearch(lang, t, 0, 1).catch(() => null); }
+    let r = await mhSearchAll(lang, t, match, 1).catch(() => null);
+    if (match && r && !(r.quotes || []).length) { match = 0; r = await mhSearchAll(lang, t, 0, 1).catch(() => null); }
     if (!r || !(r.quotes || []).length) return;
     const hits = (r.pageInfo && r.pageInfo.totalHits) || r.quotes.length;
     weights.push({ t, w: askIdf(Math.min(hits, ASK_PARAS - 1), ASK_PARAS) });
     const rs = [r];
-    for (let pg = 2; pg <= Math.min(pages, (r.pageInfo && r.pageInfo.pageCount) || 1); pg++) rs.push(await mhSearch(lang, t, match, pg).catch(() => null));
+    for (let pg = 2; pg <= Math.min(pages, (r.pageInfo && r.pageInfo.pageCount) || 1); pg++) rs.push(await mhSearchAll(lang, t, match, pg).catch(() => null));
     for (const x of rs) for (const q of (x && x.quotes) || []) {
       const code = q.dateCode.toUpperCase(), key = `${code}/${q.blockNumber}`;
       if (!pool.has(key)) pool.set(key, { code, n: q.blockNumber, title: q.title, text: hitText(q.blockText) });
@@ -6562,18 +6774,19 @@ function listAsText(list) {
   return lines.join("\n");
 }
 /** The same file format as the Windows app's Save list / Open list. */
-function listAsFile(list) {
+async function listAsFile(list) {
   // with the bold, colours and marker of each item (the laptop's Open list takes them)
-  const service = screenItems(list.items).map((it) => isNote(it) ? { ref: "Text", ...toService(it) } : withFmt(it.kind === "sermon"
+  const service = screenItems(list.items).map((it) => isNote(it) ? { ref: it.pic ? "Picture" : "Text", ...toService(it) } : withFmt(it.kind === "sermon"
     ? { ref: itemLabel(it), kind: "sermon", code: it.code, v1: it.v1, v2: it.v2 }
     : { ref: `${BOOKS_NL[it.b]} ${it.c}:${range(it.v1, it.v2)}`, b: it.b, c: it.c, v1: it.v1, v2: it.v2 }, it.fmt));
   const name = fileName(datedName(list, "Bible Present list"), "Bible Present list");
-  return new File([JSON.stringify({ name: list.name, service }, null, 2)], `${name}.json`, { type: "application/json" });
+  const pictures = await picsOf(screenItems(list.items));
+  return new File([JSON.stringify({ name: list.name, service, ...(Object.keys(pictures).length ? { pictures } : {}) }, null, 2)], `${name}.json`, { type: "application/json" });
 }
 async function shareFile() {
   const list = currentList();
   if (!screenItems(list.items).length) return toast("The list has no passages for the screen.");
-  await sendFile(listAsFile(list), list.name || "Bible Present list");
+  await sendFile(await listAsFile(list), list.name || "Bible Present list");
 }
 /** A name that a file can have everywhere (Windows, PowerPoint, OneDrive, an iPad), made of any text. */
 function fileName(text, other) {
@@ -6931,11 +7144,68 @@ async function removeOwnBible(id) {
 /** Does this Bible number this chapter the English way ("eng"), the original way ("org"), or are they the same? */
 function numbering(bible, b, c) {
   const n = (bible.books[b][c - 1] || []).length, e = (verseTables.eng[b] || [])[c - 1], o = (verseTables.org[b] || [])[c - 1];
-  return e === o ? "same" : n === o ? "org" : n === e ? "eng" : "same";
+  if (e !== o) return n === o ? "org" : n === e ? "eng" : "same";
+  if (b !== 18 || n !== e) return "same";
+  if (!psalmNumbers.has(bible)) {  // the same number of verses, but not the same verses (Psalm 13): as the other psalms of this Bible
+    let eng = 0, org = 0;
+    bible.books[b].forEach((vs, i) => { const x = verseTables.eng[b][i], y = verseTables.org[b][i]; if (x !== y) { if (vs.length === x) eng++; else if (vs.length === y) org++; } });
+    psalmNumbers.set(bible, org > eng ? "org" : "eng");
+  }
+  return psalmNumbers.get(bible);
+}
+const psalmNumbers = new WeakMap();
+/* Outside the Psalms the tables miss verses that are only partly split. So, as on the laptop (versification.py): chapters with the
+   same number of verses in both Bibles go verse by verse; where the number differs, that chapter and the ones next to it are
+   matched on the length of the verses. */
+const lengthMaps = new WeakMap();  // from → Map: to → {book: Map "c.v" → [[c, v], …]}
+function byLength(from, to, b) {
+  const A = from.books[b], B = to.books[b];
+  if (b === 18 || from === to || !A.length || !B.length || !Array.isArray(A[0]) || !Array.isArray(B[0])) return null;
+  if (!lengthMaps.has(from)) lengthMaps.set(from, new Map());
+  const pair = lengthMaps.get(from);
+  if (!pair.has(to)) pair.set(to, {});
+  const books = pair.get(to);
+  if (books[b]) return books[b];
+  const map = books[b] = new Map(), n = Math.max(A.length, B.length), odd = new Set();
+  for (let i = 0; i < n; i++) if ((A[i] || []).length !== (B[i] || []).length) for (const c of [i, i + 1, i + 2]) if (c >= 1 && c <= n) odd.add(c);
+  const items = (books, run) => run.flatMap((c) => (books[c - 1] || []).map((t, i) => [c, i + 1, (t || "").length + 1]));
+  for (let c = 1; c <= n; c++) {
+    if (!odd.has(c)) continue;
+    const run = [];
+    while (odd.has(c)) run.push(c++);
+    for (const [x, y] of matchLengths(items(A, run), items(B, run))) for (const [ch, v] of x) map.set(`${ch}.${v}`, y.map(([p, q]) => [p, q]));
+  }
+  return map;
+}
+/** Two rows of verses [[c, v, length], …] of the same text, matched: [[some of a, some of b], …] (Gale and Church). */
+function matchLengths(a, b) {
+  const MOVES = [[1, 1, 0], [2, 1, 0.6], [1, 2, 0.6], [3, 1, 1.4], [1, 3, 1.4], [2, 2, 1.6]], n = a.length, m = b.length;
+  const add = (rows) => rows.reduce((s, x) => [...s, s[s.length - 1] + x[2]], [0]), la = add(a), lb = add(b), ratio = la[n] / Math.max(1, lb[m]);
+  const cost = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(Infinity)), back = cost.map(() => []);
+  cost[0][0] = 0;
+  for (let i = 0; i <= n; i++) for (let j = 0; j <= m; j++) {
+    if (cost[i][j] === Infinity) continue;
+    for (const [p, q, more] of MOVES) {
+      if (i + p > n || j + q > m) continue;
+      const x = cost[i][j] + Math.abs(Math.log((la[i + p] - la[i]) / (ratio * (lb[j + q] - lb[j])))) * 2 + more;
+      if (x < cost[i + p][j + q]) { cost[i + p][j + q] = x; back[i + p][j + q] = [p, q]; }
+    }
+  }
+  const out = [];
+  if (cost[n][m] === Infinity) return out;
+  for (let i = n, j = m; i || j;) { const [p, q] = back[i][j]; out.unshift([a.slice(i - p, i), b.slice(j - q, j)]); i -= p; j -= q; }
+  return out;
 }
 /** The verses [[c, v]] in Bible `to` of verses v1-v2 of chapter c in Bible `from`. */
 function convertVerses(from, to, b, c, v1, v2) {
-  const out = [], seen = new Set();
+  const out = [], seen = new Set(), lengths = byLength(from, to, b);
+  if (lengths) {
+    for (let v = v1; v <= (v2 || v1); v++) for (const [tc, tv] of lengths.get(`${c}.${v}`) || [[c, v]]) {
+      if (seen.has(`${tc}.${tv}`) || !(to.books[b][tc - 1] || [])[tv - 1]) continue;
+      seen.add(`${tc}.${tv}`); out.push([tc, tv]);
+    }
+    return out;
+  }
   for (let v = v1; v <= (v2 || v1); v++) {
     const orgs = numbering(from, b, c) === "eng" ? verseTables.engToOrg.get(`${b}.${c}.${v}`) || [[b, c, v]] : [[b, c, v]];
     for (const [ob, oc, ov] of orgs) {
@@ -7905,6 +8175,15 @@ function renderOutline(list) {
   if (exportWhen(list)) box.append(el("p", "o-when", exportWhen(list)));
   for (const it of list.items) {
     if (it.title && !noteText(it.text)) continue;  // what it shows is at the top already
+    if (it.pic) {
+      const sec = el("div", "o-item"), img = el("img", "o-pic");
+      img.alt = ""; if (it.thumb) img.src = it.thumb;
+      picUrl(it.pic).then((url) => { if (url) img.src = url; });
+      sec.append(el("div", "o-ref", picName(it)), img);
+      if (it.note && withNotes()) sec.append(noteBlock(it.note));
+      box.append(sec);
+      continue;
+    }
     if (isNote(it)) { if (withNotes()) box.append(noteBlock(it.text)); continue; }
     const sec = el("div", "o-item");
     const { label, src, paras } = exportItem(it);
@@ -7922,6 +8201,7 @@ function outlineText(list) {
   const lines = [list.name || "Outline", ...(exportWhen(list) ? [exportWhen(list)] : []), ""];
   for (const it of list.items) {
     if (it.title && !noteText(it.text)) continue;
+    if (it.pic) { lines.push(`[Picture: ${picName(it)}]`, ...(it.note && withNotes() ? [noteText(it.note)] : []), ""); continue; }
     if (isNote(it)) { if (withNotes()) lines.push(noteText(it.text), ""); continue; }
     const { label, paras } = exportItem(it);
     lines.push(label);
@@ -8039,6 +8319,7 @@ function outlineParas(list) {
   const num = numberedHeadings(list) ? { h2: 0, h3: 0 } : null;  // the same numbers as in the notes
   for (const it of list.items) {
     if (it.title && !noteText(it.text)) continue;
+    if (it.pic) { paras.push({ style: "Reference", runs: [{ text: `Picture: ${picName(it)}` }] }); if (it.note && withNotes()) paras.push(...noteParas(it.note, num)); continue; }
     if (isNote(it)) { if (withNotes()) paras.push(...noteParas(it.text, num)); continue; }
     const { label, src, paras: texts } = exportItem(it);
     paras.push({ style: "Reference", runs: [{ text: label }] });
@@ -8341,17 +8622,19 @@ const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const b64enc = (obj) => btoa(unescape(encodeURIComponent(JSON.stringify(obj)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const b64dec = (s) => JSON.parse(decodeURIComponent(escape(atob(s.replace(/-/g, "+").replace(/_/g, "/")))));
 const withFmt = (d, fmt) => (fmt ? { ...d, fmt } : d);  // the formatting for the screen travels along
-const toService = (it) => (it.title ? titleSlide(it) : isNote(it) ? withFmt({ kind: "text", text: noteToScreen(it.text), tid: it.tid }, noteScreen(it.text).fmt)
+const toService = (it) => (it.title ? titleSlide(it) : it.pic ? { kind: "text", text: picName(it), tid: it.tid, pic: it.pic } : isNote(it) ? withFmt({ kind: "text", text: noteToScreen(it.text), tid: it.tid }, noteScreen(it.text).fmt)
   : withFmt(it.kind === "sermon" ? { kind: "sermon", code: it.code, v1: it.v1, v2: it.v2 }
                                  : { kind: "bible", b: it.b, c: it.c, v1: it.v1, v2: it.v2 }, it.fmt));
 const fromService = (d) => (d.kind === "text" && d.head ? { kind: "note", title: true, head: { name: d.head[0] || "", when: d.head[1] || "" }, screen: true, tid: d.tid || newTid(),
                                                             text: textToNoteHtml(String(d.text).split("\n").slice(d.head.filter(Boolean).length).join("\n")) }
+  : d.pic ? { kind: "note", pic: d.pic, name: String(d.text || ""), text: "", screen: true, tid: d.tid || newTid() }
   : d.kind === "text" ? { kind: "note", text: textToNoteHtml(d.text), screen: true, tid: d.tid || newTid() }
   : withFmt(d.kind === "sermon" ? { kind: "sermon", code: d.code, v1: d.v1, v2: d.v2 }
                                 : { kind: "bible", b: d.b, c: d.c, v1: d.v1, v2: d.v2 }, d.fmt));
 /** A list item with its notes (what travels to the console and back). */
 const withStudy = (it, study) => (study ? { ...it, study: true } : it);
-const planNote = (it) => ({ kind: "note", text: it.text || "", ...(it.screen ? { screen: true } : {}), ...(it.tid ? { tid: it.tid } : {}), ...(it.title ? { title: true, head: titleHead(it) } : {}) });  // tid: kept while off the screen
+const planNote = (it) => ({ kind: "note", text: it.text || "", ...(it.screen ? { screen: true } : {}), ...(it.tid ? { tid: it.tid } : {}), ...(it.title ? { title: true, head: titleHead(it) } : {}),
+  ...(it.pic ? { pic: it.pic, name: picName(it), ...(it.thumb ? { thumb: it.thumb, ar: it.ar } : {}), ...(it.note ? { note: it.note } : {}) } : {}) });  // tid: kept while off the screen
 const toPlan = (it) => (isNote(it) ? planNote(it) : withStudy(withNote(toService(it), it.note), it.study));
 const fromPlan = (d) => (isNote(d) ? planNote(d) : withStudy(withNote(fromService(d), d.note), d.study));
 
@@ -8393,6 +8676,291 @@ const wovenItems = (service, plan) => weave(service, plan).map((w) =>
   : w.item ? withNote(withFmt(fromService(w.item), "fmt" in w.item ? w.item.fmt : w.planned && w.planned.fmt), w.planned && w.planned.note)
     : w.orphan ? { kind: "note", text: `<h3>${esc(w.orphan)}</h3>${noteHtml(w.note.note)}` }
     : w.note.study ? fromPlan(w.note) : planNote({ ...w.note, screen: false }));
+
+// ---------------------------------------------------------------- a picture as a note
+/* A note that is a picture: {kind: "note", pic: id, name, thumb, ar, text: "", note?, screen, tid}. The item has only a tiny copy
+   (thumb), so lists, backups and syncing stay small; the picture itself is kept on this device under its id, in IndexedDB
+   (slDb in slides.js). It fills the laptop's screen; what is written with it (note) stays here, as with a passage. The laptop
+   keeps the pictures too (pictures.py): they go along in the address when connecting, or are sent from its own page. */
+const picSizes = new Map();  // id → bytes here
+const picUrls = new Map();   // id → promise of an address to show it
+const picName = (it) => String(it.name || "").trim() || "Picture";
+const noteOf = (it) => (isNote(it) && !it.pic ? it.text : it.note) || "";  // what is written there, as html
+const noteWord = (it) => (it.pic ? "picture" : "note");
+async function picGet(id) {
+  const p = await slDb("readonly", (s) => s.get(`pic:${id}`)).catch(() => null);
+  if (!p || !p.bytes) return null;
+  p.bytes = new Uint8Array(p.bytes);
+  picSizes.set(id, p.bytes.length);
+  return p;
+}
+/** Keeps a picture, unless this device has a better copy of it. */
+async function picTake(id, mime, bytes) {
+  const old = await picGet(id);
+  if (old && old.bytes.length >= bytes.length) return;
+  await slDb("readwrite", (s) => s.put({ mime, bytes, at: Date.now() }, `pic:${id}`));
+  picSizes.set(id, bytes.length);
+  picUrls.delete(id);
+}
+const picBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+const picMime = (bytes) => (bytes[0] === 0x89 ? "image/png" : "image/jpeg");
+function picB64(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+const picRemote = (id) => (conn.info ? `api/picture?id=${encodeURIComponent(id)}&token=${encodeURIComponent(conn.token || "")}` : "");
+/** The picture itself: from this device, or (presenting) from the laptop. */
+async function picFetch(id) {
+  const p = await picGet(id);
+  if (p || !conn.info) return p;
+  const ctl = new AbortController(), stop = setTimeout(() => ctl.abort(), 8000);
+  try {
+    const r = await fetch(picRemote(id), { signal: ctl.signal });
+    if (!r.ok) return null;
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    return { mime: picMime(bytes), bytes };
+  } catch { return null; } finally { clearTimeout(stop); }
+}
+function picUrl(id) {
+  if (!picUrls.has(id)) picUrls.set(id, picFetch(id).then((p) => { if (!p) picUrls.delete(id); return p ? URL.createObjectURL(new Blob([p.bytes], { type: p.mime })) : ""; }));
+  return picUrls.get(id);
+}
+/** The tiny copy for in the lists. */
+function picThumb(canvas) {
+  const f = Math.min(1, 168 / Math.max(canvas.width, canvas.height)), c = el("canvas");
+  let from = canvas;  // halved a few times first: made small in one go it looks ragged
+  while (from.width * 0.5 > canvas.width * f * 1.2) { const half = el("canvas"); half.width = from.width >> 1 || 1; half.height = from.height >> 1 || 1; half.getContext("2d").drawImage(from, 0, 0, half.width, half.height); from = half; }
+  c.width = Math.max(1, Math.round(canvas.width * f)); c.height = Math.max(1, Math.round(canvas.height * f));
+  const g = c.getContext("2d");
+  g.fillStyle = "#000"; g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(from, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", 0.6);
+}
+/** Gives an item that came without them its tiny copy and its shape. */
+async function picDress(it) {
+  if (it.thumb) return false;
+  const p = await picGet(it.pic);
+  if (!p) return false;
+  const made = await readPicture("", new Blob([p.bytes], { type: p.mime })).catch(() => null);
+  if (!made) return false;
+  it.thumb = picThumb(made.canvas); it.ar = Math.round((made.w / made.h) * 1000) / 1000;
+  return true;
+}
+/** Photos or files chosen → their items. What a camera calls a photo says nothing: those are just "Picture". */
+async function picItems(files) {
+  const out = [];
+  for (const f of files) {
+    try {
+      const made = await readPicture(f.name, f), id = newTid();
+      const name = f.name.replace(/\.[^.]+$/, "").replace(/_+/g, " ").trim().slice(0, 80);
+      await picTake(id, made.mime, made.bytes);
+      out.push({ kind: "note", pic: id, name: /^(image|img|dsc|dscn|pxl|photo|foto|screenshot|schermafbeelding)?[\s\d_.-]*$|^[0-9a-f-]{30,}$/i.test(name) ? "Picture" : name, text: "",
+                 thumb: picThumb(made.canvas), ar: Math.round((made.w / made.h) * 1000) / 1000, screen: true, tid: newTid() });
+    } catch (e) {
+      blog(`picture not added: ${(e && e.message) || e}`);
+      toast(e && /quota/i.test(e.name || "") ? "There is no room left on this device for the picture." : `“${f.name}” can't be used as a picture.`);
+    }
+  }
+  return out;
+}
+function choosePictures(then) {
+  const input = el("input");
+  input.type = "file";
+  input.accept = "image/*";
+  input.multiple = true;
+  input.onchange = async () => { const items = await picItems([...input.files]); if (items.length) then(items); };
+  input.click();
+}
+/** ＋ picture in the notetaker: under the item chosen last, as everything that is added. */
+function addPictures() {
+  choosePictures((items) => {
+    for (const it of items) putInList(it);
+    if (noteSession && noteSession.all) reopenAllNotes();
+    toast(items.length > 1 ? `${items.length} pictures added` : "Picture added: it is shown on the screen like a passage");
+  });
+}
+/** … and while presenting: at the end of the list, and on the laptop's list when this device has control. */
+function addConsolePictures() {
+  if (!conn.remote) return;
+  choosePictures((items) => {
+    if (!conn.retList) conn.retList = { id: newList().id, name: "", plan: [] };
+    for (const it of items) {
+      delete it.screen;
+      setPlan(consolePlan().concat(it));
+      if (!inControl()) continue;
+      const w = weave(conn.remote.service, consolePlan()).find((x) => x.note && x.note.tid === it.tid);
+      if (w) consoleOnScreen(w);
+    }
+    refreshConsoleNotes();
+    if (!inControl()) toast("Added to your notes. To show it on the screen, take control first.");
+    $("list-items").scrollTop = $("list-items").scrollHeight;
+  });
+}
+/** A picture in a list: its tiny copy, its name, and whether it is shown. */
+function picRow(it, shown) {
+  const row = el("div", "pic-row"), img = el("img", "pic-thumb"), side = el("div", "pic-side");
+  img.alt = ""; img.draggable = false;
+  img.onerror = () => img.classList.add("none");
+  const src = it.thumb || picRemote(it.pic);
+  if (src) img.src = src; else img.classList.add("none");
+  side.append(el("div", "label", picName(it)), el("div", "screen-tag", shown ? "On the screen, as a picture" : "Picture, not on the screen"));
+  row.append(img, side);
+  return row;
+}
+/** The picture above its note. In its own window also its name, to change. */
+function picBox(n) {
+  const it = n.pic, box = el("div", "note-pic"), img = el("img");
+  img.alt = picName(it);
+  if (it.ar) { img.style.aspectRatio = it.ar; img.style.width = `min(100%, calc(var(--pic-high) * ${it.ar}))`; }
+  if (it.thumb) img.src = it.thumb;
+  picUrl(it.pic).then((url) => {
+    if (url) img.src = url;
+    else box.append(el("p", "hint", "Only this small copy of the picture is here: the picture itself is on the device where it was added."));
+  });
+  box.append(img);
+  if (n.rename && noteSession && !noteSession.all && !inService()) {
+    const label = el("label", "field", "Name"), input = el("input");
+    input.type = "text"; input.maxLength = 80; input.value = picName(it); input.enterKeyHint = "done"; input.autocomplete = "off";
+    input.oninput = () => { n.rename(input.value.trim() || "Picture"); clearTimeout(noteRender); noteRender = setTimeout(renderList, 400); };
+    input.onkeydown = (e) => { if (e.key === "Enter") input.blur(); };
+    label.append(input);
+    box.append(label);
+  }
+  return box;
+}
+/** Pictures (ids) for in an address of which `room` characters are left: {id: base64}, packed; each smaller when there are many. */
+async function picsPack(ids, room) {
+  const all = [];
+  for (const id of new Set(ids)) { const p = await picFetch(id); if (p) all.push([id, p]); }
+  all.sort((a, b) => a[1].bytes.length - b[1].bytes.length);  // what the small ones leave is for the large ones
+  let left = room / (window.CompressionStream ? 1.4 : 1.85);
+  const out = {}, skipped = [];
+  for (let i = 0; i < all.length; i++) {
+    const [id, p] = all[i], most = left / (all.length - i);
+    const bytes = p.bytes.length <= most ? p.bytes : await picSmaller(p, most);
+    if (!bytes) { skipped.push(id); continue; }
+    out[id] = picB64(bytes);
+    left -= bytes.length;
+  }
+  blog(`pictures in the address: ${Object.keys(out).length} of ${all.length}, ${Math.round(Object.values(out).reduce((n, t) => n + t.length, 0) * 0.75 / 1024)} kB`);
+  return Object.keys(out).length ? pack(out) : "";
+}
+/** A copy of at most so many bytes, or null when it would not be worth showing. */
+async function picSmaller(p, most) {
+  const made = await readPicture("", new Blob([p.bytes], { type: p.mime })).catch(() => null);
+  if (!made) return null;
+  for (const [long, q] of [[1920, 0.85], [1920, 0.72], [1600, 0.72], [1600, 0.6], [1280, 0.65], [1280, 0.5], [960, 0.6], [800, 0.5]]) {
+    const f = Math.min(1, long / Math.max(made.w, made.h)), c = el("canvas");
+    c.width = Math.max(1, Math.round(made.w * f)); c.height = Math.max(1, Math.round(made.h * f));
+    const g = c.getContext("2d");
+    g.fillStyle = "#000"; g.fillRect(0, 0, c.width, c.height);  // what was see-through is black on the screen
+    g.imageSmoothingQuality = "high";
+    g.drawImage(made.canvas, 0, 0, c.width, c.height);
+    const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", q));
+    if (blob && blob.size <= most) return new Uint8Array(await blob.arrayBuffer());
+  }
+  return null;
+}
+/** What came along in an address or a file: {id: base64}. */
+async function picsUnpack(all) {
+  for (const [id, b64] of Object.entries(all || {})) {
+    if (!/^[a-z0-9]{6,40}$/.test(id) || typeof b64 !== "string") continue;
+    try { const bytes = picBytes(b64); await picTake(id, picMime(bytes), bytes); } catch (e) { blog(`picture ${id} not kept (${(e && e.message) || e})`); }
+  }
+}
+const picsArrive = (packed) => (packed ? unpack(packed).then(picsUnpack).catch((e) => blog(`pictures: what came along can't be read (${(e && e.message) || e})`)) : Promise.resolve());
+/** The pictures of lists as {id: base64}, for in a file. */
+async function picsOf(items) {
+  const out = {};
+  for (const id of new Set(items.filter((it) => it.pic).map((it) => it.pic))) { const p = await picGet(id); if (p) out[id] = picB64(p.bytes); }
+  return out;
+}
+/** After each news, when this device has control: the pictures on the list that the laptop does not have (or has less sharp). */
+async function sendPics(s) {
+  if (!s || !s.pics || conn.picBusy || !s.controller || s.controller.sid !== deviceId()) return;
+  conn.picBusy = true;
+  const tries = conn.picTries = conn.picTries || new Map();
+  let failed = false;
+  try {
+    await conn.picsIn;
+    for (const [id, there] of Object.entries(s.pics)) {
+      if ((there && (picSizes.get(id) ?? Infinity) <= there * 1.3) || (tries.get(id) || 0) >= 5) continue;
+      const p = await picGet(id);
+      if (!p) {
+        picSizes.set(id, 0);
+        if (!there && !conn.picTold) { conn.picTold = true; toast("A picture on the list is not on the laptop. Go back to the notetaker and connect again."); }
+        continue;
+      }
+      if (there && p.bytes.length <= there * 1.3) continue;
+      tries.set(id, (tries.get(id) || 0) + 1);
+      const t0 = Date.now(), ctl = new AbortController(), stop = setTimeout(() => ctl.abort(), 30000);
+      let ok = false;
+      try {
+        ok = (await fetch("api/cmd", { method: "POST", cache: "no-store", signal: ctl.signal, headers: { "Content-Type": "application/json", "X-BP-Token": conn.token || "" },
+                                       body: JSON.stringify({ action: "picture", sid: deviceId(), dev: myName(), seq: Date.now(), id, data: picB64(p.bytes) }) })).ok;
+      } catch { /* again below */ }
+      clearTimeout(stop);
+      blog(`picture ${id} sent: ${ok ? "yes" : "FAILED"}, ${Math.round(p.bytes.length / 1024)} kB in ${Date.now() - t0} ms`);
+      failed = failed || !ok;
+    }
+  } finally { conn.picBusy = false; }
+  if (failed) setTimeout(() => sendPics(conn.remote), 6000);
+}
+/** The ids of all pictures that are still in a list or in Recently deleted. */
+function picsUsed() {
+  const ids = new Set(), look = (items) => { for (const it of items || []) if (it && it.pic) ids.add(it.pic); };
+  if (conn.info) { look(ownPlan()); look(conn.retList && conn.retList.other && conn.retList.other.plan); }
+  else {
+    for (const l of state.lists) look(l.items);
+    for (const x of trashGet()) look(x.list ? x.list.items : [x.item]);
+  }
+  return ids;
+}
+/** Pictures that nothing uses any more go (not what came in the last two days: its list can still be on its way). */
+async function picsTidy() {
+  try {
+    const used = picsUsed(), keys = (await slDb("readonly", (s) => s.getAllKeys())) || [];
+    for (const k of keys) {
+      if (!String(k).startsWith("pic:") || used.has(k.slice(4))) continue;
+      const p = await slDb("readonly", (s) => s.get(k));
+      if (!p || Date.now() - (p.at || 0) > 2 * 864e5) await slDb("readwrite", (s) => s.delete(k));
+    }
+  } catch (e) { blog(`pictures: not tidied (${(e && e.message) || e})`); }
+}
+/** Syncing: each picture is a record of its own. It says "deleted", so that an app from before 2.17 leaves it alone. */
+async function syncPics(st, key, group, editing) {
+  st.pics = st.pics || {};  // id → version on the server
+  const used = picsUsed();
+  for (const id of used) {
+    if (st.pics[id]) continue;
+    const p = await picGet(id);
+    if (!p) continue;
+    const bytes = p.bytes.length > 700000 ? await picSmaller(p, 700000) : p.bytes;
+    if (!bytes) continue;
+    const r = await syncSend(group, `pic${id}`, 0, await syncSeal({ deleted: true, pic: id, data: picB64(bytes), device: st.device, t: Date.now() }, key));
+    if (r.ver) st.pics[id] = r.ver;
+    else if (r.conflict) st.pics[id] = r.conflict.ver || 1;  // another device was first
+  }
+  if (editing) return;  // what the other devices changed was not taken in: a list can still need them
+  for (const [id, ver] of Object.entries(st.pics)) {
+    if (used.has(id)) continue;
+    const r = await syncSend(group, `pic${id}`, ver, await syncSeal({ deleted: true, device: st.device, t: Date.now() }, key));
+    if (r.ver || r.conflict) delete st.pics[id];
+  }
+}
+/** Back from a laptop before 1.10.0: its page knows a picture only as a note (or as two). It is what it was. */
+function ownPictures(items, list) {
+  for (const was of list.items.filter((it) => it.pic)) {
+    const mine = items.filter((it) => isNote(it) && it.tid && it.tid === was.tid);
+    if (!mine.length || mine.some((it) => it.pic)) continue;
+    const one = { ...was };
+    if (mine.some((it) => it.screen)) one.screen = true; else delete one.screen;
+    const at = items.indexOf(mine.find((it) => it.screen) || mine[0]);
+    items = items.map((it, i) => (i === at ? one : it)).filter((it) => it === one || !mine.includes(it));
+  }
+  return items;
+}
 
 /* Between note taking and presenting the browser opens another page (the app's own, or the laptop's). What it builds up
    step by step stays behind a plain cover until it is complete (index.html puts it there before the first drawing). */
@@ -8557,8 +9125,9 @@ async function initConnected(info) {
   if (h.get("ret")) { conn.ret = h.get("ret"); store.set("return", conn.ret); } else conn.ret = store.get("return", null);
   if (h.get("handoff")) { try { conn.handoff = b64dec(h.get("handoff")); } catch { } }
   if (conn.handoff && conn.handoff.id) {  // the list with its notes, for the console and the way back
-    store.set("returnList", { id: conn.handoff.id, name: conn.handoff.name, date: conn.handoff.date, plan: conn.handoff.plan || conn.handoff.items });
+    store.set("returnList", { id: conn.handoff.id, name: conn.handoff.name, date: conn.handoff.date, plan: conn.handoff.plan || conn.handoff.items, have: conn.handoff.have || [] });
   }
+  conn.picsIn = picsArrive(h.get("pics"));  // the pictures of the list
   readCompat(h);
   $("conn-pill").classList.toggle("old", !!laptopMissing());  // an orange ! at the laptop's name: tap it for the check
   conn.backup = h.get("backup");    // all lists, for the laptop to keep
@@ -8662,6 +9231,7 @@ function afterState(s) {
   }
   if (conn.handoff) sendHandoff();
   sendLook(s);
+  sendPics(s);
   if (!conn.handoff && !conn.sending && (!conn.sentList || s.list_from === me)) settle();
 }
 /** Which sermon paragraphs the screen shows in parts (a, b, c…): the laptop decides, with its settings. */
@@ -9014,6 +9584,7 @@ function paintControl() {
   if (conn.remote && conn.wasMine !== mine) paintConsoleBar(conn.remote);  // what the live box says and does
   if (conn.wasMine !== undefined && conn.wasMine !== mine) blog(mine ? "this device has control" : `${c.name} has control now`);
   conn.wasMine = mine;
+  paintNotesButtons();
   paintConn();
 }
 /** Following along: a button at the top to where the screen is now. */
@@ -9101,9 +9672,14 @@ function backToLists(off = false) {
     fetch("api/cmd", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json", "X-BP-Token": conn.token || "" },
                        body: JSON.stringify({ action: "release_control", sid: deviceId(), seq: Date.now(), ...(key ? { keep: true, key } : {}) }) }).catch(() => {});
   } catch { /* the page goes away anyway */ }
-  leaveTo(`${conn.ret}#return=${b64enc({ id: list.id, name: list.name, items, woven: true, studyKnown: true, laptop: conn.info.version, host: location.host, laptopName: conn.info.name || "", place: key,
-                                                 backedUp: store.get("backedUp", 0) })}`,
-          "Back to the notetaker…", navigator.onLine ? "" : "No internet: the notetaker did not open.");
+  const url = `${conn.ret}#return=${b64enc({ id: list.id, name: list.name, items, woven: true, studyKnown: true, laptop: conn.info.version, host: location.host, laptopName: conn.info.name || "", place: key,
+                                                 backedUp: store.get("backedUp", 0) })}`;
+  const go = (more = "") => leaveTo(url + more, "Back to the notetaker…", navigator.onLine ? "" : "No internet: the notetaker did not open.");
+  // pictures that the notetaker does not have (added while presenting, or by someone else) come along
+  const pics = items.filter((it) => it.pic && !(list.have || []).includes(it.pic)).map((it) => it.pic);
+  if (!pics.length) return go();
+  cover("Back to the notetaker…");
+  picsPack(pics, 1900000 - url.length).catch(() => "").then((packed) => go(packed ? `&pics=${packed}` : ""));
 }
 const ownPlan = () => (conn.retList && conn.retList.plan) || [];
 /** Following along with a list that is not this device's own: its own list and notes stay out of it. What is written
@@ -9150,8 +9726,8 @@ function checkForeign(s) {
 /** What was written while following with another list, as notes at the end of this device's own list. */
 function notesFromFollowing() {
   const o = conn.retList && conn.retList.other;
-  const out = !o ? [] : o.plan.filter((n) => (isNote(n) ? !n.screen && noteText(n.text) : noteText(n.note || "")))
-    .map((n) => (isNote(n) ? planNote(n) : { kind: "note", text: `<h3>${esc(itemLabel(n))}</h3>${noteHtml(n.note)}` }));
+  const out = !o ? [] : o.plan.filter((n) => (n.pic && !n.screen) || (isNote(n) && !n.pic ? !n.screen && noteText(n.text) : noteText(n.note || "")))
+    .map((n) => (n.pic && n.screen ? { kind: "note", text: `<h3>${esc(picName(n))}</h3>${noteHtml(n.note)}` } : isNote(n) ? planNote(n) : { kind: "note", text: `<h3>${esc(itemLabel(n))}</h3>${noteHtml(n.note)}` }));
   if (out.length) out.unshift({ kind: "note", text: `<h2>${esc(`Notes while following${o.name ? `: ${o.name}` : ""}`)}</h2>` });
   return out;
 }
@@ -9159,6 +9735,16 @@ const listDay = () => (!isForeign() && conn.retList && conn.retList.date) || "";
 const listName = () => (isForeign() ? conn.retList.other.name : conn.retList && conn.retList.name) || "Service list";
 /** Notes in the console: edited here, kept on this iPad until going back to the lists. */
 function consoleNote(w) {
+  const pic = w.item ? (w.item.pic ? (w.planned && w.planned.pic ? w.planned : fromService(w.item)) : null) : w.note.pic ? w.note : null;
+  if (pic) {
+    const n = w.item ? w.planned : w.note, plan = consolePlan(), keep = () => store.set("returnList", conn.retList);
+    const shown = { target: n || undefined, itemId: w.item ? w.item.id : null, pic, title: "Picture", heading: picName(pic), sub: w.item ? "Picture" : "Picture, not on the screen", passage: null };
+    return !n ? shown : { ...shown, html: n.note || "",
+      save: (h) => { if (noteText(h)) n.note = h; else delete n.note; keep(); },
+      rename: (name) => { n.name = name; keep(); if (w.item) sendTextSoon(w.item.id, n); },
+      remove: () => { if (!w.item && plan.includes(n)) plan.splice(plan.indexOf(n), 1); keep(); },
+    };
+  }
   if (w.item && w.item.kind === "text" && w.planned) {  // a note shown as text: the note itself is what is shown
     const n = w.planned;
     return {
@@ -9263,7 +9849,7 @@ function consoleListKey(r) {
   // a note open: which row is marked as being edited belongs to what the list shows (All notes marks none)
   const t = noteSession && noteSession.target;
   const editing = t ? weave(r.service, consolePlan()).findIndex((w) => (w.item ? w.planned === t : w.note === t)) : -1;
-  return JSON.stringify([r.service.map((x) => [x.id, x.label, x.snippet, x.kind, x.fmt]), consolePlan(), editing]);
+  return JSON.stringify([r.service.map((x) => [x.id, x.label, x.snippet, x.kind, x.fmt, x.pic && !!(r.pics || {})[x.pic]]), consolePlan(), editing]);
 }
 /** The marks only: live, waiting for the laptop, presented (✓). */
 function markConsoleRows(r) {
@@ -9342,13 +9928,17 @@ function renderRemote(fromLaptop = false) {
       const li = el("li", "note");
       li.classList.toggle("editing", !!noteSession && noteSession.target === w.note);
       const body = el("div", "body");
-      body.append(el("div", "note-text", w.orphan ? `${w.orphan}: ${noteText(w.note.note)}` : (w.note.title ? titleText(w.note) : noteText(w.note.text)) || "Empty note"));
+      if (w.note.pic) {
+        li.classList.add("picture");
+        body.append(picRow(w.note, false));
+        if (w.note.note) body.append(noteLine(w.note.note, () => openConsoleNote(w, w.note)));
+      } else body.append(el("div", "note-text", w.orphan ? `${w.orphan}: ${noteText(w.note.note)}` : (w.note.title ? titleText(w.note) : noteText(w.note.text)) || "Empty note"));
       body.onclick = () => openConsoleNote(w, w.note);
       const n = el("span", "num", "");
       if (!w.orphan) {
         hiddenMark(n);
         n.classList.add("num-toggle", "note-toggle");
-        n.title = "Tap to show this note on the laptop's screen, as text";
+        n.title = w.note.pic ? "Tap to show this picture on the laptop's screen" : "Tap to show this note on the laptop's screen, as text";
         n.onclick = (e) => { e.stopPropagation(); consoleOnScreen(w); };
       }
       li.append(consoleGrip(li, ul), n, body, consoleDel(w));
@@ -9365,7 +9955,8 @@ function renderRemote(fromLaptop = false) {
     li.classList.toggle("done", !!it.done);
     const grip = consoleGrip(li, ul);
     const body = el("div", "body");
-    body.append(el("div", "label", it.label), el("div", "snip", it.snippet || ""));
+    if (it.pic) { li.classList.add("picture"); body.append(picRow(w.planned && w.planned.pic ? w.planned : fromService(it), true)); }
+    else body.append(el("div", "label", it.label), el("div", "snip", it.snippet || ""));
     if (w.planned && w.planned.note) body.append(noteLine(w.planned.note, () => openConsoleNote(w, it.id)));
     body.title = "Tap to put this on the screen";
     li.classList.toggle("pending", pendingItem() === it.id && !li.classList.contains("live"));
@@ -9394,13 +9985,13 @@ function renderRemote(fromLaptop = false) {
       cmd("format", { id: it.id, label: it.label, fmt });
     } }));
     const numEl = el("span", "num num-toggle", it.done && !li.classList.contains("live") ? "✓" : i);
-    numEl.title = it.kind === "text" ? "Tap to take this note off the screen (it stays a note)"
+    numEl.title = it.pic ? "Tap to take this picture off the laptop's list (it stays in yours)" : it.kind === "text" ? "Tap to take this note off the screen (it stays a note)"
       : "Tap to make this study only: off the laptop's list, kept in your notes";
     numEl.onclick = (e) => { e.stopPropagation(); consoleOffScreen(w); };
     let tools = [fmtBtn];
     if (it.kind === "text") {  // a note shown as text: written here, the laptop gets the text
       const edit = el("button", "del note-btn", "✎");
-      edit.title = "Edit this text";
+      edit.title = it.pic ? "Name and note of this picture" : "Edit this text";
       edit.onclick = () => editConsoleNote(w);
       tools = w.planned ? [edit] : [];
     }
@@ -9416,7 +10007,7 @@ function consoleDel(w) {
   del.title = "Remove from your list";
   del.onclick = (e) => {
     e.stopPropagation();
-    const n = w.note, what = w.orphan ? `note on ${w.orphan}` : isNote(n) ? "note" : itemLabel(n);
+    const n = w.note, what = w.orphan ? `note on ${w.orphan}` : isNote(n) ? noteWord(n) : itemLabel(n);
     if (noteSession && noteSession.target === n) closeNoteEditor();
     const putBack = takeFromPlan(n);
     redrawHere();
@@ -9487,7 +10078,7 @@ function paintUndo() {
 
 /* Display view: for during the service. All notes on the left to read along, the list on the right to go from item to
    item; nothing can be removed, moved, formatted or edited. A tap on a number still takes an item off the laptop's
-   list or puts it back. "Hide notes" gives the Bible and the sermons, to look something up. */
+   list or puts it back. "Live search" gives the Bible and the sermons, to look something up. */
 const inService = () => document.body.classList.contains("service");
 function setService(on) {
   if (fmtSession) closeFormat();
@@ -9540,6 +10131,8 @@ const LAPTOP_NEEDS = [
   // Bible Present 1.10.0 (with 1.9.1 in it) is not released yet: take the // away in the version that goes out with it
   // ["1.10.0", "The presentation layout that you prepared on this iPad is not used."],
   // ["1.10.0", "The title slide of your list is shown as ordinary text."],
+  // ["1.10.0", "Pictures on your list are not shown: only their names."],
+  // ["1.10.0", "Next at the end of a passage goes on to the next verse, not to the next item of your list."],
   // ["1.10.0", "While presenting, the buttons stand at their old places: no bar at the bottom, and no live box that you can tap."],
   // ["1.10.0", "Back to notetaker ends the connection: the laptop does not keep your place."],
   // ["1.10.0", "With two laptops on the network, you can't choose which one to use."],
@@ -9739,19 +10332,24 @@ function paintConsoleBar(r) {
     : L.blank ? `The screen is blank.${inControl() ? " Tap here to show the text again." : ""}`
     : L.hidden ? "The output screen on the laptop is hidden."
     : inControl() ? "Nothing on screen yet. Tap an item, or choose a verse and tap Go live." : "Nothing on screen yet.";
+  const pic = L.on_air && L.pic ? (consolePlan().find((n) => n.pic === L.pic) || { pic: L.pic }) : null, img = $("live-pic");
+  const src = pic ? pic.thumb || picRemote(pic.pic) : "";
+  if ((img.getAttribute("src") || "") !== src) { if (src) img.src = src; else img.removeAttribute("src"); }
+  img.classList.toggle("hidden", !src);
+  if (pic) $("live-text").textContent = "";  // its name is in the line above
   const can = (L.on_air || L.blank) && inControl();
   $("live-do").innerHTML = !can ? "" : L.blank ? "▶<span> Show</span>" : "■<span> Blank</span>";
   card.setAttribute("aria-label", L.on_air ? `Live: ${L.ref}${can ? ". Tap to blank the screen" : ""}` : L.blank ? `Blank${can ? `. Tap to show ${L.ref || "the text"} again` : ""}` : "Not live");
   card.title = !can ? "" : L.on_air ? "Tap to blank the screen" : L.blank ? "Tap to show the text again" : "";
   // nothing before or after what is live (the first paragraph of a sermon…): say so, an empty button looks like a fault
-  const what = L.kind === "sermon" ? "the sermon" : L.kind === "text" ? "the text" : "the Bible";
+  const what = L.kind === "sermon" ? "the sermon" : L.pic ? "the picture" : L.kind === "text" ? "the text" : "the Bible";
   for (const [id, to, other, word] of [["next-ref", r.next, r.prev, "end"], ["prev-ref", r.prev, r.next, "start"]]) {
-    $(id).textContent = to || (L.ref && other ? `${word} of ${what}` : "");
+    $(id).textContent = to || (L.item ? `${word} of the list` : L.ref && other ? `${word} of ${what}` : "");
     $(id).classList.toggle("none", !to);
-    // the step goes outside the item on the list: another colour
-    const out = !!(to && (L.item || L.around) && !(id === "next-ref" ? r.next_in_item : r.prev_in_item)), b = $(id).parentElement;
+    // the step leaves the item (to the next one), or the chosen verses: another colour
+    const out = !!(to && (L.item || L.around || r.chosen) && !(id === "next-ref" ? r.next_in_item : r.prev_in_item)), b = $(id).parentElement;
     b.classList.toggle("edge", out);
-    b.title = out ? `Goes ${id === "next-ref" ? "past the end" : "before the start"} of your passage` : "";
+    b.title = !out ? "" : L.around ? "Goes on outside your passage" : `Goes to the item ${id === "next-ref" ? "after" : "before"} this one`;
   }
   const seg = $("ctl-show"), showKey = JSON.stringify([r.show, r.show_labels]);
   if (seg.dataset.key === showKey && seg.children.length) return;  // the same: no new buttons under a finger
@@ -9842,7 +10440,7 @@ function consoleOffScreen(w) {
   conn.remote.service = conn.remote.service.filter((x) => x.id !== w.item.id);  // at once; then the laptop
   cmd("remove", { id: w.item.id, label: w.item.label });
   refreshConsoleNotes(place);
-  offerUndo(isNote(it) ? "Off the screen: kept as a note" : `Study only: ${itemLabel(it)}`, () => {
+  offerUndo(it.pic ? "Off the screen: kept in your list" : isNote(it) ? "Off the screen: kept as a note" : `Study only: ${itemLabel(it)}`, () => {
     // found by what it is: the plan is made anew at every change of the list
     const again = weave(conn.remote.service, consolePlan()).find((x) => x.note && !x.orphan && undoKey(x.note) === key);
     if (again) consoleOnScreen(again);
@@ -9854,11 +10452,11 @@ function placeInNotes(w) {
   const n = noteSession && noteSession.all && noteSession.sessions.find((x) => (w.item ? x.itemId === w.item.id : x.target === w.note));
   return n ? n.place : null;
 }
-const undoKey = (it) => (isNote(it) ? `N ${it.text || ""}` : refKey(it));
+const undoKey = (it) => (isNote(it) ? `N ${it.pic || it.text || ""}` : refKey(it));
 /** Console: a study-only passage (or a note) onto the laptop's list, after the passage before it. */
 function consoleOnScreen(w) {
   if (!conn.remote || w.item || !canControl()) return;
-  if (isNote(w.note) && !(w.note.title ? titleText(w.note) : noteText(w.note.text))) return toast("Write the note first: then it can be shown on the screen.");
+  if (isNote(w.note) && !w.note.pic && !(w.note.title ? titleText(w.note) : noteText(w.note.text))) return toast("Write the note first: then it can be shown on the screen.");
   if (noteSession && !noteSession.all) closeNoteEditor();
   const { woven, items, at } = consoleItems(w);
   if (at < 0) return;
@@ -9870,11 +10468,11 @@ function consoleOnScreen(w) {
   keepPlan(items);
   const d = toService(it);
   const pos = after == null ? 0 : conn.remote.service.findIndex((x) => x.id === after) + 1;
-  conn.remote.service.splice(pos, 0, { ...d, id: `new-${Date.now()}`, label: isNote(it) ? "Text" : itemLabel(it), snippet: "" });  // until the laptop answers
+  conn.remote.service.splice(pos, 0, { ...d, id: `new-${Date.now()}`, label: it.pic ? `Picture  ·  ${picName(it)}` : isNote(it) ? "Text" : itemLabel(it), snippet: "" });  // until the laptop answers
   cmd("insert", { after, service: [d] });
   refreshConsoleNotes(place);
   back();
-  toast(isNote(it) ? "This note is on the laptop's list: shown as text" : `${itemLabel(it)} is on the laptop's list again`);
+  toast(it.pic ? "The picture is on the laptop's list" : isNote(it) ? "This note is on the laptop's list: shown as text" : `${itemLabel(it)} is on the laptop's list again`);
 }
 /** After the console's list changed: redraw it, and All notes (if open) with it. */
 function refreshConsoleNotes(prefer = null) {
@@ -10110,12 +10708,13 @@ function watchPlace() {
 }
 /** To the laptop's page, with this list and its notes. failed: a text, or what to do when nothing comes of it. */
 async function connectTo(addr, restore, failed) {
-  const list = currentList();
+  const list = currentList(), pics = list.items.filter((it) => it.pic).map((it) => it.pic);
+  for (const id of pics) await picGet(id);  // (picSizes then says which are here)
   const params = new URLSearchParams({ ret: location.href.split("#")[0], app: appVersion(), needs: b64enc(LAPTOP_NEEDS),
                                        dev: (syncState() || {}).device || myName() });
   if (hasItems(list) && !restore) {  // (only a title slide: the laptop keeps its list)
     // items: the passages (all a laptop up to 1.5.1 understands); plan: the whole list with the notes
-    params.set("handoff", b64enc({ id: list.id, name: list.name, date: list.date, items: screenItems(list.items).map(toService),
+    params.set("handoff", b64enc({ id: list.id, name: list.name, date: list.date, items: screenItems(list.items).map(toService), have: [...new Set(list.items.filter((it) => it.pic).map((it) => it.pic))].filter((id) => picSizes.get(id)),
                                    plan: list.items.map(toPlan) }));
   }
   if (restore) params.set("restore", deviceId());
@@ -10127,6 +10726,10 @@ async function connectTo(addr, restore, failed) {
     const packed = await pack(look).catch(() => ""), long = params.toString().length + packed.length;
     if (long < 1900000) params.set("look", packed);  // Chrome's addresses end at 2 MB
     blog(`look of the screen ${long < 1900000 ? "goes along" : "left out: too large"} (${Math.round(packed.length / 1024)} kB)`);
+  }
+  if (pics.length && !restore) {
+    const packed = await picsPack(pics, 1880000 - params.toString().length).catch((e) => { blog(`pictures: ${(e && e.message) || e}`); return ""; });
+    if (packed) params.set("pics", packed);
   }
   leaveTo(`http://${addr}/#${params}`, keptPlace() ? "Back to presenter mode…" : "Starting presenter mode…", () => {
     dropPlace();
@@ -10146,6 +10749,7 @@ async function handleReturn() {
   history.replaceState(null, "", location.pathname);
   let data;
   try { data = b64dec(h.get("return")); } catch { return; }
+  await picsArrive(h.get("pics"));
   if (data.backedUp) store.set("laptopBackup", data.backedUp);
   store.set("laptopVersions", { ...store.get("laptopVersions", {}), [store.get("laptop", "biblepresent.local:8080")]: data.laptop || "1.8.4 or older" });  // told from 1.8.5 on
   // it worked just now: the next time with one tap (an older laptop doesn't tell its address)
@@ -10158,7 +10762,8 @@ async function handleReturn() {
   if (!list) { list = newList(data.name || "From the laptop"); state.lists.push(list); }
   if (list.items.some((it) => isNote(it) || it.note)) trashPut({ type: "list", list, why: "the version before the laptop" });
   // a console of a laptop up to 1.5.1 sends the passages only: put this list's notes back in between
-  const items = ownTitle(data.woven ? (data.items || []).map(fromPlan) : wovenItems(data.items || [], list.items), list);
+  const items = ownPictures(ownTitle(data.woven ? (data.items || []).map(fromPlan) : wovenItems(data.items || [], list.items), list), list);
+  for (const it of items) if (it.pic) await picDress(it);
   // the first words and the language of a sermon paragraph don't travel along: not to be fetched again, one row after another
   const had = new Map(list.items.filter((it) => it.kind === "sermon" && it.snippet).map((it) => [refKey(it), it]));
   for (const it of items) {
@@ -10204,8 +10809,8 @@ function keepStudy(oldItems, newItems) {
   return out;
 }
 function countText(items) {
-  const p = passages(items).length, n = items.filter((it) => isNote(it) && !(it.title && !noteText(it.text))).length;
-  return `${p} passage${p === 1 ? "" : "s"}` + (n ? `, ${n} note${n === 1 ? "" : "s"}` : "");
+  const p = passages(items).length, n = items.filter((it) => isNote(it) && !it.pic && !(it.title && !noteText(it.text))).length, k = items.filter((it) => it.pic).length;
+  return `${p} passage${p === 1 ? "" : "s"}` + (n ? `, ${n} note${n === 1 ? "" : "s"}` : "") + (k ? `, ${k} picture${k === 1 ? "" : "s"}` : "");
 }
 
 // ---------------------------------------------------------------- tabs & modes
@@ -10372,7 +10977,11 @@ async function init() {
   const bs = $("bible-select");
   for (const b of BIBLES) { const o = el("option", "", b.id); o.value = b.id; o.title = b.name; bs.appendChild(o); }
   bs.value = state.bibleId;
-  bs.onchange = async () => { await loadBible(bs.value); openChapter(state.book, state.chapter); renderList(); if (bibleHits) onBibleSearch(); };
+  bs.onchange = async () => {
+    const cols = document.querySelector(".bible-cols"), chapter = cols.classList.contains("picked");
+    await switchBible(bs.value);
+    if (bibleHits) { onBibleSearch(); cols.classList.toggle("picked", chapter); }
+  };
   $("book-select").onchange = (e) => openChapter(+e.target.value, 1);
   $("chapter-select").onchange = (e) => openChapter(state.book, +e.target.value);
   $("ref-input").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); onRefInput(); } });
@@ -10425,6 +11034,8 @@ async function init() {
   $("list-delete").onclick = () => deleteList(currentList());
   $("list-browse").onclick = showMyLists;
   $("list-note").onclick = addFreeNote;
+  $("list-pic").onclick = addPictures;
+  $("remote-pic").onclick = addConsolePictures;
   $("list-all-notes").onclick = toggleAllNotes(openAllNotes);
   $("remote-notes").onclick = toggleAllNotes(openAllConsoleNotes);
   $("remote-note").onclick = addConsoleNote;
@@ -10507,6 +11118,7 @@ async function init() {
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
   setTimeout(keepManual, 15000);
+  setTimeout(picsTidy, 20000);
   watchForUpdate();
 }
 /* An app on the Home Screen (or the Dock of a Mac) can stay open for days: it never reloads by itself, so it
