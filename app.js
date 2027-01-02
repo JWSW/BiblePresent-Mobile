@@ -321,8 +321,9 @@ function describeNode(t) {
 /* Dead taps. After a long time in the background (seen on 2027-01-01: 112 minutes, and turned meanwhile) iPadOS can give the
    page a wrong size (846 high instead of 1280, even -86). The page then runs, shows everything and scrolls, but every touch
    lands on <html>, the bare page behind it all, and no click comes. That never happens otherwise: <body> fills the page.
-   So for a tap that lands there, this page finds out by itself what is at that place, and passes the tap on to it. And it loads
-   itself again, once, as soon as nothing is going on: after such a tap, or when the size is wrong on coming back to the app. */
+   So for a tap that lands there, this page finds out by itself what is at that place, and passes the tap on to it. Loading the
+   page again does not help (seen in the log, and WebKit bug 313800): iPadOS measures again only when its window really changes,
+   so the user is asked to turn the iPad and back. */
 /** What is drawn at this place, from where everything is (not from elementFromPoint, which can be wrong just then). */
 function whatIsAt(x, y, again = false) {
   let best = null, n = 0;
@@ -353,8 +354,8 @@ function whatIsAt(x, y, again = false) {
   if (best && best.node.id === "list-items" && !again) return whatIsAt(x, y - 5, true);  // the gap under a row is the row's (li::after)
   return best && best.node !== document.body ? best.node : null;
 }
-const deadTaps = { down: null, sent: 0, count: 0, bars: null, reload: 0 };
-const TAP_RELOAD_MS = 10 * 60 * 1000;  // not again within this time: if it did not help, it would go on and on
+const deadTaps = { down: null, sent: 0, count: 0, bars: null, wrong: false };
+const TURN_IT = "The iPad gave this page a wrong size. Your taps still work. To put it right: turn the iPad on its side and back.";
 /** How much of the screen's height is not the page's (Safari's bars), when this page has the full width of an iPad; else null. */
 function barsHeight() {
   const a = Math.min(screen.width, screen.height), b = Math.max(screen.width, screen.height);
@@ -369,38 +370,14 @@ function sizeIsWrong() {
   if (ae && (ae.isContentEditable || /^(INPUT|TEXTAREA)$/.test(ae.tagName))) return false;  // the keyboard
   return bars !== null && deadTaps.bars !== null && bars - deadTaps.bars > 150;
 }
-/** Loads the page again when nothing is going on. false: done just now already. */
-function reloadForTaps(why) {
-  if (deadTaps.reload) return true;
-  if (Date.now() - ((store.get("tapReload", null) || {}).at || 0) < TAP_RELOAD_MS) return false;
-  blog(`${why}: this page loads itself again when quiet`);
-  const tryIt = () => {
-    if (!deadTaps.count && !sizeIsWrong()) { deadTaps.reload = 0; blog("put right meanwhile: not loaded again"); return; }
-    const quiet = document.visibilityState === "visible" && !dragging && (!noteSession || inService()) && $("overlay").classList.contains("hidden") &&
-      !listBusy() && !(conn.info && pendingItem()) && Date.now() - deadTaps.sent > 2000;
-    if (!quiet) { deadTaps.reload = setTimeout(tryIt, 500); return; }
-    const mark = { at: Date.now(), check: true };
-    store.set("tapReload", mark);
-    if ((store.get("tapReload", null) || {}).at !== mark.at) return;  // cannot be remembered
-    blog(`loading this page again (page ${innerWidth}×${innerHeight})`);
-    try { saveLog(); } finally { location.reload(); }
-  };
-  deadTaps.reload = setTimeout(tryIt, 1200);
-  return true;
-}
 function watchDeadTaps() {
   const root = document.documentElement;
   addEventListener("pointerdown", (e) => {
     if (!e.isTrusted) return;
     deadTaps.down = null;
-    const after = store.get("tapReload", null);
-    if (after && after.check) {  // the first touch since: for the log
-      store.set("tapReload", { at: after.at });
-      blog(`loading the page again ${e.target === root ? "did NOT help: taps still do not arrive" : "helped: taps arrive"} (page ${innerWidth}×${innerHeight})`);
-    }
     if (e.target !== root) {
       if (!sizeIsWrong()) deadTaps.bars = barsHeight();
-      if (deadTaps.count) blog(`taps arrive again (${deadTaps.count} passed on)`);
+      if (deadTaps.count) blog(`taps arrive again (${deadTaps.count} passed on, page ${innerWidth}×${innerHeight})`);
       deadTaps.count = 0;
     } else if (e.pointerType !== "mouse" && e.isPrimary && !root.dataset.cover)
       deadTaps.down = { id: e.pointerId, x: e.clientX, y: e.clientY, at: Date.now() };
@@ -408,15 +385,23 @@ function watchDeadTaps() {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
     setTimeout(() => {  // the size has settled by then
-      if (document.visibilityState === "visible" && sizeIsWrong()) reloadForTaps(`back in front with a wrong size (page ${innerWidth}×${innerHeight}, screen ${screen.width}×${screen.height})`);
+      if (document.visibilityState !== "visible" || deadTaps.wrong || !sizeIsWrong()) return;
+      deadTaps.wrong = true;
+      blog(`back in front with a wrong size (page ${innerWidth}×${innerHeight}, screen ${screen.width}×${screen.height})`);
+      toast(TURN_IT);
     }, 1500);
   });
+  addEventListener("resize", () => setTimeout(() => {
+    if (!deadTaps.wrong || sizeIsWrong()) return;
+    deadTaps.wrong = false;
+    blog(`the size is right again (page ${innerWidth}×${innerHeight})`);
+  }, 600));
   addEventListener("pointercancel", () => { deadTaps.down = null; }, { capture: true, passive: true });
   addEventListener("pointerup", (e) => {
     const d = deadTaps.down;
     if (!e.isTrusted || !d || d.id !== e.pointerId) return;
     deadTaps.down = null;
-    if (e.target !== root || Date.now() - d.at > 900 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 12) return;  // a swipe, a long press
+    if (e.target !== root || Date.now() - d.at > 900 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 30) return;  // a swipe (scrolling cancels it anyway), a long press
     passTapOn(d.x, d.y);
   }, { capture: true, passive: true });
   addEventListener("click", (e) => {  // the real one after all: once is enough
@@ -432,11 +417,7 @@ function passTapOn(x, y) {
   const first = !deadTaps.count++, drag = node.closest(".grip, .splitter");
   blog(`A TAP DID NOT ARRIVE at ${Math.round(x)},${Math.round(y)} (page ${innerWidth}×${innerHeight}, visible ${vv ? `${Math.round(vv.width)}×${Math.round(vv.height)}` : "?"}, ` +
        `screen ${screen.width}×${screen.height}, iPadOS sees ${under ? describeNode(under) : "nothing"}): ${drag ? "not passed on to" : "passed on to"} ${describeNode(node)}`);
-  if (first) {
-    const again = reloadForTaps("taps do not arrive");
-    setTimeout(() => toast(again ? "The iPad lost track of your taps. This page loads again in a moment."
-      : "The iPad lost track of your taps. Go to the home screen and back to put it right."), 400);
-  }
+  if (first) { deadTaps.wrong = true; setTimeout(() => toast(TURN_IT), 400); }
   if (drag) return;
   deadTaps.sent = Date.now();
   const at = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, view: window };
@@ -1993,9 +1974,10 @@ const withNote = (it, note) => (note ? { ...it, note } : it);
    has the lines the user adds. In presenter mode there is no list around it, so these travel along as head: {name, when}. */
 const DATE_LANGS = { nl: "nl-NL", en: "en-GB", fr: "fr-FR" };
 const isDate = (d) => /^\d{4}-\d\d-\d\d$/.test(d || "") && !isNaN(new Date(`${d}T12:00`));
-function dateText(d, lang = bibleLang(), short = false) {
+/** "Sunday 3 Jan 2027"; short: "Sun 3 Jan 2027"; month "long": "Sunday 3 January 2027" (for searching). */
+function dateText(d, lang = bibleLang(), short = false, month = "short") {
   if (!isDate(d)) return "";
-  const t = new Date(`${d}T12:00`).toLocaleDateString(DATE_LANGS[lang] || "en-GB", { weekday: short ? "short" : "long", day: "numeric", month: short ? "short" : "long", year: "numeric" });
+  const t = new Date(`${d}T12:00`).toLocaleDateString(DATE_LANGS[lang] || "en-GB", { weekday: short ? "short" : "long", day: "numeric", month, year: "numeric" });
   return t[0].toUpperCase() + t.slice(1);
 }
 const whenText = (l, short = false) => [dateText(l.date, bibleLang(), short), l.place].filter(Boolean).join("  ·  ");
@@ -2012,15 +1994,17 @@ function titleSlide(it) {
   if (own.text) { if (segs.length) segs.push(["\n", false, false, false, null, null]); segs.push(...(own.fmt ? fmtSegments(own.fmt.units[1]) : [[own.text, false, false, false, null, null]])); }
   return withFmt({ kind: "text", text: titleText(it), tid: it.tid, head: [h.name.trim(), h.when] }, segs.length ? { src: "text", units: { 1: fmtHtml(segs, false) } } : null);
 }
-/** The places of all lists, the one used last first. */
-function knownPlaces() {
+/** The places of all lists, the one used last first. but: not of this list (its place may be half typed). */
+function knownPlaces(but = null) {
   const all = new Map();
-  for (const l of [...state.lists].sort((a, b) => (b.changed || 0) - (a.changed || 0))) if (l.place && !all.has(fold(l.place))) all.set(fold(l.place), l.place);
+  for (const l of state.lists.filter((x) => x !== but).sort((a, b) => (b.changed || 0) - (a.changed || 0))) if (l.place && !all.has(fold(l.place))) all.set(fold(l.place), l.place);
   return [...all.values()];
 }
 /** The line under the name of the list: its date and place, or how to add them. */
 function paintListInfo() {
-  const l = currentList(), t = whenText(l, true), b = $("list-info");
+  // the year only when it says something: another one, and not within half a year
+  const l = currentList(), d = isDate(l.date) && new Date(`${l.date}T12:00`), near = d && (d.getFullYear() === new Date().getFullYear() || Math.abs(d - Date.now()) < 183 * 864e5);
+  const day = dateText(l.date, bibleLang(), true), t = [near ? day.replace(/,? \d{4}$/, "") : day, l.place].filter(Boolean).join("  ·  "), b = $("list-info");
   b.textContent = t || "＋ Date";
   b.classList.toggle("empty", !t);
 }
@@ -2030,18 +2014,29 @@ function showListInfo(l = currentList()) {
   showDialog(`<h2>About this list</h2>
     <label class="field">Title<input id="li-name" type="text" autocomplete="off" maxlength="120" value="${esc(l.name)}" placeholder="Name of this list"></label>
     <div class="field"><label for="li-date">Date</label><div class="li-row"><input id="li-date" type="date" value="${isDate(l.date) ? l.date : ""}"><button id="li-today" class="ghost small">Today</button><button id="li-sunday" class="ghost small">Sunday</button><button id="li-nodate" class="ghost small" aria-label="No date">✕</button></div></div>
-    <label class="field">Place<input id="li-place" type="text" autocomplete="off" maxlength="80" value="${esc(l.place || "")}" placeholder="Choose one below, or type a new one"></label>
+    <label class="field">Place<input id="li-place" type="text" autocomplete="off" maxlength="80" value="${esc(l.place || "")}" autocapitalize="words" spellcheck="false" enterkeyhint="done" role="combobox" aria-autocomplete="list" aria-controls="li-places" aria-expanded="false" placeholder="Type a place"></label>
     <div class="li-places" id="li-places"></div>
     <label class="o-texts"><input type="checkbox" id="li-slide"> Title slide: shows these at the start, on the big screen</label>
     <div class="buttons"><button id="li-close" class="primary">Done</button></div>`, (d) => {
     const q = (s) => d.querySelector(s), slide = () => l.items.find((it) => it.title);
     const save = () => { saveLists(); renderList(); };
-    const places = () => {
-      const box = q("#li-places"), typed = fold(q("#li-place").value.trim()), all = knownPlaces(), exact = all.some((p) => fold(p) === typed);
+    // while typing: the places used before with a word that starts so (none: those that have it anywhere); else the few used last
+    const all = knownPlaces(l), RECENT = 4, MOST = 5;
+    let at = -1;  // the suggestion chosen with the arrow keys
+    const choose = (p) => { l.place = q("#li-place").value = p; save(); places(false); };
+    const places = (typing) => {
+      const box = q("#li-places"), typed = fold(q("#li-place").value.trim()), find = typing && typed;
+      const words = (s) => ` ${s.replace(/[^\p{L}\p{N}]+/gu, " ").trimStart()}`, starts = (p) => words(fold(p)).includes(words(typed));
+      const others = find ? all.filter((p) => fold(p) !== typed) : all, fit = find ? others.filter(starts) : all;
+      const show = find ? (fit.length ? fit : others.filter((p) => fold(p).includes(typed))).slice(0, MOST) : all.slice(0, RECENT);
+      at = -1;
       box.innerHTML = "";
-      for (const p of all.filter((x) => !typed || exact || fold(x).includes(typed)).slice(0, 12)) {
-        const b = el("button", fold(p) === typed ? "active" : "ghost", p);
-        b.onclick = () => { l.place = q("#li-place").value = p; save(); places(); };
+      box.classList.toggle("suggest", !!find);
+      box.classList.toggle("hidden", !show.length);
+      q("#li-place").setAttribute("aria-expanded", String(!!find && show.length > 0));
+      for (const p of show) {
+        const b = el("button", !find && fold(p) === typed ? "active" : "ghost", p);
+        b.onclick = () => choose(p);
         box.append(b);
       }
     };
@@ -2052,7 +2047,20 @@ function showListInfo(l = currentList()) {
     q("#li-today").onclick = () => date(day(0));
     q("#li-sunday").onclick = () => date(day((7 - new Date().getDay()) % 7));
     q("#li-nodate").onclick = () => date("");
-    q("#li-place").oninput = (e) => { const v = e.target.value.trim(); if (v) l.place = v; else delete l.place; save(); places(); };
+    q("#li-place").oninput = (e) => { const v = e.target.value.trim(); if (v) l.place = v; else delete l.place; save(); places(true); };
+    q("#li-place").onchange = () => {  // written as before: "ede" is Ede
+      const same = all.find((p) => fold(p) === fold(l.place || ""));
+      if (same && same !== l.place) { l.place = q("#li-place").value = same; save(); }
+    };
+    q("#li-place").onkeydown = (e) => {
+      if (e.isComposing) return;
+      const rows = q("#li-places").classList.contains("suggest") ? [...q("#li-places").children] : [];
+      if (e.key === "Enter") { e.preventDefault(); if (rows[at]) choose(rows[at].textContent); else e.target.blur(); return; }
+      if (!rows.length || !/^Arrow(Down|Up)$/.test(e.key)) return;
+      e.preventDefault();
+      at = e.key === "ArrowDown" ? Math.min(at + 1, rows.length - 1) : Math.max(at - 1, -1);
+      rows.forEach((b, i) => b.classList.toggle("on", i === at));
+    };
     q("#li-slide").checked = !!slide() && !!slide().screen;
     q("#li-slide").onchange = (e) => {
       const it = slide();
@@ -2061,7 +2069,7 @@ function showListInfo(l = currentList()) {
       save();
     };
     q("#li-close").onclick = closeDialog;
-    places();
+    places(false);
   });
 }
 
@@ -2192,12 +2200,12 @@ function showMyLists() {
       for (const l of lists) {
         const w = what(l);
         if (!inTime(l) || (places.value && fold(l.place || "") !== places.value)) continue;
-        const day = isDate(l.date) ? `${Object.keys(DATE_LANGS).map((k) => dateText(l.date, k)).join(" ")} ${l.date} ${l.date.split("-").reverse().join("-")}` : "";
+        const day = isDate(l.date) ? `${Object.keys(DATE_LANGS).map((k) => `${dateText(l.date, k)} ${dateText(l.date, k, false, "long")}`).join(" ")} ${l.date} ${l.date.split("-").reverse().join("-")}` : "";
         if (words.length && !words.every((x) => fold(`${l.name} ${l.place || ""} ${day} ${w.refs} ${w.notes}`).includes(x))) continue;
         const li = el("li", l.id === state.current ? "current" : "");
         const body = el("div", "body");
         body.append(el("div", "label", l.name || "Unnamed list"));
-        if (whenText(l)) body.append(el("div", "when", whenText(l)));
+        if (whenText(l)) body.append(el("div", "when", whenText(l, true)));
         body.append(el("div", "meta", countText(l.items) + (l.changed ? ` · changed ${ago(l.changed)}` : "")));
         if (w.refs) body.append(el("div", "snip", w.refs));
         if (w.notes) body.append(el("div", "snip note", w.notes.slice(0, 200)));
@@ -6559,7 +6567,7 @@ function listAsFile(list) {
   const service = screenItems(list.items).map((it) => isNote(it) ? { ref: "Text", ...toService(it) } : withFmt(it.kind === "sermon"
     ? { ref: itemLabel(it), kind: "sermon", code: it.code, v1: it.v1, v2: it.v2 }
     : { ref: `${BOOKS_NL[it.b]} ${it.c}:${range(it.v1, it.v2)}`, b: it.b, c: it.c, v1: it.v1, v2: it.v2 }, it.fmt));
-  const name = fileName(list.name, "Bible Present list");
+  const name = fileName(datedName(list, "Bible Present list"), "Bible Present list");
   return new File([JSON.stringify({ name: list.name, service }, null, 2)], `${name}.json`, { type: "application/json" });
 }
 async function shareFile() {
@@ -6580,7 +6588,18 @@ function fileName(text, other) {
 /* The name of an exported file: the list's, or what was typed in its window. An app can't see which files there are on the
    iPad, so it remembers which names it made: a second one with the same name would replace the first without a word. */
 const exportNames = new WeakMap();  // list → the name typed
-const exportName = (list, other) => fileName(exportNames.get(list) ?? list.name, other);
+const exportName = (list, other) => fileName(exportNames.get(list) ?? datedName(list, other), other);
+/** The list's name with its date in front (2027-01-03 Christmas service), so that files stand in the order of their dates;
+    not when the name has the date already. day: the date in presenter mode. */
+function datedName(list, other) {
+  const name = (list.name || "").trim() || other, d = [list.date, list.day].find(isDate);
+  if (!d) return name;
+  const [y, m, day] = d.split("-").map(Number), t = fold(name), on = new Date(`${d}T12:00`);
+  const months = Object.values(DATE_LANGS).flatMap((l) => ["short", "long"].map((month) => fold(on.toLocaleDateString(l, { month })).replace(/\.$/, "")));
+  const has = t.includes(d) || new RegExp(`(^|\\D)0?${day}[-/.]0?${m}([-/.](${y}|${y % 100}))?(\\D|$)`).test(t) ||
+    months.some((x) => new RegExp(`(^|\\D)0?${day}(st|nd|rd|th|er|e)?\\.? ${x}|${x}[a-z]*\\.? 0?${day}(\\D|$)`).test(t));
+  return has ? name : `${d} ${name}`;
+}
 const exportField = (list, other, ext) => `<label class="x-name">File name <input id="x-name" type="text" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" value="${esc(exportName(list, other))}">${ext ? `<span>${ext}</span>` : ""}</label>
     <div class="x-again hidden" id="x-again"></div>`;
 function exportWire(d, list, other) {
@@ -8538,7 +8557,7 @@ async function initConnected(info) {
   if (h.get("ret")) { conn.ret = h.get("ret"); store.set("return", conn.ret); } else conn.ret = store.get("return", null);
   if (h.get("handoff")) { try { conn.handoff = b64dec(h.get("handoff")); } catch { } }
   if (conn.handoff && conn.handoff.id) {  // the list with its notes, for the console and the way back
-    store.set("returnList", { id: conn.handoff.id, name: conn.handoff.name, plan: conn.handoff.plan || conn.handoff.items });
+    store.set("returnList", { id: conn.handoff.id, name: conn.handoff.name, date: conn.handoff.date, plan: conn.handoff.plan || conn.handoff.items });
   }
   readCompat(h);
   $("conn-pill").classList.toggle("old", !!laptopMissing());  // an orange ! at the laptop's name: tap it for the check
@@ -9136,6 +9155,7 @@ function notesFromFollowing() {
   if (out.length) out.unshift({ kind: "note", text: `<h2>${esc(`Notes while following${o.name ? `: ${o.name}` : ""}`)}</h2>` });
   return out;
 }
+const listDay = () => (!isForeign() && conn.retList && conn.retList.date) || "";  // of the list that came from this iPad
 const listName = () => (isForeign() ? conn.retList.other.name : conn.retList && conn.retList.name) || "Service list";
 /** Notes in the console: edited here, kept on this iPad until going back to the lists. */
 function consoleNote(w) {
@@ -9200,7 +9220,7 @@ function openAllConsoleNotes(go = true, toNote = false) {  // go: false = drawn 
   notesReturn = null;
   blog("All notes: open");
   openNoteEditor({ all: true, title: "Notes", scrollTo, toNote, sessions: weave(conn.remote.service, consolePlan()).map(consoleNote),
-                   exportList: () => ({ name: listName(),
+                   exportList: () => ({ name: listName(), day: listDay(),
                                         items: wovenItems(conn.remote.service, consolePlan()).map(fromPlan) }) });
 }
 
@@ -9629,7 +9649,7 @@ async function showCheck() {
   }
   const others = conn.info.others ? await fetch("api/laptops", { cache: "no-store" }).then((r) => r.json()).catch(() => []) : [];
   if (others.length) add("tip", `You present with ${conn.info.name}`, `Bible Present is also open on ${others.map((x) => x.name).join(" and ")}. To change: Back to notetaker, tap the name of the laptop there, then Another laptop.`);
-  add("tip", "Not checked: Auto-Lock", "On the iPad: Settings → Display & Brightness → Auto-Lock → Never. Otherwise the iPad goes to sleep in between.");
+  add("tip", "Not checked: Auto-Lock and rotation", "On the iPad: Settings → Display & Brightness → Auto-Lock → Never, or it goes to sleep in between. And lock the rotation in Control Center: an iPad that is turned while it sleeps can react badly to taps.");
   blog(`check: ${rows.map(([l, t, x, m]) => `${l} ${t}${x ? ` (${x}${m ? ` ${m.join(" / ")}` : ""})` : ""}`).join(" · ")}`);
   if (!ul.isConnected) return;  // closed meanwhile
   ul.innerHTML = "";
@@ -10095,7 +10115,7 @@ async function connectTo(addr, restore, failed) {
                                        dev: (syncState() || {}).device || myName() });
   if (hasItems(list) && !restore) {  // (only a title slide: the laptop keeps its list)
     // items: the passages (all a laptop up to 1.5.1 understands); plan: the whole list with the notes
-    params.set("handoff", b64enc({ id: list.id, name: list.name, items: screenItems(list.items).map(toService),
+    params.set("handoff", b64enc({ id: list.id, name: list.name, date: list.date, items: screenItems(list.items).map(toService),
                                    plan: list.items.map(toPlan) }));
   }
   if (restore) params.set("restore", deviceId());
@@ -10408,7 +10428,7 @@ async function init() {
   $("list-all-notes").onclick = toggleAllNotes(openAllNotes);
   $("remote-notes").onclick = toggleAllNotes(openAllConsoleNotes);
   $("remote-note").onclick = addConsoleNote;
-  $("remote-outline").onclick = () => conn.remote && showOutline({ name: listName(),
+  $("remote-outline").onclick = () => conn.remote && showOutline({ name: listName(), day: listDay(),
     items: wovenItems(conn.remote.service, consolePlan()).map(fromPlan) });
   // text size of the notes (one note and All notes): this device
   const zoom = (z) => {

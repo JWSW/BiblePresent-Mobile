@@ -494,8 +494,11 @@ button.on#list-all-notes, button.on#remote-notes { color: var(--blue); border-co
 .list-tools { display: flex; gap: 8px; margin-top: 10px; }
 .list-tools button { flex: 1; }
 .list-empty { color: var(--muted); text-align: center; padding: 18px 10px; }
-.li-row { display: flex; flex-wrap: wrap; gap: 8px; } .li-row input { flex: 1; min-width: 130px; font: inherit; color: var(--text); background: var(--field); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; min-height: 42px; -webkit-appearance: none; appearance: none; }
+.li-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; } .dialog .li-row button { min-height: 42px; margin: 4px 0 10px; padding: 4px 12px; } .li-row input { flex: 1; min-width: 104px; font: inherit; color: var(--text); background: var(--field); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; min-height: 42px; -webkit-appearance: none; appearance: none; }
 .li-places { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 14px; } .li-places button { padding: 6px 12px; min-height: 38px; }
+.li-places.suggest { flex-direction: column; flex-wrap: nowrap; gap: 0; margin: -6px 0 14px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.li-places.suggest button { min-height: 44px; padding: 8px 12px; border: 0; border-radius: 0; background: var(--field); color: var(--text); text-align: left; font-weight: 400; box-shadow: none; }
+.li-places.suggest button + button { border-top: 1px solid var(--border); } .li-places.suggest button.on, .li-places.suggest button:active { background: color-mix(in srgb, var(--blue) 16%, var(--field)); }
 .li-places button.active { background: var(--blue); border-color: var(--blue); color: #fff; }
 .ml-filter { display: flex; gap: 8px; margin: 8px 0 10px; } .ml-filter select { flex: 1; min-width: 0; }
 .my-lists .when { font-size: 14px; color: var(--text); margin-top: 1px; }
