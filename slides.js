@@ -364,6 +364,18 @@ const slRuns = (segs, o) => segs.map(([t, b, i, u, c, m]) => (o.fmt ? { t, b, i,
 
 /** The slides of a list: {slides: [{kind, ref, paras: [{runs, bullet}], size, refSize, notes, two: {ref, paras, lang}}], missing: [codes without text]}.
     two: the other language, on the other half. */
+/** A title slide: ref is the title, sub the lines under it (date, place, …), each with its place and size. */
+function slTitleSlide(ref, sub, L, o, font) {
+  const M = L.model, s = { kind: "title", ref, sub, paras: [] }, lines = (text, bold) => text.split("\n").map((t) => ({ runs: [{ t: t || " ", b: bold }] }));
+  const [x, y, w, h] = L.box, apart = !(M && M.fields);
+  s.at = M && M.title ? M.titleBox : sub ? [x, y, w, h * 0.56] : L.box;
+  s.subAt = !sub ? null : !apart ? L.box : M && M.title ? L.box : [x, y + h * 0.6, w, h * 0.4];
+  if (M) s.titleSize = slFit(lines(M.titleLook.upper ? ref.toUpperCase() : ref, M.titleLook.bold), s.at, Math.round(M.title ? M.titleLook.size : o.size * 1.3), M.titleLook.font);
+  else if (sub) s.titleSize = slFit(lines(ref, true), s.at, Math.round(o.size * 1.3), font);
+  if (sub) s.subSize = slFit(lines(sub, false), s.subAt, Math.round(M ? M.look.size : o.size * 0.7), M ? M.look.font : font);
+  s.low = !(M && M.title) && !!sub;  // the title stands on the line between the two
+  return s;
+}
 function slidesOf(list, o) {
   const slides = [], missing = new Set(), tpl = o.look === "template" && slTemplate(o), font = tpl ? tpl.text.look.font + (tpl.text.look.upper ? "^^" : tpl.text.look.small ? "^" : "") : o.font;
   let before = "";  // notes above the first slide
@@ -377,10 +389,9 @@ function slidesOf(list, o) {
   const looks = {}, lookOf = (kind) => looks[kind] || (looks[kind] = slideLook(o, kind));
   // the title of the user's file: in its own letters, smaller where it would not fit
   const titleFit = (text, M, box, most) => slFit([{ runs: [{ t: M.titleLook.upper ? text.toUpperCase() : text, b: M.titleLook.bold }] }], box, Math.round(most), M.titleLook.font);
-  if (o.title) {
-    const ref = list.name || "Outline", L = lookOf("title"), M = L.model;
-    push({ kind: "title", ref, paras: [], ...(M ? { titleSize: M.title ? titleFit(ref, M, M.titleBox, M.titleLook.size) : titleFit(ref, M, L.box, o.size * 1.3) } : {}) });
-  }
+  // the list's own title slide, where it is in the list; without one (or not on the screen): the name of the list, at the start
+  const ownTitle = list.items.find((it) => it.title && onScreen(it));
+  if (o.title && !ownTitle) push(slTitleSlide(list.name || "Outline", "", lookOf("title"), o, font));
   // units: verses, paragraphs, or parts of them (with a letter: always on a slide of their own), a: in the first language, b: in
   // the other one; most: at most so many on a slide
   const fill = (kind, units, most, refOf, flow, row) => {
@@ -422,6 +433,12 @@ function slidesOf(list, o) {
   const cutUnit = (u, parts, row, letter) => slCutBoth(u.a[0].runs, u.b.length ? u.b[0].runs : null, parts, row).map(([a, b], k) =>
     ({ a: [{ ...u.a[0], runs: a, letter: letter(k) }], b: b ? [{ ...u.b[0], runs: b, letter: letter(k) }] : [], letter: letter(k) }));
   for (const it of list.items) {
+    if (it.title) {
+      const h = titleHead(it), more = noteToScreen(it.text);
+      if (o.title && it === ownTitle) push(slTitleSlide(h.name.trim() || h.when || more, [h.name.trim() && h.when, (h.name.trim() || h.when) && more].filter(Boolean).join("\n"), lookOf("title"), o, font));
+      else say(more);
+      continue;
+    }
     if (isNote(it)) {
       if (!onScreen(it)) { say(noteText(it.text)); continue; }
       const { text, fmt } = noteScreen(it.text);  // a note that is shown on the screen: a slide of its own
@@ -570,7 +587,8 @@ function slidesPptx(list, o, made = slidesOf(list, o)) {
   slides.forEach((s, i) => {
     const look = lookOf(s.kind), n = i + 1, title = s.kind === "title", two = s.two, usual = two ? look.two.refSize : look.refSize;
     const ref = (text, lang) => slPlain(text, lang, s.refSize && s.refSize !== usual ? ` sz="${s.refSize * 100}"` : "");
-    files[`ppt/slides/slide${n}.xml`] = slSlideXml(title ? slShape(2, "Title", 'type="ctrTitle"', slPlain(s.ref, lang))
+    files[`ppt/slides/slide${n}.xml`] = slSlideXml(title ? slShape(2, "Title", 'type="ctrTitle"', slPlain(s.ref, lang, s.titleSize ? ` sz="${s.titleSize * 100}"` : ""), s.sub ? geom(s.at) : "", s.sub ? bodyPr("b") : "<a:bodyPr/>") +
+        (s.sub ? slShape(3, "Date and place", "", slPlain(s.sub, lang), geom(s.subAt), bodyPr("t"), lvl(s.subSize, look, false)).replace('<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph /></p:nvPr>', '<p:cNvSpPr txBox="1"/><p:nvPr/>') : "")
       : (o.ref !== "none" && s.ref ? slShape(2, "Reference", 'type="title"', ref(s.ref, lang)) : "") + slShape(3, "Text", two ? 'sz="half" idx="1"' : 'idx="1"', slParas(s, look, lang)) +
         (two ? (o.ref !== "none" && two.ref ? slShape(4, "Reference 2", 'type="body" sz="quarter" idx="10"', ref(two.ref, two.lang)) : "") + slShape(5, "Text 2", 'sz="half" idx="11"', slParas(s, look, two.lang, false, two.paras)) : ""));
     files[`ppt/slides/_rels/slide${n}.xml.rels`] = relsXml([["rId1", "slideLayout", `../slideLayouts/slideLayout${title ? 1 : (s.kind === "sermon" ? 3 : 2) + (two ? 2 : 0)}.xml`], ...(s.notes ? [["rId2", "notesSlide", `../notesSlides/notesSlide${n}.xml`]] : [])]);
@@ -977,7 +995,10 @@ function slOnModel(T, M, s, look, o, lang) {
   const words = (text, lg, size, bold) => slPlain(text, lg, ` sz="${size * 100}"${bold ? ' b="1"' : ""}`).replaceAll("<a:p>", `<a:p>${flat}`);
   const mine = (l) => (M.slide || l.fixed ? l.xml : ""), own = (box) => (M.slide ? box : null), TL = M.titleLook, B = M.look, two = s.two, P = two ? look.two : look;
   let out = "";
-  if (s.kind === "title") out = shape("Title", M.title, M.title ? own(M.titleBox) : look.box, TL.anchor, M.title ? mine(TL) : B.xml, words(s.ref, lang, s.titleSize));
+  if (s.kind === "title") {
+    out = shape("Title", M.title, M.title ? own(M.titleBox) : s.at, s.low ? "b" : TL.anchor, M.title ? mine(TL) : B.xml, words(s.ref, lang, s.titleSize));
+    if (s.sub) out += shape("Text", M.fields && M.body, M.fields && M.body ? own(s.subAt) : s.subAt, M.fields ? look.anchor : "t", M.fields && M.body ? mine(B) : B.xml, words(s.sub, lang, s.subSize));
+  }
   else {
     const showRef = o.ref !== "none" && s.ref;
     if (showRef && M.fields) out += shape("Title", M.title, own(M.titleBox), TL.anchor, mine(TL), words(s.ref, lang, s.titleSize));
@@ -1097,7 +1118,10 @@ function slidePreview(s, look, o, font, n) {
     return d;
   };
   const stand = (anchor) => ({ t: "sl-top", b: "sl-low" })[anchor] || "";
-  if (s.kind === "title") inner(M && M.title ? M.titleBox : look.box, M ? s.titleSize : o.size * 1.3, `sl-title ${M ? stand(M.titleLook.anchor) : ""}`, M && M.titleLook).append(el("div", "", s.ref));
+  if (s.kind === "title") {
+    inner(s.at, s.titleSize || o.size * 1.3, `sl-title ${s.low ? "sl-low" : M ? stand(M.titleLook.anchor) : ""}`, M && M.titleLook).append(el("div", "", s.ref));
+    if (s.sub) inner(s.subAt, s.subSize, `sl-body ${M && M.fields ? stand(look.anchor) : "sl-top"}`).append(el("div", "sl-sub", s.sub));
+  }
   else {
     const T = s.two ? look.two : look, own = !(M && M.fields), low = o.ref === "bottom" && own ? "sl-ref sl-low" : "sl-ref";
     if (T.ref && s.ref) (own ? inner(T.ref, s.refSize, low) : inner(T.ref, s.titleSize, `sl-title ${stand(M.titleLook.anchor)}`, M.titleLook)).append(el("div", "", s.ref));
@@ -1204,7 +1228,7 @@ function showSlides(list, back) {
     const later = () => { clearTimeout(timer); timer = setTimeout(draw, 30); };
     const paintFile = (e) => {
       const key = e.dataset.key, f = slFiles[key];
-      e.innerHTML = `<span><b>${{ bible: "Bible and texts", sermon: "Sermons", template: "PowerPoint file" }[key]}</b> ${esc(f ? f.name : { bible: "no picture yet", sermon: slFiles.bible ? "the same picture" : "no picture yet", template: "none yet. The slides get its design; its own texts are left out." }[key])}${key === "template" && tplSaid ? `<em>${esc(tplSaid)}</em>` : ""}</span>` +
+      e.innerHTML = `<span><b>${{ bible: "Bible and texts", sermon: "Sermons", template: "PowerPoint file", title: "Picture", note: "Picture" }[key]}</b> ${esc(f ? f.name : { bible: "no picture yet", sermon: slFiles.bible ? "the same picture" : "no picture yet", template: "none yet. The slides get its design; its own texts are left out." }[key])}${key === "template" && tplSaid ? `<em>${esc(tplSaid)}</em>` : ""}</span>` +
         `<button class="ghost small">${f ? "Change…" : "Choose…"}</button>${f ? '<button class="ghost small" aria-label="Remove">✕</button>' : ""}`;
       const [pick, away] = e.querySelectorAll("button");
       pick.onclick = () => {
@@ -1267,12 +1291,23 @@ function showSlides(list, back) {
 const LK_TAKE = [["font", "Font"], ["color", "Colour"], ["bold", "Bold, italic"], ["caps", "Capitals"], ["align", "Alignment"], ["size", "Size"]];
 const LK_DEFAULTS = { on: true, source: "none", bible: "", sermon: "", bothSame: true, take: {}, place: "auto", both: true };
 const LK_MOST = 330000;  // bytes of a picture: it goes along in the address
+/* The title slide and the notes have a background of their own (slides.title, slides.note), or look as the Bible verses, or as
+   it is set on the laptop (back: ""). With a PowerPoint file the title slide is its first slide. On the laptop: _render_title(). */
+const LK_SLIDE = { back: "", color: "#12304A", layout: "center", line: true, size: 100, shade: 35 };
+const lkSlide = (o, kind) => {
+  const s = { ...LK_SLIDE, ...(kind === "title" && o.source === "template" ? { back: "slide" } : {}), ...((o.slides || {})[kind] || {}) };
+  if (s.back === "slide" && o.source !== "template") s.back = "";
+  return s;
+};
+/** Is there anything that goes along to the laptop? */
+const lkAny = (o) => o.source !== "none" || ["title", "note"].some((k) => lkSlide(o, k).back);
+const lkFirst = (o) => { const T = lkFiles.template; return T && (T.models.find((m) => m.key === (o.slides && o.slides.model)) || T.first || T.text); };
 const lkOpts = () => ({ ...LK_DEFAULTS, ...store.get("screenLook", {}) });
 const lkTakes = (o, key) => o.take[key] ?? key !== "size text";
 const lkFiles = {};  // as slFiles, but chosen for the screen
 let lkLoaded = null;
 const lkLoad = () => lkLoaded || (lkLoaded = (async () => {
-  for (const key of ["template", "bible", "sermon"]) {
+  for (const key of ["template", "bible", "sermon", "title", "note"]) {
     try {
       const kept = await slDb("readonly", (s) => s.get(`screen-${key}`));
       if (kept && !lkFiles[key]) lkFiles[key] = key === "template" ? await readTemplate(kept.name, new Uint8Array(kept.bytes)) : await readPicture(kept.name, new Blob([kept.bytes], { type: kept.mime }));
@@ -1290,11 +1325,11 @@ function lkLook(T, M) {
   return { area: part(M.fields ? M.text : M.area), ref_area: M.fields ? part(M.titleBox) : null, text, title: M.fields ? letters(M.titleLook) : null };
 }
 /** A canvas as a picture that is small enough, in base64: PNG (sharp, for a plain design), else JPEG. */
-async function lkPack(canvas, clear = false) {
+async function lkPack(canvas, clear = false, most = LK_MOST) {
   const blob = (c, type, q) => new Promise((r) => c.toBlob(r, type, q)), smaller = (w) => { const c = el("canvas"); c.width = w; c.height = Math.round((canvas.height * w) / canvas.width); const g = c.getContext("2d"); g.imageSmoothingQuality = "high"; g.drawImage(canvas, 0, 0, c.width, c.height); return c; };
   let best = await blob(canvas, "image/png");
   for (const [w, q] of [[1920, 0.88], [1920, 0.8], [1920, 0.7], [1600, 0.7], [1280, 0.7], [1280, 0.5], [960, 0.5]]) {
-    if (best.size <= LK_MOST) break;
+    if (best.size <= most) break;
     best = await blob(w < canvas.width ? smaller(w) : canvas, clear ? "image/png" : "image/jpeg", q);
   }
   const bytes = new Uint8Array(await best.arrayBuffer());
@@ -1302,9 +1337,13 @@ async function lkPack(canvas, clear = false) {
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(bin);
 }
-/** Everything for the laptop: {v, id, name, take, pics: [base64], kinds: {bible, sermon}}, or null: no look of its own. */
+/** Everything for the laptop: {v, id, name, take, pics: [base64], kinds: {bible, sermon, title, note}, slides: {title, note}}, or null: no look of its own. */
 async function lkBuild(o) {
-  const pics = [], kinds = {}, take = {}, T = lkFiles.template;
+  const pics = [], kinds = {}, take = {}, T = lkFiles.template, slides = {}, own = ["title", "note"].filter((k) => lkSlide(o, k).back);
+  // more pictures: each of them smaller, as they go along in the address
+  const all = new Set([...(o.source === "template" && T ? [lkModel(o, "bible"), lkModel(o, "sermon")] : o.source === "picture" ? [lkFiles.bible, lkFiles.sermon] : []),
+                       ...own.map((k) => ({ slide: lkFirst(o), picture: lkFiles[k] })[lkSlide(o, k).back])].filter(Boolean));
+  const most = Math.min(LK_MOST, Math.round(700000 / Math.max(1, all.size)));
   let name = "";
   if (o.source === "template" && T) {
     name = T.name;
@@ -1313,8 +1352,14 @@ async function lkBuild(o) {
     for (const kind of ["bible", "sermon"]) {
       const M = lkModel(o, kind);
       await slPaint(T, M);
-      if (take.design && !made.has(M)) made.set(M, pics.push(await lkPack(await slPaint(T, M, 1920))) - 1);
+      if (take.design && !made.has(M)) made.set(M, pics.push(await lkPack(await slPaint(T, M, 1920), false, most)) - 1);
       kinds[kind] = { pic: made.has(M) ? made.get(M) : null, ...lkLook(T, M) };
+    }
+    if (lkSlide(o, "title").back === "slide") {
+      const M = lkFirst(o);
+      await slPaint(T, M);
+      if (!made.has(M)) made.set(M, pics.push(await lkPack(await slPaint(T, M, 1920), false, most)) - 1);
+      kinds.title = { pic: made.get(M), ...lkLook(T, M) };
     }
   } else if (o.source === "picture" && (lkFiles.bible || lkFiles.sermon)) {
     const made = new Map();
@@ -1322,11 +1367,19 @@ async function lkBuild(o) {
       const P = lkFiles[kind] || (o.bothSame && (lkFiles.bible || lkFiles.sermon));
       if (!P) continue;
       name = name || P.name;
-      if (!made.has(P)) made.set(P, pics.push(await lkPack(P.canvas, P.clear)) - 1);
+      if (!made.has(P)) made.set(P, pics.push(await lkPack(P.canvas, P.clear, most)) - 1);
       kinds[kind] = { pic: made.get(P), place: o.place };
     }
-  } else return null;
-  return { v: 1, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: name.slice(0, 60), take, pics, kinds };
+  }
+  for (const kind of own) {
+    const s = lkSlide(o, kind), P = lkFiles[kind];
+    if (s.back === "slide" ? !kinds.title : s.back === "picture" && !P) continue;  // nothing chosen yet
+    slides[kind] = { back: s.back, color: s.color, layout: s.layout, line: !!s.line, size: s.size, shade: s.shade };
+    if (s.back === "picture") kinds[kind] = { pic: pics.push(await lkPack(P.canvas, P.clear, most)) - 1, place: "whole" };
+  }
+  if (!Object.keys(kinds).length && !Object.keys(slides).length) return null;
+  name = name || "Title slide and notes";
+  return { v: 1, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: name.slice(0, 60), take, pics, kinds, slides };
 }
 /** The look that goes along to the laptop, or null. */
 const lkKept = () => slDb("readonly", (s) => s.get("screen-look")).catch(() => null);
@@ -1360,10 +1413,45 @@ function lkExample(o, kind) {
   return slidePreview(s, look, { ...so, align: text.align }, text.font, sermon ? "Sermons" : "Bible verses and texts");
 }
 
+/** An example of the title slide or of a note, about as _render_title() on the laptop draws it. */
+function lkSlideExample(o, kind) {
+  const s = lkSlide(o, kind), list = typeof currentList === "function" && currentList(), T = lkFiles.template, title = kind === "title";
+  const head = list && list.name ? [list.name, whenText(list)] : ["Christmas service", `${dateText(`${new Date().getFullYear()}-12-25`)}  ·  ${knownPlaces()[0] || "The church"}`];
+  const label = title ? "Title slide" : "A note on the screen";
+  if (s.back === "slide" && T && T.first) {
+    const M = lkFirst(o), so = { ...SL_DEFAULTS, look: "template", tpl: { ...T, text: T.text, first: M } }, look = slideLook(so, "title");
+    return slidePreview(slTitleSlide(head[0], head[1], look, so, M.look.font), look, so, M.look.font, label);
+  }
+  const P = s.back === "picture" ? lkFiles[kind] : s.back === "bible" && o.source === "picture" ? lkFiles.bible || lkFiles.sermon : null, M = s.back === "bible" && o.source === "template" && T ? lkModel(o, "bible") : null;
+  const box = el("div", "sl lk-own"), inner = el("div", `lk-words ${s.layout}`);
+  let under = s.back === "color" ? s.color.slice(1).toUpperCase() : "000000";
+  box.style.aspectRatio = "16 / 9";
+  if (P) {
+    const { cells } = slCells(P, 16 / 9);
+    under = [0, 1, 2].map((k) => hex2(Math.min(255, cells.reduce((n, c) => n + c.rgb[k], 0) / cells.length))).join("");
+  } else if (M) under = M.look.bg;
+  const fg = M ? M.look.fg : slContrast("FFFFFF", under) >= 4.5 || slContrast("FFFFFF", under) >= slContrast("141A22", under) ? "FFFFFF" : "141A22";
+  box.style.background = `#${under}`;
+  if (P) box.style.background = `#000 url("${P.clear ? (P.show = P.show || P.canvas.toDataURL("image/png")) : P.url}") center / cover`;
+  if (M && M.scene) box.style.background = `url("${M.scene}") center / 100% 100%`;
+  if (P && s.back === "picture" && s.shade) { const v = el("i", "sl-shade"); Object.assign(v.style, { inset: 0, background: fg === "FFFFFF" ? `rgba(0,0,0,${s.shade / 100})` : `rgba(255,255,255,${s.shade / 100})` }); box.append(v); }
+  box.style.color = `#${fg}`;
+  inner.style.fontSize = `${((title ? 5 : 3.4) * s.size) / 100}cqw`;
+  if (title) {
+    inner.append(el("b", "", head[0]));
+    if (s.line) inner.append(el("i", "lk-line"));
+    inner.append(el("span", "", head[1]));
+  } else inner.append(el("span", "lk-note", "A note that is shown on the screen, as it will look there."));
+  box.append(inner);
+  const wrap = el("div", "sl-one");
+  wrap.append(box, el("small", "", label));
+  return wrap;
+}
+
 /** A row with a chosen file: its name, Choose… and ✕. */
 function lkFileRow(key, none, paint, extra) {
   const e = el("div", "sl-file"), f = lkFiles[key];
-  e.innerHTML = `<span><b>${{ bible: "Bible and texts", sermon: "Sermons", template: "PowerPoint file" }[key]}</b> ${esc(f ? f.name : none)}</span>`;
+  e.innerHTML = `<span><b>${{ bible: "Bible and texts", sermon: "Sermons", template: "PowerPoint file", title: "Picture", note: "Picture" }[key]}</b> ${esc(f ? f.name : none)}</span>`;
   const button = (text, fn, label) => { const b = el("button", "ghost small", text); if (label) b.setAttribute("aria-label", label); b.onclick = fn; e.append(b); return b; };
   if (extra) button(extra[0], extra[1]);
   button(f ? "Change…" : "Choose…", () => {
@@ -1405,13 +1493,23 @@ function showScreenLook(back) {
   const tick = (key, label = "") => `<label class="lk-tick"><input type="checkbox" data-take="${key}" ${lkTakes(o, key) ? "checked" : ""}${label ? "" : ` aria-label="${key}"`}>${label ? ` ${label}` : ""}</label>`;
   showDialog(`<h2>Presentation layout</h2>
     <p>Prepare here how the text looks on the screen in the church. As long as this device is connected, the laptop uses it; after that the laptop has its own layout again. It needs Bible Present 1.10.0 or newer on the laptop.</p>
-    <div class="sl-opts"><label class="field">Take the layout from<select id="lk-source"><option value="none">The laptop itself</option><option value="template">A PowerPoint file</option><option value="picture">A picture</option></select></label>
+    <div class="seg lk-tabs" role="group" aria-label="Which slides"><button data-page="texts" class="active">Bible and sermons</button><button data-page="slides">Title slide and notes</button></div>
+    <div id="lk-slides" class="lk-slides hidden">${["title", "note"].map((k) => `<div class="lk-slide" data-kind="${k}"><div class="lk-ex"></div>
+      <div class="sl-opts"><label class="field">Background<select data-set="back"><option value="">As set on the laptop</option><option value="bible">As the Bible verses</option><option value="color">A colour</option><option value="picture">A picture</option>${k === "title" ? '<option value="slide">A slide of the PowerPoint file</option>' : ""}</select></label>
+        ${k === "title" ? '<label class="field lk-if" data-if="slide">Which slide<select data-set="model"></select></label>' : ""}
+        <label class="field lk-if" data-if="color">Colour<input type="color" data-set="color"></label>
+        <label class="field lk-if" data-if="picture">Shade over the picture<select data-set="shade"><option value="0">None</option><option value="35">Light</option><option value="60">Strong</option></select></label>
+        <label class="field lk-if" data-if="bible color picture">Place of the text<select data-set="layout"><option value="center">In the middle</option><option value="left">On the left</option><option value="low">On the left, at the bottom</option></select></label>
+        <label class="field lk-if" data-if="bible color picture">Size<select data-set="size"><option value="75">Smaller</option><option value="100">Normal</option><option value="130">Larger</option></select></label></div>
+      ${k === "title" ? '<label class="o-texts lk-if" data-if="bible color picture"><input type="checkbox" data-set="line"> A line under the title</label>' : ""}
+      <div class="sl-files lk-if" data-if="picture"></div></div>`).join("")}</div>
+    <div id="lk-texts"><div class="sl-opts"><label class="field">Take the layout from<select id="lk-source"><option value="none">The laptop itself</option><option value="template">A PowerPoint file</option><option value="picture">A picture</option></select></label>
       <label class="field lk-pic">Text on the picture<select id="lk-place">${[["auto", "Automatic: the calm part"], ["left", "Left half"], ["right", "Right half"], ["middle", "Middle"], ["top", "Top half"], ["bottom", "Bottom half"], ["whole", "Whole screen"]].map(([v, t]) => `<option value="${v}">${t}</option>`).join("")}</select></label>
       <label class="field lk-tpl">Bible verses and texts look like<select id="lk-bible"></select></label>
       <label class="field lk-tpl">Sermons look like<select id="lk-sermon"></select></label></div>
-    <div class="sl-files" id="lk-files"></div>
+    <div class="sl-files" id="lk-files"></div></div>
     <p class="warn hidden" id="lk-said"></p>
-    <div class="lk-body">
+    <div class="lk-body" id="lk-body">
       <div class="lk-takes lk-tpl"><div class="lk-head"><b>Take over from the slide</b><button id="lk-all" class="ghost small">All</button><button id="lk-none" class="ghost small">None</button></div>
         ${tick("design", "The design behind the text")}${tick("places", "The places of the text and the title")}
         <table><tr><th></th><th>Text</th><th>Reference</th></tr>${LK_TAKE.map(([k, label]) => `<tr><td>${label}</td><td>${k === "caps" ? "" : tick(`${k} text`)}</td><td>${tick(`${k} ref`)}</td></tr>`).join("")}</table>
@@ -1426,9 +1524,45 @@ function showScreenLook(back) {
     const paint = (said, key) => {
       if (!here()) return;
       if (said !== undefined) { q("#lk-said").textContent = said; q("#lk-said").classList.toggle("hidden", !said); changed = true; }
-      if (key === "template" && !said) { o.bible = o.sermon = ""; keep(); }
+      if (key === "template" && !said) { o.bible = o.sermon = ""; if (o.slides) delete o.slides.model; keep(); }
       draw();
     };
+    // the title slide and the notes
+    const page = (name) => {
+      for (const b of d.querySelectorAll(".lk-tabs button")) b.classList.toggle("active", b.dataset.page === name);
+      q("#lk-slides").classList.toggle("hidden", name !== "slides");
+      for (const id of ["#lk-texts", "#lk-body"]) q(id).classList.toggle("hidden", name === "slides");
+    };
+    for (const b of d.querySelectorAll(".lk-tabs button")) b.onclick = () => page(b.dataset.page);
+    const drawSlides = async () => {
+      const T = o.source === "template" && lkFiles.template;
+      for (const e of d.querySelectorAll(".lk-slide")) {
+        const kind = e.dataset.kind, s = lkSlide(o, kind), at = (k) => e.querySelector(`[data-set="${k}"]`);
+        for (const k of ["back", "layout", "size", "shade", "color"]) at(k).value = String(s[k]);
+        if (kind === "title") {
+          at("line").checked = !!s.line;
+          at("back").querySelector('[value="slide"]').hidden = at("back").querySelector('[value="slide"]').disabled = !T;
+          if (T) { const M = lkFirst(o), all = T.models.includes(M) ? T.models : [M, ...T.models]; at("model").innerHTML = all.map((m) => `<option value="${esc(m.key)}">${esc(m.name)}</option>`).join(""); at("model").value = M.key; }
+        }
+        for (const x of e.querySelectorAll(".lk-if")) x.classList.toggle("hidden", !x.dataset.if.split(" ").includes(s.back));
+        const files = e.querySelector(".sl-files");
+        files.innerHTML = "";
+        if (s.back === "picture") files.append(lkFileRow(kind, "no picture yet", paint));
+        try {
+          if (T && s.back === "slide") await slPaint(T, lkFirst(o));
+          if (T && s.back === "bible") await slPaint(T, lkModel(o, "bible"));
+          if (here()) e.querySelector(".lk-ex").replaceChildren(lkSlideExample(o, kind));
+        } catch (err) { blog(`ERROR look: ${(err && err.stack) || err}`); e.querySelector(".lk-ex").textContent = "This slide can't be used."; }
+      }
+    };
+    for (const e of d.querySelectorAll(".lk-slide")) for (const x of e.querySelectorAll("[data-set]")) {
+      x.addEventListener(x.type === "color" ? "input" : "change", () => {
+        const kind = e.dataset.kind, k = x.dataset.set, v = x.type === "checkbox" ? x.checked : k === "size" || k === "shade" ? +x.value : x.value;
+        o.slides = o.slides || {};
+        if (k === "model") o.slides.model = v; else o.slides[kind] = { ...(o.slides[kind] || {}), [k]: v };
+        o.on = true; changed = true; keep(); drawSlides();
+      });
+    }
     const files = () => {
       const box = q("#lk-files");
       box.innerHTML = "";
@@ -1445,6 +1579,7 @@ function showScreenLook(back) {
     };
     const draw = async () => {
       if (!here()) return;
+      drawSlides();
       const T = o.source === "template" && lkFiles.template;
       q("#lk-source").value = o.source; q("#lk-place").value = o.place;
       for (const e of d.querySelectorAll(".lk-tpl")) e.classList.toggle("hidden", !T);

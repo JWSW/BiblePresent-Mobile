@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=2.13">
+<link rel="stylesheet" href="style.css?v=2.14">
 <title>Bible Present Notetaker</title>
 <script>
 /* Opened to present, or back from presenting: covered until the page is complete (see cover() in app.js) */
@@ -321,7 +321,8 @@
       <button id="list-delete" class="ghost small" title="Delete this list">Delete</button>
       <button id="list-menu" class="ghost small" aria-label="More: sync, recently deleted, backup, help"><svg class="dots" viewBox="0 0 18 4" aria-hidden="true"><circle cx="2" cy="2" r="2"/><circle cx="9" cy="2" r="2"/><circle cx="16" cy="2" r="2"/></svg></button>
     </div>
-    <input id="list-name" class="list-name prep-only" type="text" placeholder="Name of this list (e.g. Sunday 19 October)">
+    <div class="list-about prep-only"><input id="list-name" class="list-name" type="text" placeholder="Title of this list (e.g. Christmas service)">
+      <button id="list-info" class="ghost small" title="Title, date, place and title slide of this list" aria-label="Title, date, place and title slide of this list"></button></div>
     <!-- connected to the laptop -->
     <div class="col-title conn-only remote-head">
       <span class="remote-title">SERVICE LIST <span class="wide-title">· LAPTOP</span> <span id="remote-count"></span></span>
@@ -341,11 +342,6 @@
         <button id="list-all-notes" class="ghost">Show notes</button>
         <button id="list-outline" class="ghost">Export</button>
       </div>
-      <div class="list-actions">
-        <button id="share-file" class="primary">Send as file</button>
-        <button id="share-text" class="ghost">Share as text</button>
-      </div>
-      <p class="hint">Without Wi-Fi to the laptop: send the file (AirDrop, mail…) and open it with Service list ⋯ → <b>Open list…</b></p>
     </div>
 
     <!-- the same buttons in the same place as when preparing -->
@@ -376,7 +372,7 @@
 <div id="overlay" class="overlay hidden"><div class="dialog" id="dialog"></div></div>
 <div id="toast" role="status"></div>
 <div id="lost-bar" class="lost-bar hidden" role="alert"></div>
-<script src="app.js?v=2.13"></script>
-<script src="slides.js?v=2.13"></script>
+<script src="app.js?v=2.14"></script>
+<script src="slides.js?v=2.14"></script>
 </body>
 </html>

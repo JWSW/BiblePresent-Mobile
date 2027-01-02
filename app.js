@@ -112,12 +112,23 @@ const state = {
   lists: store.get("lists", null),
   current: store.get("current", null),
 };
-if (!state.lists || !state.lists.length) state.lists = [newList()];
+if (!state.lists || !state.lists.length) state.lists = [startList()];
 if (!state.lists.find((l) => l.id === state.current)) state.current = state.lists[0].id;
 
 function newList(name) {
   return { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: name || "", items: [] };
 }
+/** A list the user starts: with its title slide, which shows its name, date and place (see titleHead). */
+function startList(name) {
+  const l = newList(name);
+  l.items.push(titleItem());
+  return l;
+}
+function titleItem() { return { kind: "note", title: true, text: "", screen: true, tid: Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4) }; }
+/** Nothing of the user's own in it: no name, date or place, and at most its empty title slide. */
+const blankList = (l) => !l.name && !l.date && !l.place && l.items.every((it) => it.title && !noteText(it.text));
+/** Something besides the title slide (or something written on that). */
+const hasItems = (l) => l.items.some((it) => !it.title || noteText(it.text));
 const currentList = () => state.lists.find((l) => l.id === state.current);
 function saveLists() { stampChanged(); store.set("lists", state.lists); store.set("current", state.current); scheduleSync(); }
 /** When each list was last changed (for My lists): l.changed, from a fingerprint of each list. */
@@ -1913,7 +1924,7 @@ const passages = (items) => items.filter((it) => !isNote(it));
 /* A passage can be "study only" (it.study): it stays in the list and the notes, but never goes to the laptop's
    screen (not in its service list, not numbered). A note can be shown on the screen (it.screen, with an id of its
    own, it.tid): then it goes to the laptop as a text slide. Tapping the number in the list switches either. */
-const onScreen = (it) => (isNote(it) ? !!it.screen && !!noteText(it.text) : !it.study);
+const onScreen = (it) => (isNote(it) ? !!it.screen && !!(it.title ? titleText(it) : noteText(it.text)) : !it.study);
 const screenItems = (items) => items.filter(onScreen);
 /** A note for the screen: its lines (bullets as •) and, like a verse formatted with Aa, its bold, italic, underline,
     text colours and marker (headings show as normal text). {text, fmt}: fmt = {src: "text", units: {"1": html}} or null. */
@@ -1977,6 +1988,82 @@ const noteToScreen = (html) => noteScreen(html).text;
 const textToNoteHtml = (text) => String(text || "").split("\n").map((l) => `<div>${esc(l) || "<br>"}</div>`).join("");
 const newTid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 const withNote = (it, note) => (note ? { ...it, note } : it);
+
+/* The title slide: a note with title: true. What it shows comes from its list: the name, and the date and the place; its text
+   has the lines the user adds. In presenter mode there is no list around it, so these travel along as head: {name, when}. */
+const DATE_LANGS = { nl: "nl-NL", en: "en-GB", fr: "fr-FR" };
+const isDate = (d) => /^\d{4}-\d\d-\d\d$/.test(d || "") && !isNaN(new Date(`${d}T12:00`));
+function dateText(d, lang = bibleLang(), short = false) {
+  if (!isDate(d)) return "";
+  const t = new Date(`${d}T12:00`).toLocaleDateString(DATE_LANGS[lang] || "en-GB", { weekday: short ? "short" : "long", day: "numeric", month: short ? "short" : "long", year: "numeric" });
+  return t[0].toUpperCase() + t.slice(1);
+}
+const whenText = (l, short = false) => [dateText(l.date, bibleLang(), short), l.place].filter(Boolean).join("  ·  ");
+function titleHead(it) {
+  if (it.head) return it.head;
+  const l = state.lists.find((x) => x.items.includes(it));
+  return l ? { name: l.name || "", when: whenText(l) } : { name: "", when: "" };
+}
+const titleText = (it) => { const h = titleHead(it); return [h.name.trim(), h.when, noteToScreen(it.text)].filter(Boolean).join("\n"); };
+/** For the laptop: all of it as text (what a laptop before 1.10.0 shows), and what of it is the name and the date and place. */
+function titleSlide(it) {
+  const h = titleHead(it), own = noteScreen(it.text), segs = [], add = (text, bold) => text && segs.push([(segs.length ? "\n" : "") + text, !!bold, false, false, null, null]);
+  add(h.name.trim(), true); add(h.when);
+  if (own.text) { if (segs.length) segs.push(["\n", false, false, false, null, null]); segs.push(...(own.fmt ? fmtSegments(own.fmt.units[1]) : [[own.text, false, false, false, null, null]])); }
+  return withFmt({ kind: "text", text: titleText(it), tid: it.tid, head: [h.name.trim(), h.when] }, segs.length ? { src: "text", units: { 1: fmtHtml(segs, false) } } : null);
+}
+/** The places of all lists, the one used last first. */
+function knownPlaces() {
+  const all = new Map();
+  for (const l of [...state.lists].sort((a, b) => (b.changed || 0) - (a.changed || 0))) if (l.place && !all.has(fold(l.place))) all.set(fold(l.place), l.place);
+  return [...all.values()];
+}
+/** The line under the name of the list: its date and place, or how to add them. */
+function paintListInfo() {
+  const l = currentList(), t = whenText(l, true), b = $("list-info");
+  b.textContent = t || "＋ Date";
+  b.classList.toggle("empty", !t);
+}
+/** Name, date, place and title slide of a list. */
+function showListInfo(l = currentList()) {
+  closeNoteEditor();
+  showDialog(`<h2>About this list</h2>
+    <label class="field">Title<input id="li-name" type="text" autocomplete="off" maxlength="120" value="${esc(l.name)}" placeholder="Name of this list"></label>
+    <div class="field"><label for="li-date">Date</label><div class="li-row"><input id="li-date" type="date" value="${isDate(l.date) ? l.date : ""}"><button id="li-today" class="ghost small">Today</button><button id="li-sunday" class="ghost small">Sunday</button><button id="li-nodate" class="ghost small" aria-label="No date">✕</button></div></div>
+    <label class="field">Place<input id="li-place" type="text" autocomplete="off" maxlength="80" value="${esc(l.place || "")}" placeholder="Choose one below, or type a new one"></label>
+    <div class="li-places" id="li-places"></div>
+    <label class="o-texts"><input type="checkbox" id="li-slide"> Title slide: shows these at the start, on the big screen</label>
+    <div class="buttons"><button id="li-close" class="primary">Done</button></div>`, (d) => {
+    const q = (s) => d.querySelector(s), slide = () => l.items.find((it) => it.title);
+    const save = () => { saveLists(); renderList(); };
+    const places = () => {
+      const box = q("#li-places"), typed = fold(q("#li-place").value.trim()), all = knownPlaces(), exact = all.some((p) => fold(p) === typed);
+      box.innerHTML = "";
+      for (const p of all.filter((x) => !typed || exact || fold(x).includes(typed)).slice(0, 12)) {
+        const b = el("button", fold(p) === typed ? "active" : "ghost", p);
+        b.onclick = () => { l.place = q("#li-place").value = p; save(); places(); };
+        box.append(b);
+      }
+    };
+    const date = (v) => { if (isDate(v)) l.date = v; else delete l.date; q("#li-date").value = l.date || ""; save(); };
+    const day = (add) => { const t = new Date(); t.setDate(t.getDate() + add); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`; };
+    q("#li-name").oninput = (e) => { l.name = e.target.value; save(); };
+    q("#li-date").onchange = (e) => date(e.target.value);
+    q("#li-today").onclick = () => date(day(0));
+    q("#li-sunday").onclick = () => date(day((7 - new Date().getDay()) % 7));
+    q("#li-nodate").onclick = () => date("");
+    q("#li-place").oninput = (e) => { const v = e.target.value.trim(); if (v) l.place = v; else delete l.place; save(); places(); };
+    q("#li-slide").checked = !!slide() && !!slide().screen;
+    q("#li-slide").onchange = (e) => {
+      const it = slide();
+      if (!it && e.target.checked) l.items.unshift(titleItem());
+      else if (it && e.target.checked) { it.screen = true; it.tid = it.tid || newTid(); } else if (it) delete it.screen;
+      save();
+    };
+    q("#li-close").onclick = closeDialog;
+    places();
+  });
+}
 
 function itemLabel(it) {
   if (it.kind === "sermon") return `${it.code} ¶${range(it.v1, it.v2)}  ${sermonTitle(it.code, it.lang)}`;
@@ -2048,25 +2135,26 @@ function renderLists() {
   const sel = $("list-select");
   sel.innerHTML = "";
   state.lists.forEach((l, i) => {
-    const o = el("option", "", `${l.name || "List " + (i + 1)}  (${passages(l.items).length})`);
+    const o = el("option", "", `${l.name || dateText(l.date, bibleLang(), true) || "List " + (i + 1)}  (${passages(l.items).length})`);
     o.value = l.id;
     sel.appendChild(o);
   });
   sel.value = state.current;
-  $("list-name").value = currentList().name;
+  if ($("list-name").value !== currentList().name) $("list-name").value = currentList().name;  // (not under the cursor)
+  paintListInfo();
 }
 function deleteList(l) {
   closeNoteEditor(); closeFormat();
-  const kept = l.items.length ? trashPut({ type: "list", list: l }) : null;
+  const kept = blankList(l) ? null : trashPut({ type: "list", list: l });
   const at = state.lists.indexOf(l);
   state.lists = state.lists.filter((x) => x !== l);
-  if (!state.lists.length) state.lists.push(newList());
+  if (!state.lists.length) state.lists.push(startList());
   if (state.current === l.id) state.current = state.lists[Math.max(0, at - 1)].id;
   saveLists(); renderList();
-  if (l.items.length || l.name) toastUndo(`Deleted “${l.name || "List"}”`, () => {
+  if (!blankList(l)) toastUndo(`Deleted “${l.name || "List"}”`, () => {
     trashDrop(kept);
     if (state.lists.some((x) => x.id === l.id)) return;
-    state.lists = state.lists.filter((x) => x.items.length || x.name);  // the empty one made in its place
+    state.lists = state.lists.filter((x) => !blankList(x));  // the empty one made in its place
     state.lists.splice(Math.min(at, state.lists.length), 0, l);
     state.current = l.id;
     saveLists(); renderList();
@@ -2079,23 +2167,38 @@ function showMyLists() {
     return { refs: passages(l.items).map(itemLabel).join(" · "), notes: notes.join(" · ") };
   };
   showDialog(`<h2>My lists</h2>
-    <input id="ml-find" type="search" autocomplete="off" placeholder="Find a list: its name, a passage or words from a note">
+    <input id="ml-find" type="search" autocomplete="off" placeholder="Find a list: its name, date, place, a passage or words from a note">
+    <div class="ml-filter"><select id="ml-date" aria-label="Date"></select><select id="ml-place" aria-label="Place"></select></div>
     <ul class="my-lists" id="ml"></ul>
     <div class="buttons"><button id="ml-new" class="ghost">＋ New list</button>
       <button id="ml-close" class="primary">Close</button></div>`, (d) => {
     d.classList.add("wide");
     const ul = d.querySelector("#ml"), find = d.querySelector("#ml-find");
+    const dates = d.querySelector("#ml-date"), places = d.querySelector("#ml-place"), now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const years = [...new Set(state.lists.filter((l) => isDate(l.date)).map((l) => l.date.slice(0, 4)))].sort().reverse();
+    const option = (sel, value, text) => { const o = el("option", "", text); o.value = value; sel.append(o); };
+    for (const [v, t] of [["", "All dates"], ["next", "Today and later"], ["past", "Before today"], ...years.map((y) => [y, y]), ["none", "Without a date"]]) option(dates, v, t);
+    option(places, "", "All places");
+    for (const p of knownPlaces().sort((a, b) => a.localeCompare(b))) option(places, fold(p), p);
+    d.querySelector(".ml-filter").classList.toggle("hidden", !years.length && places.length < 2);
+    const inTime = (l) => { const v = dates.value, D = isDate(l.date) ? l.date : ""; return !v || (v === "none" ? !D : !!D && (v === "next" ? D >= today : v === "past" ? D < today : D.startsWith(v))); };
     const fill = () => {
       const words = fold(find.value).split(/\s+/).filter(Boolean);
       ul.innerHTML = "";
+      // as changed last; chosen by date: by date, the nearest first
       const lists = [...state.lists].sort((a, b) => (b.changed || 0) - (a.changed || 0));
+      if (dates.value && dates.value !== "none") lists.sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")) * (dates.value === "next" ? 1 : -1));
       for (const l of lists) {
         const w = what(l);
-        if (words.length && !words.every((x) => fold(`${l.name} ${w.refs} ${w.notes}`).includes(x))) continue;
+        if (!inTime(l) || (places.value && fold(l.place || "") !== places.value)) continue;
+        const day = isDate(l.date) ? `${Object.keys(DATE_LANGS).map((k) => dateText(l.date, k)).join(" ")} ${l.date} ${l.date.split("-").reverse().join("-")}` : "";
+        if (words.length && !words.every((x) => fold(`${l.name} ${l.place || ""} ${day} ${w.refs} ${w.notes}`).includes(x))) continue;
         const li = el("li", l.id === state.current ? "current" : "");
         const body = el("div", "body");
-        body.append(el("div", "label", l.name || "Unnamed list"),
-                    el("div", "meta", countText(l.items) + (l.changed ? ` · changed ${ago(l.changed)}` : "")));
+        body.append(el("div", "label", l.name || "Unnamed list"));
+        if (whenText(l)) body.append(el("div", "when", whenText(l)));
+        body.append(el("div", "meta", countText(l.items) + (l.changed ? ` · changed ${ago(l.changed)}` : "")));
         if (w.refs) body.append(el("div", "snip", w.refs));
         if (w.notes) body.append(el("div", "snip note", w.notes.slice(0, 200)));
         li.append(body);
@@ -2109,6 +2212,7 @@ function showMyLists() {
       if (!ul.children.length) ul.append(el("li", "info", "No list found."));
     };
     find.addEventListener("input", fill);
+    dates.onchange = places.onchange = fill;
     fill();
     d.querySelector("#ml-new").onclick = () => { closeDialog(); $("list-new").click(); };
     d.querySelector("#ml-close").onclick = closeDialog;
@@ -2142,7 +2246,18 @@ function renderList(at = null) {
     li.addEventListener("click", (e) => { if (!e.target.closest(".grip, .num-toggle, .del:not(.note-btn, .fmt-btn)")) pick(it, list); }, true);
     const body = el("div", "body");
     const buttons = [];
-    if (isNote(it)) {
+    if (it.title) {
+      li.classList.add("title");
+      const h = titleHead(it), more = noteText(it.text);
+      body.append(el("div", "label", h.name.trim() || "Title slide"), el("div", "snip", h.when || (h.name.trim() ? "No date or place yet" : "Give the list a title, a date and a place")));
+      if (more) body.append(el("div", "note-text", more));
+      body.append(el("div", "screen-tag", onScreen(it) ? "Title slide" : it.screen ? "Title slide, once there is a title" : "Title slide, not on the screen"));
+      body.onclick = () => inAllNotes(it, true) || showListInfo(list);
+      const edit = el("button", "del note-btn", "✎");
+      edit.title = "Extra lines on the title slide";
+      edit.onclick = () => editListNote(it);
+      buttons.push(edit);
+    } else if (isNote(it)) {
       body.append(el("div", "note-text", noteText(it.text) || "Empty note"));
       if (onScreen(it)) body.append(el("div", "screen-tag", "On the screen, as text"));
       body.onclick = () => inAllNotes(it, true) || editListNote(it);
@@ -2165,7 +2280,7 @@ function renderList(at = null) {
       if (picked.get(list.id) === it) { if (i) picked.set(list.id, list.items[i - 1]); else picked.delete(list.id); }
       list.items.splice(i, 1); saveLists(); renderList();
       if (noteSession && noteSession.all) reopenAllNotes();  // the document follows the list
-      toastUndo(`Removed: ${isNote(it) ? "note" : itemLabel(it)}`, () => {
+      toastUndo(`Removed: ${it.title ? "title slide" : isNote(it) ? "note" : itemLabel(it)}`, () => {
         trashDrop(kept);
         const l = state.lists.find((x) => x.id === list.id);
         if (!l || l.items.includes(it)) return;
@@ -2184,9 +2299,10 @@ function renderList(at = null) {
         : "Tap to show this note on the laptop's screen, as text (e.g. a Strong's description)";
       numEl.onclick = (e) => {
         e.stopPropagation();
-        if (!it.screen && !noteText(it.text)) return toast("Write the note first: then it can be shown on the screen.");
+        if (!it.screen && !it.title && !noteText(it.text)) return toast("Write the note first: then it can be shown on the screen.");
         if (it.screen) delete it.screen; else { it.screen = true; it.tid = it.tid || newTid(); }
         saveLists(); renderList(i);
+        if (it.title) return toast(it.screen ? "The title slide is shown on the screen" : "The title slide is not shown on the screen (tap the crossed-out eye to change)");
         toast(it.screen ? "This note is shown on the screen as text (tap its number to change)" : "This note is a note only again: not on the screen (tap the crossed-out eye to change)");
       };
     } else {
@@ -2203,7 +2319,7 @@ function renderList(at = null) {
     li.append(grip, numEl, body, ...buttons, del);
     ul.appendChild(li);
   });
-  $("list-empty").classList.toggle("hidden", list.items.length > 0);
+  $("list-empty").classList.toggle("hidden", hasItems(list));
   paintPicked();
   back();
   $("mode-count").textContent = num || "";
@@ -4139,19 +4255,21 @@ function initNoteEditor() {
 function listNote(it, list) {
   const free = isNote(it);
   return {
-    target: it, title: free ? "Note" : itemLabel(it), html: free ? it.text : it.note, passage: free ? null : it,
-    heading: free ? null : itemLabel(it), sub: free ? "" : itemSnippet(it),
+    target: it, title: it.title ? "Title slide: extra lines" : free ? "Note" : itemLabel(it), html: free ? it.text : it.note, passage: free ? null : it,
+    heading: it.title ? titleHead(it).name.trim() || "Title slide" : free ? null : itemLabel(it), sub: it.title ? titleHead(it).when : free ? "" : itemSnippet(it),
     save: (h) => { if (free) it.text = h; else it.note = h; saveLists(); },
     trash: (h) => trashPut(free ? { type: "item", listId: list.id, listName: list.name, item: { kind: "note", text: h } }
                                 : { type: "note", listId: list.id, listName: list.name, label: itemLabel(it), html: h }),
     /** Removes the note; returns how to put it back (Undo). */
     remove: (h) => {
       const at = list.items.indexOf(it);
-      if (!free) delete it.note;
+      if (it.title) it.text = "";  // (the slide itself stays)
+      else if (!free) delete it.note;
       else if (at >= 0) list.items.splice(at, 1);
       saveLists();
       return () => {
-        if (!free) it.note = h;
+        if (it.title) it.text = h;
+        else if (!free) it.note = h;
         else if (!list.items.includes(it)) { it.text = h; list.items.splice(Math.min(at, list.items.length), 0, it); }
         state.current = list.id;
         saveLists(); renderList();
@@ -4253,7 +4371,7 @@ function trashLabel(x) {
   if (x.type === "list") return [`List “${x.list.name || "unnamed"}”`, countText(x.list.items) + (x.why ? ` · ${x.why}` : "")];
   if (x.type === "note") return [`Note on ${x.label}`, noteText(x.html)];
   const it = x.item;
-  return [isNote(it) ? "Note" : itemLabel(it), noteText(isNote(it) ? it.text : it.note) + (x.why ? ` · ${x.why}` : "")];
+  return [it.title ? "Title slide" : isNote(it) ? "Note" : itemLabel(it), noteText(isNote(it) ? it.text : it.note) + (x.why ? ` · ${x.why}` : "")];
 }
 function restoreTrash(x) {
   if (x.type === "list") {
@@ -4329,9 +4447,10 @@ function importLists(lists) {
     if (!l || !Array.isArray(l.items)) continue;
     const items = l.items.filter(valid);
     const mine = state.lists.find((x) => x.id === l.id);
-    if (mine && mine.name === l.name && JSON.stringify(mine.items) === JSON.stringify(items)) { same++; continue; }
+    if (mine && mine.name === l.name && (mine.date || "") === (l.date || "") && (mine.place || "") === (l.place || "") && JSON.stringify(mine.items) === JSON.stringify(items)) { same++; continue; }
     state.lists.push({ id: mine || !l.id ? newList().id : String(l.id),
                        name: mine ? `${l.name || "List"} (from backup)` : String(l.name || ""), items });
+    setListInfo(state.lists[state.lists.length - 1], l);
     added++;
   }
   saveLists(); renderList(); closeDialog();
@@ -4346,7 +4465,7 @@ function deviceId() {
   if (!id) { id = Math.random().toString(36).slice(2, 10); store.set("device", id); }
   return id;
 }
-const hasLists = () => state.lists.some((l) => l.items.length);
+const hasLists = () => state.lists.some((l) => !blankList(l));
 /** Data for in an address (#…=): gzipped when the browser can, marked with a leading "z". */
 async function pack(obj) {
   if (!window.CompressionStream) return b64enc(obj);
@@ -4440,7 +4559,13 @@ async function syncOpen(text, key) {
 /* What counts as a change: not the preview line of a sermon item (each device fills that in itself). */
 function syncJson(v) { return JSON.stringify(v, (k, x) => (k === "snippet" ? undefined : x)); }
 /** A short fingerprint of a list: tells whether it changed here since the last sync. */
-function listHash(l) { return strHash(syncJson(l.numbered ? [l.name || "", l.items, 1] : [l.name || "", l.items])); }
+function listHash(l) { return strHash(syncJson([l.name || "", l.items, ...(l.numbered ? [1] : []), ...(l.date || l.place ? [[l.date || "", l.place || ""]] : [])])); }
+/** The date and the place of a list, as another copy of it has them. */
+function setListInfo(l, from) {
+  const place = String((from && from.place) || "").trim().slice(0, 80);
+  if (from && isDate(from.date)) l.date = from.date; else delete l.date;
+  if (place) l.place = place; else delete l.place;
+}
 /** Every item gets a lasting id (u), so two versions of a list can be merged item by item. Made from the
     item itself, so devices that have the same list give its items the same ids. */
 function ensureUids(list) {
@@ -4486,9 +4611,10 @@ function mergeLists(base, local, remote) {
     : localNewer ? local.name : remote.name;
   const bo = base ? Boolean(base.numbered) : null, lo = Boolean(local.numbered), ro = Boolean(remote.numbered);
   const numbered = lo === ro || bo === lo ? ro : bo === ro ? lo : localNewer ? lo : ro;  // as the name
-  return { name, numbered, items: out, lost };
+  const info = (k) => { const a = local[k] || "", b = remote[k] || "", was = base ? base[k] || "" : null; return a === b || was === a ? b : was === b ? a : localNewer ? a : b; };
+  return { name, numbered, date: info("date"), place: info("place"), items: out, lost };
 }
-const syncCopy = (l) => JSON.parse(JSON.stringify({ name: l.name || "", items: l.items, ...(l.numbered ? { numbered: true } : {}) }));
+const syncCopy = (l) => JSON.parse(JSON.stringify({ name: l.name || "", items: l.items, ...(l.numbered ? { numbered: true } : {}), ...(l.date ? { date: l.date } : {}), ...(l.place ? { place: l.place } : {}) }));
 /** Numbered headings on (true) or off (no field) for a list. */
 function setNumbered(l, on) { if (on) l.numbered = true; else delete l.numbered; }
 function strHash(s) {
@@ -4533,7 +4659,7 @@ async function runSync() {
     const joining = !st.since;
     if (!editing) changed = await syncPull(st, key, group);
     if (joining && changed) {  // just joined: the empty starter list of this device is not needed
-      const keep = state.lists.filter((l) => l.items.length || l.name || st.recs[l.id]);
+      const keep = state.lists.filter((l) => !blankList(l) || st.recs[l.id]);
       if (keep.length) state.lists = keep;
     }
     changed = (await syncPush(st, key, group, editing)) || changed;
@@ -4546,7 +4672,7 @@ async function runSync() {
     const now = syncState();
     if (now && now.code === st.code) store.set("sync", st);  // not when sync was stopped meanwhile
     if (changed) {
-      if (!state.lists.length) state.lists.push(newList());
+      if (!state.lists.length) state.lists.push(startList());
       if (!state.lists.some((l) => l.id === state.current)) state.current = state.lists[0].id;
       store.set("lists", state.lists); store.set("current", state.current);
       renderList();
@@ -4580,7 +4706,7 @@ async function syncTakeIn(st, key, id, ver, data) {
   if (p.deleted) {
     if (dirty) { st.recs[id] = { ver, hash: "" }; return false; }  // changed here after all: kept (and sent again)
     if (local) {
-      if (local.items.length) trashPut({ type: "list", list: local, why: `deleted on the ${p.device || "other device"}` });
+      if (!blankList(local)) trashPut({ type: "list", list: local, why: `deleted on the ${p.device || "other device"}` });
       state.lists = state.lists.filter((l) => l !== local);
     }
     st.recs[id] = { ver, deleted: true };
@@ -4589,6 +4715,7 @@ async function syncTakeIn(st, key, id, ver, data) {
   const list = { id, name: String((p.list && p.list.name) || ""), items: ((p.list && p.list.items) || []).filter(validItem),
                  changed: (p.list && p.list.changed) || p.t || Date.now() };
   setNumbered(list, p.list && p.list.numbered);
+  setListInfo(list, p.list);
   ensureUids(list);
   const hash = listHash(list);
   if (!local) state.lists.push(list);
@@ -4596,12 +4723,14 @@ async function syncTakeIn(st, key, id, ver, data) {
     keepSnippets(list.items, local.items);
     local.name = list.name; local.items = list.items; local.changed = list.changed;
     setNumbered(local, list.numbered);
+    setListInfo(local, list);
   } else {  // changed on both devices: merged (see mergeLists); the merged list is sent back
     ensureUids(local);
     const m = mergeLists(rec && !rec.deleted ? rec.base : null, local, list);
     keepSnippets(m.items, local.items);
     local.name = m.name;
     setNumbered(local, m.numbered);
+    setListInfo(local, m);
     local.items = m.items;
     local.changed = Math.max(local.changed || 0, list.changed || 0);
     for (const old of m.lost) {
@@ -4635,7 +4764,7 @@ async function syncPush(st, key, group, editing) {
   };
   for (const l of [...state.lists]) {
     const rec = st.recs[l.id];
-    if (!rec && !l.items.length && !l.name) continue;  // a new, empty list: once it has something
+    if (!rec && blankList(l)) continue;  // a new, empty list: once it has something
     ensureUids(l);
     const hash = listHash(l);
     if (rec && !rec.deleted && rec.hash === hash) continue;
@@ -4738,7 +4867,7 @@ function showMenu() {
       <button id="m-backup">Back up all lists and notes</button>
       <button id="m-restore">Restore from a backup file…</button>
       <button id="m-laptop">Restore from the laptop…</button>
-      <button id="m-look">Presentation layout…${lkOpts().source !== "none" ? lkOpts().on ? " (on)" : " (off)" : ""}</button>
+      <button id="m-look">Presentation layout…${lkAny(lkOpts()) ? lkOpts().on ? " (on)" : " (off)" : ""}</button>
       <button id="m-langs">Sermon languages… (${SERMON_LANGS.map(langTag).join(", ")})</button>
       <button id="m-bible">Add a Bible from a file…</button>
       ${ownBibles().map((b) => `<button class="m-own" data-id="${esc(b.id)}">Remove ${esc(b.id)} (${esc(b.name)}) from this iPad</button>`).join("")}
@@ -5206,7 +5335,7 @@ const HELP = [
         <b>✎</b> at a note on the screen changes its text; the laptop shows the change straight away.
         Every row can be dragged by <b>⠿</b>, the notes and study-only passages too.</li>
     <li><b>‹ Back to notetaker</b> (at the left of the bar) brings the list back, with the changes and your notes. You stay connected, and <b>Back to presenter</b> takes you back with one tap.</li>
-    <li>Without Wi-Fi: <b>Send as file</b> (AirDrop, mail) and open it on the laptop with Service list ⋯ → Open list, or <b>Share as text</b> and Paste list.</li></ul>`],
+    <li>Without Wi-Fi: <b>Export</b> → <b>Send as file</b> (AirDrop, mail) and open it on the laptop with Service list ⋯ → Open list, or <b>Share as text</b> and Paste list.</li></ul>`],
   ["Keeping your notes safe", `
     <ul><li>Everything is saved straight away, a note after every letter you type.</li>
     <li>Deleted notes, passages with a note and lists go to <b>⋯ → Recently deleted</b> for 30 days.</li>
@@ -6545,7 +6674,8 @@ const sermonLang = (it) => it.lang || ((state.sermonIndex[it.code] || {}).nl ? "
 const homeScreenApp = () => navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
 /** The outline of a list (the list being prepared, or the console's); texts: false = notes only (from All notes). */
 function showOutline(list = currentList(), texts = null) {
-  if (!list.items.length) return toast("The list is empty.");
+  if (!hasItems(list)) return toast("The list is empty.");
+  const mine = state.lists.includes(list) && texts === null;  // the list being prepared: can be sent to the laptop
   textsOverride = texts;
   showDialog(`<h2>${esc(list.name || "Export")}</h2>
     <div class="o-options"><label class="o-texts"><input type="checkbox" id="o-texts" ${withTexts() ? "checked" : ""}> Bible and sermon texts</label>
@@ -6555,11 +6685,14 @@ function showOutline(list = currentList(), texts = null) {
         `<option value="${k}" ${k === exportLang() ? "selected" : ""}>${v}</option>`).join("")}</select></label></div>
     <p class="o-loading hidden" id="o-wait"></p>
     <div class="outline" id="outline"></div>
+    ${mine ? `<div class="o-send"><div><b>Send it to the laptop, without Wi-Fi</b><span>Send the file (AirDrop, mail…) and open it there with Service list ⋯ → Open list…</span></div>
+      <button id="share-file" class="ghost">Send as file</button><button id="share-text" class="ghost">Share as text</button></div>` : ""}
     ${exportField(list, "Outline", "")}
     <div class="buttons"><button id="o-slides" class="ghost">Slides…</button><button id="o-word" class="ghost">Word</button><button id="o-pdf" class="ghost">PDF</button>${homeScreenApp() ? "" : '<button id="o-print" class="ghost">Print</button>'}
       <button id="o-share" class="ghost">Share</button><button id="o-close" class="primary">Close</button></div>`, (d) => {
     d.classList.add("wide");
     d.querySelector("#o-close").onclick = closeDialog;
+    if (mine) { $("share-file").onclick = shareFile; $("share-text").onclick = shareText; }
     exportWire(d, list, "Outline");
     d.querySelector("#o-texts").onchange = (e) => {
       if (texts === null) store.set("outlineTexts", e.target.checked); else textsOverride = e.target.checked;
@@ -7750,7 +7883,9 @@ function renderOutline(list) {
   box.innerHTML = "";
   const wait = $("o-wait");
   if (wait) { wait.textContent = exportWait; wait.classList.toggle("hidden", !exportWait); }
+  if (exportWhen(list)) box.append(el("p", "o-when", exportWhen(list)));
   for (const it of list.items) {
+    if (it.title && !noteText(it.text)) continue;  // what it shows is at the top already
     if (isNote(it)) { if (withNotes()) box.append(noteBlock(it.text)); continue; }
     const sec = el("div", "o-item");
     const { label, src, paras } = exportItem(it);
@@ -7762,9 +7897,12 @@ function renderOutline(list) {
     box.append(sec);
   }
 }
+/** The date and the place of a list; in presenter mode as its title slide has them. */
+const exportWhen = (list) => whenText(list) || (list.items.find((it) => it.head) || { head: {} }).head.when || "";
 function outlineText(list) {
-  const lines = [list.name || "Outline", ""];
+  const lines = [list.name || "Outline", ...(exportWhen(list) ? [exportWhen(list)] : []), ""];
   for (const it of list.items) {
+    if (it.title && !noteText(it.text)) continue;
     if (isNote(it)) { if (withNotes()) lines.push(noteText(it.text), ""); continue; }
     const { label, paras } = exportItem(it);
     lines.push(label);
@@ -7878,8 +8016,10 @@ function wordLists(paras, W) {
 /** The outline as paragraphs [{style, runs}]: for Word and for the PDF. */
 function outlineParas(list) {
   const paras = [{ style: "Title", runs: [{ text: list.name || "Outline" }] }];
+  if (exportWhen(list)) paras.push({ style: "", runs: [{ text: exportWhen(list) }] });
   const num = numberedHeadings(list) ? { h2: 0, h3: 0 } : null;  // the same numbers as in the notes
   for (const it of list.items) {
+    if (it.title && !noteText(it.text)) continue;
     if (isNote(it)) { if (withNotes()) paras.push(...noteParas(it.text, num)); continue; }
     const { label, src, paras: texts } = exportItem(it);
     paras.push({ style: "Reference", runs: [{ text: label }] });
@@ -8182,15 +8322,17 @@ const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const b64enc = (obj) => btoa(unescape(encodeURIComponent(JSON.stringify(obj)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const b64dec = (s) => JSON.parse(decodeURIComponent(escape(atob(s.replace(/-/g, "+").replace(/_/g, "/")))));
 const withFmt = (d, fmt) => (fmt ? { ...d, fmt } : d);  // the formatting for the screen travels along
-const toService = (it) => (isNote(it) ? withFmt({ kind: "text", text: noteToScreen(it.text), tid: it.tid }, noteScreen(it.text).fmt)
+const toService = (it) => (it.title ? titleSlide(it) : isNote(it) ? withFmt({ kind: "text", text: noteToScreen(it.text), tid: it.tid }, noteScreen(it.text).fmt)
   : withFmt(it.kind === "sermon" ? { kind: "sermon", code: it.code, v1: it.v1, v2: it.v2 }
                                  : { kind: "bible", b: it.b, c: it.c, v1: it.v1, v2: it.v2 }, it.fmt));
-const fromService = (d) => (d.kind === "text" ? { kind: "note", text: textToNoteHtml(d.text), screen: true, tid: d.tid || newTid() }
+const fromService = (d) => (d.kind === "text" && d.head ? { kind: "note", title: true, head: { name: d.head[0] || "", when: d.head[1] || "" }, screen: true, tid: d.tid || newTid(),
+                                                            text: textToNoteHtml(String(d.text).split("\n").slice(d.head.filter(Boolean).length).join("\n")) }
+  : d.kind === "text" ? { kind: "note", text: textToNoteHtml(d.text), screen: true, tid: d.tid || newTid() }
   : withFmt(d.kind === "sermon" ? { kind: "sermon", code: d.code, v1: d.v1, v2: d.v2 }
                                 : { kind: "bible", b: d.b, c: d.c, v1: d.v1, v2: d.v2 }, d.fmt));
 /** A list item with its notes (what travels to the console and back). */
 const withStudy = (it, study) => (study ? { ...it, study: true } : it);
-const planNote = (it) => ({ kind: "note", text: it.text || "", ...(it.screen ? { screen: true } : {}), ...(it.tid ? { tid: it.tid } : {}) });  // tid: kept while off the screen
+const planNote = (it) => ({ kind: "note", text: it.text || "", ...(it.screen ? { screen: true } : {}), ...(it.tid ? { tid: it.tid } : {}), ...(it.title ? { title: true, head: titleHead(it) } : {}) });  // tid: kept while off the screen
 const toPlan = (it) => (isNote(it) ? planNote(it) : withStudy(withNote(toService(it), it.note), it.study));
 const fromPlan = (d) => (isNote(d) ? planNote(d) : withStudy(withNote(fromService(d), d.note), d.study));
 
@@ -9000,8 +9142,8 @@ function consoleNote(w) {
   if (w.item && w.item.kind === "text" && w.planned) {  // a note shown as text: the note itself is what is shown
     const n = w.planned;
     return {
-      target: n, itemId: w.item.id, title: "Note shown on the screen", html: n.text, heading: null, sub: "", passage: null,
-      save: (h) => { n.text = h; store.set("returnList", conn.retList); sendTextSoon(w.item.id, h); },
+      target: n, itemId: w.item.id, title: n.title ? "Title slide: extra lines" : "Note shown on the screen", html: n.text, heading: n.title ? titleHead(n).name || "Title slide" : null, sub: n.title ? titleHead(n).when : "", passage: null,
+      save: (h) => { n.text = h; store.set("returnList", conn.retList); sendTextSoon(w.item.id, n); },
       remove: () => {},  // emptied: it stays on the list (✕ there removes it)
     };
   }
@@ -9180,7 +9322,7 @@ function renderRemote(fromLaptop = false) {
       const li = el("li", "note");
       li.classList.toggle("editing", !!noteSession && noteSession.target === w.note);
       const body = el("div", "body");
-      body.append(el("div", "note-text", w.orphan ? `${w.orphan}: ${noteText(w.note.note)}` : noteText(w.note.text) || "Empty note"));
+      body.append(el("div", "note-text", w.orphan ? `${w.orphan}: ${noteText(w.note.note)}` : (w.note.title ? titleText(w.note) : noteText(w.note.text)) || "Empty note"));
       body.onclick = () => openConsoleNote(w, w.note);
       const n = el("span", "num", "");
       if (!w.orphan) {
@@ -9223,6 +9365,7 @@ function renderRemote(fromLaptop = false) {
       if (noteSession && noteSession.all) scrollNotesTo(it.id);  // All notes open: go to this passage there too
     });
     if (it.kind === "text") li.classList.add("note", "screen");
+    if (it.head) li.classList.add("title");
     const del = el("button", "del", "✕");
     del.title = "Remove from the service list";
     del.onclick = () => removeFromLaptop(it, it.kind === "text" ? w.planned : null);
@@ -9376,6 +9519,7 @@ function initService() {
 const LAPTOP_NEEDS = [
   // Bible Present 1.10.0 (with 1.9.1 in it) is not released yet: take the // away in the version that goes out with it
   // ["1.10.0", "The presentation layout that you prepared on this iPad is not used."],
+  // ["1.10.0", "The title slide of your list is shown as ordinary text."],
   // ["1.10.0", "While presenting, the buttons stand at their old places: no bar at the bottom, and no live box that you can tap."],
   // ["1.10.0", "Back to notetaker ends the connection: the laptop does not keep your place."],
   // ["1.10.0", "With two laptops on the network, you can't choose which one to use."],
@@ -9694,7 +9838,7 @@ const undoKey = (it) => (isNote(it) ? `N ${it.text || ""}` : refKey(it));
 /** Console: a study-only passage (or a note) onto the laptop's list, after the passage before it. */
 function consoleOnScreen(w) {
   if (!conn.remote || w.item || !canControl()) return;
-  if (isNote(w.note) && !noteText(w.note.text)) return toast("Write the note first: then it can be shown on the screen.");
+  if (isNote(w.note) && !(w.note.title ? titleText(w.note) : noteText(w.note.text))) return toast("Write the note first: then it can be shown on the screen.");
   if (noteSession && !noteSession.all) closeNoteEditor();
   const { woven, items, at } = consoleItems(w);
   if (at < 0) return;
@@ -9719,9 +9863,9 @@ function refreshConsoleNotes(prefer = null) {
 }
 let textTimer = 0;
 /** A note shown as text, changed in the console: the laptop gets the new text (after a short pause in typing). */
-function sendTextSoon(id, html) {
+function sendTextSoon(id, note) {
   clearTimeout(textTimer);
-  textTimer = setTimeout(() => { const s = noteScreen(html); if (s.text && inControl()) cmd("edit_text", { id, text: s.text, fmt: s.fmt }); }, 900);
+  textTimer = setTimeout(() => { const s = toService(note); if (s.text && inControl()) cmd("edit_text", { id, text: s.text, fmt: s.fmt }); }, 900);
 }
 
 /** The coral frame on the verse / paragraph that is on the laptop's screen. */
@@ -9810,10 +9954,10 @@ function connectDialog(restore = false) {
     <p>Others see this name while you present.</p>`}
     ${miss ? `<details class="old-laptop"><summary>Last time, this laptop had Bible Present ${esc(had)}. Was it updated since? Then all is well, and the iPad sees that
       once it is connected.</summary>If not, update it to ${esc(miss.to)}. Until then:<ul>${miss.list.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></details>` : ""}
-    ${restore ? "" : list.items.length ? `<div class="takes"><b>“${esc(list.name || "This list")}” goes along</b> (${countText(list.items)}).
+    ${restore ? "" : hasItems(list) ? `<div class="takes"><b>“${esc(list.name || "This list")}” goes along</b> (${countText(list.items)}).
       ${screenItems(list.items).length ? "It takes the place of the laptop's service list; the laptop keeps the old one under Lists → Recent." : "It has nothing for the screen yet, so the laptop keeps its own list."}</div>`
       : `<div class="takes">Your list is empty: the laptop keeps the list it has.</div>`}
-    ${restore || lkOpts().source === "none" ? "" : `<label class="o-texts"><input type="checkbox" id="c-look" ${lkOpts().on ? "checked" : ""}> Use my presentation layout (⋯ → Presentation layout)</label>`}
+    ${restore || !lkAny(lkOpts()) ? "" : `<label class="o-texts"><input type="checkbox" id="c-look" ${lkOpts().on ? "checked" : ""}> Use my presentation layout (⋯ → Presentation layout)</label>`}
     <div class="buttons"><button id="c-cancel" class="ghost">Cancel</button>
       <button id="c-go" class="primary">${restore ? "Connect" : "Start"}</button></div>`, (d) => {
     d.querySelector("#c-cancel").onclick = closeDialog;
@@ -9949,7 +10093,7 @@ async function connectTo(addr, restore, failed) {
   const list = currentList();
   const params = new URLSearchParams({ ret: location.href.split("#")[0], app: appVersion(), needs: b64enc(LAPTOP_NEEDS),
                                        dev: (syncState() || {}).device || myName() });
-  if (list.items.length && !restore) {
+  if (hasItems(list) && !restore) {  // (only a title slide: the laptop keeps its list)
     // items: the passages (all a laptop up to 1.5.1 understands); plan: the whole list with the notes
     params.set("handoff", b64enc({ id: list.id, name: list.name, items: screenItems(list.items).map(toService),
                                    plan: list.items.map(toPlan) }));
@@ -9958,7 +10102,7 @@ async function connectTo(addr, restore, failed) {
   else if (hasLists()) {  // the automatic backup (a laptop up to 1.6 ignores it)
     try { params.set("backup", await pack({ device: deviceId(), saved: new Date().toISOString(), lists: state.lists })); } catch { }
   }
-  const look = !restore && lkOpts().on && lkOpts().source !== "none" && await lkKept();  // slides.js
+  const look = !restore && lkOpts().on && lkAny(lkOpts()) && await lkKept();  // slides.js
   if (look) {
     const packed = await pack(look).catch(() => ""), long = params.toString().length + packed.length;
     if (long < 1900000) params.set("look", packed);  // Chrome's addresses end at 2 MB
@@ -9994,7 +10138,7 @@ async function handleReturn() {
   if (!list) { list = newList(data.name || "From the laptop"); state.lists.push(list); }
   if (list.items.some((it) => isNote(it) || it.note)) trashPut({ type: "list", list, why: "the version before the laptop" });
   // a console of a laptop up to 1.5.1 sends the passages only: put this list's notes back in between
-  const items = data.woven ? (data.items || []).map(fromPlan) : wovenItems(data.items || [], list.items);
+  const items = ownTitle(data.woven ? (data.items || []).map(fromPlan) : wovenItems(data.items || [], list.items), list);
   // the first words and the language of a sermon paragraph don't travel along: not to be fetched again, one row after another
   const had = new Map(list.items.filter((it) => it.kind === "sermon" && it.snippet).map((it) => [refKey(it), it]));
   for (const it of items) {
@@ -10006,6 +10150,19 @@ async function handleReturn() {
   saveLists();
   renderList();
   return `“${list.name || "List"}” updated from the laptop (${countText(list.items)})`;
+}
+/** The title slide as it was: an older laptop's page knows it only as a note (and, without extra lines, makes two of it). */
+function ownTitle(items, list) {
+  const was = list.items.find((it) => it.title), mine = was ? items.filter((it) => isNote(it) && it.tid === was.tid) : [];
+  const known = mine.find((it) => it.title);
+  if (mine.length && !known) {
+    const one = mine.find((it) => !it.screen) || mine[0];
+    Object.assign(one, { title: true, text: mine.length > 1 || one.screen ? one.text : was.text });
+    if (mine.some((it) => it.screen)) one.screen = true;
+    items = items.filter((it) => it === one || !mine.includes(it));
+  }
+  for (const it of items) if (it.head && list.items.length) delete it.head;  // its list has them
+  return items;
 }
 /** Back from the console of an older laptop, which does not know study-only passages: it left them out (or
     made a free note of one with a note). Put them back where they were: after the passage before them. */
@@ -10027,7 +10184,7 @@ function keepStudy(oldItems, newItems) {
   return out;
 }
 function countText(items) {
-  const p = passages(items).length, n = items.length - p;
+  const p = passages(items).length, n = items.filter((it) => isNote(it) && !(it.title && !noteText(it.text))).length;
   return `${p} passage${p === 1 ? "" : "s"}` + (n ? `, ${n} note${n === 1 ? "" : "s"}` : "");
 }
 
@@ -10242,8 +10399,9 @@ async function init() {
   $("list-items").addEventListener("click", (e) => { if (e.target === $("list-items")) pick(null); });  // below the list: new ones at the end again
   $("list-items").addEventListener("scroll", (e) => { if (e.target.clientHeight) listTop = e.target.scrollTop; }, { passive: true });
   $("list-select").onchange = (e) => { closeNoteEditor(); closeFormat(); state.current = e.target.value; saveLists(); renderList(); };
-  $("list-name").addEventListener("input", (e) => { currentList().name = e.target.value; saveLists(); renderLists(); });
-  $("list-new").onclick = () => { closeNoteEditor(); const l = newList(); state.lists.push(l); state.current = l.id; saveLists(); renderList(); $("list-name").focus(); };
+  $("list-name").addEventListener("input", (e) => { currentList().name = e.target.value; saveLists(); renderLists(); clearTimeout(renderLists.timer); renderLists.timer = setTimeout(renderList, 250); });  // (the title slide shows it too)
+  $("list-info").onclick = () => showListInfo();
+  $("list-new").onclick = () => { closeNoteEditor(); const l = startList(); state.lists.push(l); state.current = l.id; saveLists(); renderList(); $("list-name").focus(); };
   $("list-delete").onclick = () => deleteList(currentList());
   $("list-browse").onclick = showMyLists;
   $("list-note").onclick = addFreeNote;
@@ -10291,8 +10449,6 @@ async function init() {
     store.set("notesUnfold", open);  // remembered: All notes opens like this next time
     $("note-fold").textContent = open ? "▴ Hide texts" : "▾ Show texts";
   };
-  $("share-file").onclick = shareFile;
-  $("share-text").onclick = shareText;
   $("connect-btn").onclick = connectOrReconnect;
   paintConnect();
   document.addEventListener("visibilitychange", paintConnect);

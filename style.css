@@ -254,7 +254,10 @@ body.sel-on.addbar-at-top .browse .scroll { padding-top: var(--addbar-space, 80p
 .list-head button { flex: 1 1 0; min-width: 0; padding: 6px 6px; white-space: nowrap; font-size: 14px; }
 .list-head #list-menu { flex: 0 0 44px; display: inline-flex; align-items: center; justify-content: center; padding: 6px 14px; }
 .dots { width: 18px; height: 4px; display: block; fill: currentColor; }
-.list-name { margin-bottom: 8px; font-weight: 700; }
+.list-about { display: flex; gap: 8px; align-items: stretch; margin-bottom: 8px; }
+.list-name { flex: 1 1 130px; min-width: 0; font-weight: 700; }
+#list-info { flex: 0 1 auto; min-width: 0; max-width: 62%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+#list-info.empty { color: var(--muted); }
 #list-items { padding: 4px 14px 4px 4px; }  /* room for the scroll bar (on the iPad it lies over the list) */
 #list-items li { display: flex; gap: 8px; align-items: center; padding: 8px; border-radius: 8px;
                  background: var(--surface); margin-bottom: 4px; }
@@ -292,6 +295,8 @@ body:not(.service) #list-items .num.off svg { width: 16px; height: 16px; margin-
 body.service #list-items .num.off { min-width: 40px; }
 #list-items li.note.screen { box-shadow: inset 3px 0 0 var(--coral); }
 #list-items li.note.screen .num { color: var(--coral); font-weight: 800; opacity: 1; }
+#list-items li.title .label { font-size: 17px; white-space: normal; }
+#list-items li.title .snip { white-space: normal; }
 #list-items .screen-tag { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--coral); margin-top: 2px; }
 #list-items .note-text { color: var(--note-text); white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 4;
                          -webkit-box-orient: vertical; overflow: hidden; }
@@ -489,8 +494,14 @@ button.on#list-all-notes, button.on#remote-notes { color: var(--blue); border-co
 .list-tools { display: flex; gap: 8px; margin-top: 10px; }
 .list-tools button { flex: 1; }
 .list-empty { color: var(--muted); text-align: center; padding: 18px 10px; }
-.list-actions { display: flex; gap: 8px; margin-top: 10px; }
-.list-actions .primary { flex: 1; }
+.li-row { display: flex; flex-wrap: wrap; gap: 8px; } .li-row input { flex: 1; min-width: 130px; font: inherit; color: var(--text); background: var(--field); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; min-height: 42px; -webkit-appearance: none; appearance: none; }
+.li-places { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 14px; } .li-places button { padding: 6px 12px; min-height: 38px; }
+.li-places button.active { background: var(--blue); border-color: var(--blue); color: #fff; }
+.ml-filter { display: flex; gap: 8px; margin: 8px 0 10px; } .ml-filter select { flex: 1; min-width: 0; }
+.my-lists .when { font-size: 14px; color: var(--text); margin-top: 1px; }
+.o-send { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; }
+.o-send div { flex: 1 1 240px; } .o-send b, .o-send span { display: block; } .o-send span { font-size: 13px; color: var(--muted); }
+.outline .o-when { margin: 0 0 14px; color: var(--muted); font-weight: 600; }
 .hint { color: var(--muted); font-size: 12px; margin: 8px 2px 0; }
 
 #toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%);
@@ -992,7 +1003,7 @@ body.connected #list-items { padding-bottom: 62px; }  /* always: the last item c
 .ctl-row .nav small { font-size: 12px; font-weight: 600; opacity: .9; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ctl-row .nav small:empty { display: none; }
 .ctl-row .nav small.none { font-weight: 500; opacity: .7; }  /* nothing before or after it */
-.console .seg button { min-height: 48px; }
+.console .seg button { min-height: 36px; padding-top: 3px; padding-bottom: 3px; font-size: 14px; }
 .check-list { list-style: none; margin: 8px 0 0; padding: 0; }
 .check-list li { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
 .check-list li:last-child { border: none; }
@@ -1015,7 +1026,7 @@ body.service #list-items .label { font-size: 17px; white-space: normal; line-hei
 body.service #list-items .num-toggle { min-width: 40px; min-height: 40px; margin: -2px 0; display: grid; place-items: center;
                                        border: 1px solid var(--border); border-radius: 10px; opacity: 1; }
 body.service #list-items li.live { background: color-mix(in srgb, var(--coral) 22%, var(--surface)); }
-body.service .console .seg button { min-height: 54px; }
+body.service .console .seg button { min-height: 40px; }
 
 /* not live: readable in the light theme too (the word window has a .badge of its own) */
 .live-card:not(.on):not(.blank) .badge { background: var(--field); color: var(--muted); }
@@ -1202,6 +1213,15 @@ body.service .note-replace { display: none; }
 .lk-takes td { padding: 0 4px; height: 36px; }
 .lk-takes td + td { text-align: center; }
 .lk-show { flex: 1 1 380px; min-width: 0; }
+.lk-tabs { margin: 4px 0 14px; max-width: 460px; }
+.lk-slides { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 22px; margin-bottom: 14px; } .lk-slides.hidden { display: none; }
+.lk-slide .sl-opts { margin-top: 10px; } .lk-slide input[type="color"] { width: 100%; height: 42px; padding: 4px; }
+.lk-own { position: relative; container-type: inline-size; overflow: hidden; }
+.lk-words { position: absolute; inset: 7%; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; line-height: 1.2; font-family: Arial, sans-serif; }
+.lk-words.left, .lk-words.low { align-items: flex-start; text-align: left; } .lk-words.low { justify-content: flex-end; }
+.lk-words span { font-size: .5em; } .lk-words .lk-note { font-size: 1em; } .lk-words b + span { margin-top: .7em; }
+.lk-line { width: 2.6em; height: .07em; min-height: 2px; margin: .35em 0 .1em; background: currentColor; opacity: .6; } .lk-words .lk-line + span { margin-top: .5em; }
+.sl-sub { white-space: pre-line; }
 .lk-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
 
 /* ---------------- the bar. With room (an iPad): one line at the bottom, in reach of the thumb: which screen this is and the way to the
@@ -1251,6 +1271,15 @@ body.following .live-card { cursor: default; } body.following .live-card:active 
   .live-text { font-size: 13px; margin-top: 2px; line-height: 1.2; -webkit-line-clamp: 2; }
   .ctl-row { flex: none; } .ctl-row .nav { flex: none; border-radius: 13px; font-size: 18px; }
   #ctl-prev { width: 180px; } #ctl-next { width: 240px; font-size: 21px; }
+}
+/* the notetaker has only the way to the presenter and the connection there: a low bar, with each on one line */
+@media (min-width: 761px) {
+  body:not(.connected) .bar { padding-top: 5px; padding-bottom: max(6px, env(safe-area-inset-bottom)); }
+  body:not(.connected) .where-btn { flex-direction: row; }
+  body:not(.connected) .where-btn .here { display: grid; place-items: center; padding: 0 10px; font-size: 11px; }
+  body:not(.connected) :is(.where-btn, .conn .conn-pill) { min-height: 42px; }
+  body:not(.connected) .conn-words { display: flex; align-items: baseline; gap: 7px; } body:not(.connected) .conn-words #conn-name { max-width: 180px; }
+  body:not(.connected) .help-btn { width: 38px; height: 38px; min-height: 0; }
 }
 @media (min-width: 1101px) { .where-btn .go .w3 { display: inline; } }
 @media (min-width: 521px) and (max-width: 1100px) { .where-btn .go .w2 { display: inline; } }
